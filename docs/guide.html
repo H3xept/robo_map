@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Venue robot localisation: camera + WiFi guide</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1b; --muted: #66645e; --border: #d9d6cc; --surface: #f1efe8;
+    --accent: #0b6e6e; --use: #1a7f37; --stretch: #9a6700; --skip: #b42318;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --fg: #e9e7df; --muted: #a09d93; --border: #3a3832; --surface: #21201c;
+      --accent: #5cc8c8; --use: #56d364; --stretch: #e3b341; --skip: #ff7b72;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px;
+    max-width: 1180px; margin: 0 auto; padding: 32px 24px 96px; }
+  nav { position: sticky; top: 24px; align-self: start; font-size: 14px; }
+  nav a { display: block; padding: 5px 0; color: var(--muted); text-decoration: none; }
+  nav a:hover { color: var(--accent); }
+  nav .t { font-weight: 650; color: var(--fg); margin-bottom: 8px; }
+  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; } nav { position: static; } }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 22px; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+  h3 { font-size: 17px; margin: 28px 0 8px; }
+  p, li { max-width: 74ch; }
+  a { color: var(--accent); }
+  .lede { color: var(--muted); font-size: 17px; margin: 0 0 24px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 20px 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .card ul { margin: 0; padding-left: 18px; font-size: 15px; }
+  .use h3, .tag.use { color: var(--use); } .stretch h3, .tag.stretch { color: var(--stretch); }
+  .skip h3, .tag.skip { color: var(--skip); }
+  .tag { font-weight: 650; font-size: 13px; white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; margin: 12px 0 8px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  code, pre { font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  code { background: var(--surface); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; margin: 12px 0; }
+  dt { font-weight: 650; } dd { margin: 0; max-width: 66ch; }
+  @media (max-width: 640px) { dl { grid-template-columns: 1fr; } }
+  ol.steps { list-style: none; padding: 0; counter-reset: s; }
+  ol.steps > li { counter-increment: s; position: relative; padding: 14px 16px 14px 58px; margin: 10px 0;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; max-width: none; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 16px; top: 14px; width: 28px; height: 28px;
+    border-radius: 50%; background: var(--accent); color: var(--bg); font-weight: 700; text-align: center; line-height: 28px; }
+  .steps .h { font-weight: 650; } .steps .time { color: var(--muted); font-size: 13.5px; margin-left: 8px; }
+  .steps .done { font-size: 14.5px; margin-top: 6px; } .steps .done b { color: var(--use); }
+  .steps p { margin: 6px 0 0; font-size: 15px; }
+  details { margin: 10px 0; border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; }
+  summary { cursor: pointer; font-weight: 600; }
+  .note { border-left: 3px solid var(--accent); padding: 4px 14px; margin: 16px 0; color: var(--muted); font-size: 15px; }
+  svg { max-width: 100%; height: auto; display: block; margin: 16px 0; }
+  svg text { fill: currentColor; font: 13px ui-sans-serif, system-ui, sans-serif; }
+  svg .b { fill: var(--surface); stroke: var(--border); stroke-width: 1.2; }
+  svg .k { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+  svg .a { stroke: var(--muted); stroke-width: 1.4; fill: none; marker-end: url(#ah); }
+  svg .s { fill: var(--muted); font-size: 11.5px; } svg .hd { font-weight: 650; font-size: 12px; letter-spacing: 0.06em; fill: var(--muted); }
+  label.chk { display: block; padding: 6px 0; max-width: 78ch; } label.chk input { margin-right: 8px; }
+  .small { font-size: 13.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <div class="t">Venue localisation</div>
+  <a href="#verdict">1. Verdict</a>
+  <a href="#shape">2. How the parts fit</a>
+  <a href="#terms">3. Terms</a>
+  <a href="#options">4. Options per layer</a>
+  <a href="#build">5. Build order</a>
+  <a href="#venue">6. Venue checks</a>
+  <a href="#risks">7. Risks</a>
+  <a href="#hardware">8. Your hardware</a>
+  <a href="#decide">9. Open decisions</a>
+  <a href="#sources">10. Sources</a>
+</nav>
+<main>
+
+<h1>Robots that find themselves in the venue</h1>
+<p class="lede">A guide to camera + WiFi localisation for the OpenClaw hackathon. Researched 2026-12-04. Hour figures are estimates for a first-time builder. Every other number links to its source in the <a href="#sources">research notes</a>.</p>
+
+<h2 id="verdict">1. Verdict</h2>
+<p>The goal is feasible in 1 to 3 days, but with a different shape from "SLAM fused with WiFi signal strength". The papers that fuse WiFi into SLAM read antenna phase data from special radios. Commodity WiFi chips do not expose that data. The feasible shape has three parts: build the map once from a walkthrough video, let each robot find its pose in that map from single camera frames, and use WiFi signal strength as a coarse second opinion.</p>
+
+<div class="cards">
+  <div class="card use"><h3>Build this</h3><ul>
+    <li>Map from one walkthrough video (COLMAP)</li>
+    <li>Per-frame pose in that map (hloc)</li>
+    <li>WiFi signal-strength map from the same walk</li>
+    <li>Particle filter that combines both</li>
+    <li>MuJoCo mirror + OpenClaw <code>get_pose</code> tool</li>
+  </ul></div>
+  <div class="card stretch"><h3>Stretch</h3><ul>
+    <li>Robots discover the map live (MASt3R-SLAM, needs an NVIDIA GPU; the AMD Halo does not run it)</li>
+    <li>ESP32 ranging beacons for 1 to 2 m radio accuracy (needs ESP32-S3, C3 or C6 boards)</li>
+    <li>Photoreal venue in MuJoCo from a Gaussian splat</li>
+  </ul></div>
+  <div class="card skip"><h3>Skip</h3><ul>
+    <li>WiFi-aided SLAM from papers (ViWiD, P2SLAM): needs 4-antenna radios with patched firmware</li>
+    <li>WiFi-only SLAM: 2 to 4 m error even with odometry</li>
+    <li>Single-camera ORB-SLAM3: failed 6 of 9 benchmark sequences</li>
+    <li>Phones as WiFi scanners</li>
+  </ul></div>
+</div>
+
+<h3>What each sensor delivers</h3>
+<div class="scroll"><table>
+<tr><th>Signal</th><th>Accuracy to expect</th><th>Update rate</th><th>Role</th></tr>
+<tr><td>Camera frame matched to the map</td><td>Centimetres to decimetres when the match succeeds. Wrong by a whole room when two places look alike.</td><td>0.3 to 3 Hz</td><td>Fine position and heading</td></tr>
+<tr><td>WiFi signal strength (RSSI)</td><td>2 to 5 m</td><td>0.5 to 2 Hz</td><td>Which part of the venue. Rejects wrong camera matches.</td></tr>
+<tr><td>Odometry (wheel counts or commanded speed)</td><td>Good over a few metres, then drifts</td><td>10 to 50 Hz</td><td>Carries the pose between fixes</td></tr>
+</table></div>
+<p>One published robot test measured the benefit directly. Camera alone gave 1.29 m error, WiFi alone 2.96 m, and both together 1.04 m. The share of fixes within 2 m rose from 80% to 90% (<a href="https://arxiv.org/abs/2407.14643">Ding et al. 2024</a>). WiFi does not add precision. WiFi removes the large errors.</p>
+
+<h2 id="shape">2. How the parts fit</h2>
+<svg viewBox="0 0 960 470" role="img" aria-label="Offline mapping pipeline and online per-robot localisation pipeline">
+  <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" opacity="0.55"/></marker></defs>
+  <text class="hd" x="10" y="20">ONCE, BEFORE THE ROBOTS RUN</text>
+  <rect class="b" x="10" y="34" width="170" height="64" rx="8"/><text x="24" y="60">Walkthrough video</text><text class="s" x="24" y="80">phone, at robot camera height</text>
+  <rect class="b" x="10" y="118" width="170" height="64" rx="8"/><text x="24" y="144">WiFi scan log</text><text class="s" x="24" y="164">ESP32 or Linux, same walk</text>
+  <rect class="b" x="250" y="34" width="170" height="64" rx="8"/><text x="264" y="60">COLMAP</text><text class="s" x="264" y="80">camera pose for each frame</text>
+  <rect class="b" x="250" y="118" width="170" height="64" rx="8"/><text x="264" y="144">Match by timestamp</text><text class="s" x="264" y="164">each scan gets a pose</text>
+  <rect class="b" x="490" y="34" width="190" height="64" rx="8"/><text x="504" y="60">Align to floor plan</text><text class="s" x="504" y="80">3+ measured points fix scale</text>
+  <rect class="k" x="750" y="34" width="200" height="64" rx="8"/><text x="764" y="60">Visual map</text><text class="s" x="764" y="80">images + 3D points, metres</text>
+  <rect class="k" x="750" y="118" width="200" height="64" rx="8"/><text x="764" y="144">Radio map</text><text class="s" x="764" y="164">expected dBm per access point</text>
+  <path class="a" d="M180 66H248"/><path class="a" d="M180 150H248"/><path class="a" d="M420 66H488"/><path class="a" d="M335 98V116"/>
+  <path class="a" d="M680 66H748"/><path class="a" d="M420 150H585V100"/><path class="a" d="M585 150H748"/>
+
+  <text class="hd" x="10" y="238">CONTINUOUSLY, ON EACH ROBOT</text>
+  <rect class="b" x="10" y="252" width="170" height="52" rx="8"/><text x="24" y="274">Camera frame</text><text class="s" x="24" y="292">0.3 to 3 Hz</text>
+  <rect class="b" x="10" y="318" width="170" height="52" rx="8"/><text x="24" y="340">WiFi scan</text><text class="s" x="24" y="358">0.5 to 2 Hz</text>
+  <rect class="b" x="10" y="384" width="170" height="52" rx="8"/><text x="24" y="406">Odometry</text><text class="s" x="24" y="424">10 to 50 Hz</text>
+  <rect class="b" x="250" y="252" width="190" height="52" rx="8"/><text x="264" y="274">hloc: match to visual map</text><text class="s" x="264" y="292">pose fix + match count</text>
+  <rect class="b" x="250" y="318" width="190" height="52" rx="8"/><text x="264" y="340">Compare to radio map</text><text class="s" x="264" y="358">likelihood per position</text>
+  <rect class="k" x="510" y="290" width="190" height="108" rx="8"/><text x="524" y="318">Particle filter</text><text class="s" x="524" y="338">2,000 guesses of (x, y, heading)</text><text class="s" x="524" y="356">move on odometry</text><text class="s" x="524" y="374">re-weight on each fix or scan</text>
+  <rect class="b" x="770" y="262" width="180" height="52" rx="8"/><text x="784" y="284">MuJoCo venue mirror</text><text class="s" x="784" y="302">all robots in one scene</text>
+  <rect class="b" x="770" y="374" width="180" height="52" rx="8"/><text x="784" y="396">OpenClaw tool</text><text class="s" x="784" y="414">get_pose, goto</text>
+  <path class="a" d="M180 278H248"/><path class="a" d="M180 344H248"/><path class="a" d="M180 410H604V400"/>
+  <path class="a" d="M440 278H475V320H508"/><path class="a" d="M440 344H508"/>
+  <path class="a" d="M700 320H735V288H768"/><path class="a" d="M700 368H735V400H768"/>
+</svg>
+<p>Three design rules follow from the research:</p>
+<ul>
+  <li><b>One map frame for all robots.</b> Every robot matches against the same walkthrough map. All poses then share one coordinate system, and no map merging is needed.</li>
+  <li><b>The fast loop stays outside OpenClaw.</b> OpenClaw's camera command returns one photo per call, and no WiFi scan command exists (<a href="https://docs.openclaw.ai/nodes/camera">camera docs</a>). The localiser runs as its own process. The agent reads the latest pose through one tool call.</li>
+  <li><b>The same localiser serves simulated and real robots.</b> A MuJoCo camera renders frames, and a simple wall-loss formula produces fake WiFi readings. The full chain can run before any hardware exists.</li>
+</ul>
+
+<h2 id="terms">3. Terms</h2>
+<dl>
+  <dt>Pose</dt><dd>Where a camera or robot is and which way it points. On a floor: x, y, heading.</dd>
+  <dt>SLAM</dt><dd>Simultaneous Localisation and Mapping. The robot builds the map and tracks itself in the map at the same time, live.</dd>
+  <dt>SfM</dt><dd>Structure-from-Motion. An offline program takes many overlapping photos and solves for every camera pose plus a cloud of 3D points. COLMAP is the standard tool.</dd>
+  <dt>Relocalisation</dt><dd>Finding the pose of one new photo inside a map that already exists. This is the step each robot repeats.</dd>
+  <dt>Scale ambiguity</dt><dd>One camera cannot tell a 10 m room from a 100 m room. The map has no metres until a known distance fixes them.</dd>
+  <dt>RSSI</dt><dd>Received Signal Strength Indicator. The power of a WiFi packet in dBm. Every WiFi chip reports RSSI for each access point in a scan.</dd>
+  <dt>BSSID</dt><dd>The hardware address of one virtual access point. One physical access point in a venue advertises up to 16 BSSIDs.</dd>
+  <dt>Radio map</dt><dd>A table that gives the expected RSSI of each access point at each position. Also called a fingerprint map.</dd>
+  <dt>Odometry</dt><dd>Motion estimated from the robot itself, for example from wheel rotation counts.</dd>
+  <dt>Particle filter</dt><dd>An estimator that keeps thousands of pose guesses. Each guess moves with the odometry. Each sensor reading raises the weight of the guesses that agree with the reading.</dd>
+  <dt>MJCF</dt><dd>The XML file format that describes a MuJoCo scene: bodies, shapes, joints, cameras.</dd>
+  <dt>MCP</dt><dd>Model Context Protocol. A standard way for a program to offer named tools to an AI agent. OpenClaw loads MCP tools from each connected device.</dd>
+</dl>
+
+<h2 id="options">4. Options per layer</h2>
+
+<h3>4.1 Build the map</h3>
+<div class="scroll"><table>
+<tr><th>Option</th><th>Reported result</th><th>Needs</th><th>Verdict</th></tr>
+<tr><td><b>COLMAP 4</b> on a walkthrough video</td><td>Its global mapper solved a benchmark set in 133 s against 1,115 s for the older mapper, with higher recall</td><td>Mac CPU. <code>brew install colmap</code></td><td><span class="tag use">USE</span></td></tr>
+<tr><td>Phone with ARKit or ARCore</td><td>Live poses in real metres. No published accuracy.</td><td>A small phone app (4 to 8 h)</td><td><span class="tag stretch">FALLBACK</span> without a GPU</td></tr>
+<tr><td>MASt3R-SLAM (live)</td><td>3 cm trajectory error on the TUM indoor benchmark, 15 frames per second on an RTX 4090</td><td>NVIDIA GPU. Non-commercial licence.</td><td><span class="tag stretch">STRETCH</span> for self-discovered maps</td></tr>
+<tr><td>VGGT-SLAM 2.0 (live)</td><td>4.1 cm on the same benchmark, 8.4 frames per second on an RTX 3090</td><td>NVIDIA GPU</td><td><span class="tag stretch">STRETCH</span></td></tr>
+<tr><td>VGGT, MapAnything on the whole video</td><td>VGGT needs 40.6 GB of GPU memory for 200 frames. A 10-minute video is about 1,200 frames.</td><td>Very large GPU</td><td><span class="tag skip">SKIP</span></td></tr>
+<tr><td>ORB-SLAM3, one camera</td><td>Lost tracking on 6 of 9 TUM sequences</td><td>CPU, difficult build on macOS</td><td><span class="tag skip">SKIP</span></td></tr>
+</table></div>
+
+<h3>4.2 Find a robot in the map</h3>
+<div class="scroll"><table>
+<tr><th>Option</th><th>Reported result</th><th>Needs</th><th>Verdict</th></tr>
+<tr><td><b>hloc</b> (MegaLoc retrieval, ALIKED features, LightGlue matching)</td><td>95.7% of frames within 5 cm and 5° on the 7-Scenes indoor benchmark</td><td>About 0.1 to 0.3 s per frame on an NVIDIA GPU, 1 to 3 s on a CPU (estimates). No measurement exists for the AMD Halo.</td><td><span class="tag use">USE</span></td></tr>
+<tr><td><b>AprilTags</b> on walls at measured spots</td><td>A 17 cm tag was detected out to 7 m at 1296×964. About 3.5 m at 640×480 (estimate).</td><td>CPU only, a printer, a tape measure</td><td><span class="tag use">FALLBACK</span> and scale reference</td></tr>
+<tr><td>MegaLoc alone</td><td>Correct place ranked first for 87.7% of queries on an indoor mall dataset</td><td>GPU preferred</td><td><span class="tag use">USE</span> as room-level answer when hloc fails</td></tr>
+<tr><td>GLACE or ACE-G</td><td>93 to 96% of frames within 25 cm and 5° on Indoor-6 after 5 to 25 minutes of training</td><td>NVIDIA GPU, 16 GB or more. Non-commercial.</td><td><span class="tag stretch">STRETCH</span></td></tr>
+<tr><td>Reloc3r</td><td>76% within 25 cm and 5° on Indoor-6, no venue training</td><td>NVIDIA GPU. Non-commercial.</td><td><span class="tag stretch">STRETCH</span></td></tr>
+<tr><td>Plain ACE</td><td>5.9% on a 19-room scene</td><td></td><td><span class="tag skip">SKIP</span> for a multi-room venue</td></tr>
+</table></div>
+
+<h3>4.3 Radio signal</h3>
+<div class="scroll"><table>
+<tr><th>Option</th><th>Reported result</th><th>Needs</th><th>Verdict</th></tr>
+<tr><td><b>RSSI fingerprints</b> of the venue access points</td><td>2 to 3 m median on one office floor. 7.9 m mean across three buildings.</td><td>Any WiFi chip that scans. A survey, which the walkthrough provides.</td><td><span class="tag use">USE</span></td></tr>
+<tr><td>Own ESP32 beacons with round-trip-time ranging (FTM)</td><td>Android documents 1 to 2 m. Indoor tests reached that only on 80 MHz channels.</td><td>3 to 6 ESP32-S3, C3 or C6 boards at measured spots. The original ESP32 has no FTM.</td><td><span class="tag stretch">STRETCH</span></td></tr>
+<tr><td>Ultra-wideband modules (Qorvo DWM3000)</td><td>About 10 cm ranging (vendor figure)</td><td>A module on every robot and anchor</td><td><span class="tag stretch">STRETCH</span> if hardware is on the table</td></tr>
+<tr><td>Own beacons from your ESP32 boards (WiFi access point plus Bluetooth advertiser)</td><td>Bluetooth beacons: 95% of errors under 2.6 m at one beacon per 30 m². Venue WiFi in the same office: under 8.5 m.</td><td>Any ESP32 with a USB power source, at a measured spot</td><td><span class="tag use">USE</span> with the venue WiFi</td></tr>
+<tr><td>Channel state information, angle of arrival</td><td>40 cm median (SpotFi)</td><td>Intel 5300 cards on Linux kernels 3.2 to 4.2, or patched Broadcom firmware</td><td><span class="tag skip">SKIP</span></td></tr>
+</table></div>
+
+<h3>4.4 Combine the signals</h3>
+<div class="scroll"><table>
+<tr><th>Option</th><th>Behaviour</th><th>Verdict</th></tr>
+<tr><td><b>Particle filter</b>, about 2,000 particles, NumPy</td><td>Holds several competing guesses ("this corridor or that one"). Recovers after a robot is picked up and moved. Accepts a WiFi reading that is not a position.</td><td><span class="tag use">USE</span></td></tr>
+<tr><td>Kalman filter</td><td>Holds one guess. One confident wrong camera match pulls the estimate away.</td><td><span class="tag skip">SKIP</span> as the global localiser</td></tr>
+<tr><td>Factor graph (GTSAM)</td><td>Best for ranges between robots and for revising past poses. Needs good starting guesses.</td><td><span class="tag stretch">STRETCH</span> for multi-robot ranging</td></tr>
+</table></div>
+<p class="small">The reference pseudocode for the particle filter, about 35 lines, is in <a href="../research/04-vision-radio-fusion.md">research/04-vision-radio-fusion.md</a>.</p>
+
+<h2 id="build">5. Build order</h2>
+<p>Each step has a test that proves the step works before the next step starts. Steps 2 to 4 alone make a valid demo.</p>
+<ol class="steps">
+  <li><span class="h">Run the venue checks</span><span class="time">30 min</span>
+    <p>The six checks in <a href="#venue">section 6</a> decide the hardware and the fallbacks.</p></li>
+  <li><span class="h">Record the walkthrough with a WiFi logger attached</span><span class="time">1 to 2 h</span>
+    <p>Record when the hall is empty and lit. Hold the camera at the height of the robot camera. Walk slowly, cover every aisle in both directions, and close loops. An ESP32 or a Linux board on the same rig logs <code>timestamp, bssid, rssi, channel</code>. Film the logger clock at the start so both timelines can be aligned.</p>
+    <div class="done"><b>Done when:</b> one video file and one scan log cover the same walk, and the log holds at least one scan per 2 m walked.</div></li>
+  <li><span class="h">Build the visual map and put it in metres</span><span class="time">2 to 3 h, mostly compute</span>
+<pre><code>brew install colmap ffmpeg
+mkdir -p venue/images
+ffmpeg -i walk.mp4 -vf "fps=2,scale=1280:-1" venue/images/%05d.jpg
+colmap automatic_reconstructor --workspace_path venue --image_path venue/images \
+  --data_type VIDEO --mapper GLOBAL --quality MEDIUM</code></pre>
+    <p>Then measure three or more points on the real floor, find the same points in the map, and fit one scale-rotate-shift transform to the floor plan. AprilTags at measured spots make this step easy.</p>
+    <div class="done"><b>Done when:</b> the camera path, drawn on the floor plan, follows the route that was walked.</div></li>
+  <li><span class="h">Locate one new photo in the map</span><span class="time">4 to 8 h</span>
+    <p>Install hloc, register the walkthrough frames, and query with photos from the robot camera. Flatten each 6-value pose to x, y, heading. Reject a pose when the camera height is wrong by more than 0.3 m or when few points matched.</p>
+    <div class="done"><b>Done when:</b> 10 photos taken at measured spots land within 0.5 m on the floor plan. <b>If not:</b> switch to AprilTags (2 to 3 h) and continue.</div></li>
+  <li><span class="h">Build the radio map</span><span class="time">2 to 4 h</span>
+    <p>Give each scan the camera pose of the nearest video frame. Drop phone hotspots (addresses with the second hex digit 2, 6, A or E). Group BSSIDs that belong to one access point. Average into 1 to 2 m grid cells, one mean and one spread per access point.</p>
+    <div class="done"><b>Done when:</b> a WiFi-only guess from the 3 to 5 closest cells lands in the correct zone for 8 of 10 test spots.</div></li>
+  <li><span class="h">Write the particle filter</span><span class="time">4 to 6 h</span>
+    <p>State: x, y, heading. Three inputs: odometry moves the particles, a camera fix re-weights them, a WiFi scan re-weights them. Mix a small uniform term into the camera weight so one wrong match cannot remove every correct particle.</p>
+    <div class="done"><b>Done when:</b> a robot started at an unknown spot converges to the correct spot, and a robot that is carried to another room recovers.</div></li>
+  <li><span class="h">Mirror the venue in MuJoCo</span><span class="time">3 to 4 h, can run beside steps 3 to 5</span>
+    <p>Trace the walls as box shapes from the floor plan. Add one body with a camera per robot. MuJoCo collision uses the convex hull of a mesh, so a scanned mesh serves as decoration only. For tests without hardware, render frames from the robot camera and compute fake RSSI as transmit power minus distance loss minus a fixed loss per wall crossed.</p>
+    <div class="done"><b>Done when:</b> a simulated robot driven through the box venue is tracked by the same filter code within 1 m.</div></li>
+  <li><span class="h">Expose the result to OpenClaw</span><span class="time">2 to 3 h</span>
+    <p>Write one small MCP server with <code>get_pose(robot)</code>, <code>list_robots()</code>, <code>goto(robot, x, y)</code> and <code>render_map()</code>. Register the server under <code>nodeHost.mcp.servers</code> in <code>openclaw.json</code> and restart the node.</p>
+    <div class="done"><b>Done when:</b> the question "where is robot 2?" in chat returns a position and a top-down image.</div></li>
+</ol>
+<p class="note">Total for the core path: about 19 to 30 hours for one person. With two people, one person takes steps 2 to 5 (real map) and the other takes steps 6 to 8 against the simulator.</p>
+
+<h2 id="venue">6. Check these at the venue first</h2>
+<p>Each check takes about 5 minutes and changes the plan.</p>
+<label class="chk"><input type="checkbox"><b>Scan from the device the robots will carry.</b> Count the access points and time one scan. Fewer than about 5 stable access points in view means the WiFi layer needs own beacons.</label>
+<label class="chk"><input type="checkbox"><b>Ping one laptop from another on the venue WiFi.</b> Many event networks block traffic between clients. If the ping fails, bring a travel router or use a phone hotspot for robot traffic.</label>
+<label class="chk"><input type="checkbox"><b>Find the hour when the hall is empty and lit.</b> Moving crowds, glass and repeated booths break map building. One published test collapsed on a symmetric exhibition hall.</label>
+<label class="chk"><input type="checkbox"><b>Look for blank walls and identical aisles.</b> Tape posters or AprilTags there before recording.</label>
+<label class="chk"><input type="checkbox"><b>Check that PyTorch sees the AMD Halo graphics chip.</b> Run <code>python -c "import torch; print(torch.cuda.is_available())"</code>. With <code>False</code>, camera fixes take 1 to 3 s each on the CPU (estimate). The filter still works because odometry covers the gaps.</label>
+<label class="chk"><input type="checkbox"><b>Read the ESP32 variant.</b> Run <code>esptool.py chip_id</code> on one board. The variant decides whether ranging (FTM) is possible.</label>
+<label class="chk"><input type="checkbox"><b>Read the memory and the sensor of each MaixCAM2.</b> Run <code>free -m</code> over SSH. Identify the sensor: SC850SL, OS04A10 or OS04D10. Two of the three default lenses bend the image by 25.6%.</label>
+<label class="chk"><input type="checkbox"><b>Check for ranging support (optional).</b> An Android phone with the WifiRttScan app shows whether the venue access points answer round-trip-time requests.</label>
+
+<h2 id="risks">7. Risks</h2>
+<div class="scroll"><table>
+<tr><th>Risk</th><th>Mechanism</th><th>Mitigation</th></tr>
+<tr><td>WiFi scans are slow or blocked</td><td>Android allows 4 scans per 2 minutes. iOS has no scan interface. macOS hides access-point addresses unless the program holds Location permission. An ESP32 full scan takes about 2 s.</td><td>Scan on an ESP32 or a Linux board. Scan channels 1, 6 and 11 only for a higher rate.</td></tr>
+<tr><td>The radio map goes stale</td><td>Enterprise controllers retune transmit power every 10 minutes by default. Crowds absorb signal.</td><td>Compare the ranking of access points, not absolute dBm. Keep the WiFi weight low.</td></tr>
+<tr><td>Camera match is confidently wrong</td><td>Two booths or corridors look the same.</td><td>This is the case the WiFi layer fixes. Also add tags in look-alike areas.</td></tr>
+<tr><td>Map has the wrong scale or tilt</td><td>One camera gives no metres.</td><td>Align to three or more measured floor points. Check with one extra measured distance.</td></tr>
+<tr><td>Robot camera differs from the mapping camera</td><td>Low resolution and a different viewpoint reduce matches. Keypoint methods are tuned for 1024 to 1600 px images.</td><td>Record the walkthrough with a MaixCAM2 at robot height, at the 1280×720 size that the robots send.</td></tr>
+<tr><td>The lens bends the image</td><td>Two MaixCAM2 default lenses have 25.6% distortion. Pose mathematics assumes straight lines.</td><td>Calibrate one board with a checkerboard. Give COLMAP a camera model with distortion terms.</td></tr>
+<tr><td>No odometry on the robot</td><td>The filter has nothing to move the particles with between fixes.</td><td>Use the MaixCAM2 gyroscope for the turn. Use the commanded speed for the distance, with large noise.</td></tr>
+<tr><td>Licences</td><td>MASt3R, ACE, GLACE, Reloc3r and SuperPoint weights are non-commercial.</td><td>Fine for a hackathon. The COLMAP, ALIKED, LightGlue, MegaLoc, AprilTag stack is permissive.</td></tr>
+</table></div>
+
+<h2 id="hardware">8. Your hardware</h2>
+<p>The two MaixCAM2 boards are the robot cameras and the robot computers. The ESP32 boards cover the radio layer. The AMD Ryzen AI Halo covers all heavy computing. Two MaixCAM2 boards give two robots.</p>
+<svg viewBox="0 0 870 260" role="img" aria-label="Data path: ESP32 beacons to ESP32 scanner to MaixCAM2 to AMD Halo">
+  <defs><marker id="hwarrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="currentColor"/></marker></defs>
+  <g fill="none" stroke="var(--border)" stroke-width="1.5">
+    <rect x="10" y="112" width="450" height="138" rx="10" stroke-dasharray="5 5"/>
+    <rect x="25" y="14" width="170" height="54" rx="8" fill="var(--surface)"/>
+    <rect x="25" y="150" width="170" height="64" rx="8" fill="var(--surface)"/>
+    <rect x="260" y="134" width="185" height="104" rx="8" fill="var(--surface)"/>
+    <rect x="585" y="104" width="270" height="140" rx="8" fill="var(--surface)" stroke="var(--accent)"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#hwarrow)">
+    <path d="M110,68 L110,148" stroke-dasharray="4 4"/>
+    <path d="M195,182 L258,182"/>
+    <path d="M445,166 L583,166"/>
+    <path d="M585,212 L447,212"/>
+  </g>
+  <g fill="currentColor" font-size="14">
+    <text x="110" y="36" text-anchor="middle" font-weight="650">ESP32 beacons</text>
+    <text x="110" y="55" text-anchor="middle" font-size="12.5" fill="var(--muted)">fixed, measured spots</text>
+    <text x="110" y="176" text-anchor="middle" font-weight="650">ESP32 scanner</text>
+    <text x="110" y="196" text-anchor="middle" font-size="12.5" fill="var(--muted)">signal strength rows</text>
+    <text x="352" y="158" text-anchor="middle" font-weight="650">MaixCAM2</text>
+    <text x="352" y="180" text-anchor="middle" font-size="12.5" fill="var(--muted)">camera frame, 1280×720</text>
+    <text x="352" y="199" text-anchor="middle" font-size="12.5" fill="var(--muted)">gyroscope turn rate</text>
+    <text x="352" y="218" text-anchor="middle" font-size="12.5" fill="var(--muted)">tag reading (fallback)</text>
+    <text x="720" y="128" text-anchor="middle" font-weight="650">AMD Halo</text>
+    <text x="720" y="152" text-anchor="middle" font-size="12.5" fill="var(--muted)">camera fix (hloc)</text>
+    <text x="720" y="172" text-anchor="middle" font-size="12.5" fill="var(--muted)">radio map match</text>
+    <text x="720" y="192" text-anchor="middle" font-size="12.5" fill="var(--muted)">particle filter, one per robot</text>
+    <text x="720" y="212" text-anchor="middle" font-size="12.5" fill="var(--muted)">MuJoCo mirror</text>
+    <text x="720" y="232" text-anchor="middle" font-size="12.5" fill="var(--muted)">OpenClaw tools</text>
+    <text x="22" y="240" font-size="12.5" fill="var(--muted)">on each robot</text>
+    <text x="120" y="104" font-size="12" fill="var(--muted)">radio signal</text>
+    <text x="226" y="174" text-anchor="middle" font-size="12" fill="var(--muted)">UART</text>
+    <text x="515" y="158" text-anchor="middle" font-size="12" fill="var(--muted)">frame + turn + scans</text>
+    <text x="515" y="230" text-anchor="middle" font-size="12" fill="var(--muted)">pose</text>
+  </g>
+</svg>
+<div class="scroll"><table>
+<tr><th>Part</th><th>Job in this build</th><th>Limit</th></tr>
+<tr><td><b>MaixCAM2 on each robot</b></td><td>Sends one 1280×720 JPEG frame to the Halo about twice per second over HTTP. The same request carries the gyroscope turn and the ESP32 scan rows, so all three share one timestamp.</td><td>The upload time over venue WiFi is unmeasured.</td></tr>
+<tr><td><b>MaixCAM2 as walkthrough recorder</b></td><td>Records the mapping video with the same lens that the robots use.</td><td>Hold the board at robot height.</td></tr>
+<tr><td><b>MaixCAM2 gyroscope</b></td><td>Reports the turn rate. The particle filter uses the turn rate to rotate the particles between camera fixes.</td><td>No compass. Heading drifts until the next camera fix. Calibrate for 10 s while the board is still.</td></tr>
+<tr><td><b>MaixCAM2 tag reader</b></td><td>Reads AprilTags on the board with <code>find_apriltags</code>. A robot without a network link can still fix its position from a tag.</td><td>Sipeed's example shrinks the frame to 160×120. Test the reading distance at 640×480.</td></tr>
+<tr><td><b>MaixCAM2 accelerator</b></td><td>Not used in the core plan. The hloc models need a conversion to the board's model format, and Sipeed gives a complete example only for YOLO detection.</td><td>The conversion is more than one hackathon day (estimate).</td></tr>
+<tr><td><b>ESP32 on each robot</b> and on the walkthrough rig</td><td>Scans WiFi and sends <code>address, signal strength, channel</code> rows to the MaixCAM2 over UART. The MaixCAM2 can also scan, but a scan pauses the radio that carries the frames.</td><td>A full 2.4 GHz scan takes about 2 s. Scan only the channels in use for a higher rate. Use the same scanner type for the map and for the robots, because different devices read signal strength differently.</td></tr>
+<tr><td><b>ESP32 at fixed, measured spots</b></td><td>Acts as an own beacon: a WiFi access point on one known channel, plus a Bluetooth Low Energy advertiser. The beacon has one address and one fixed power, so the venue controller cannot retune it.</td><td>A moved beacon corrupts the radio map. Tape each beacon above head height before the walkthrough.</td></tr>
+<tr><td><b>ESP32 ranging (FTM)</b></td><td>Measures distance from a robot to each beacon.</td><td>Only ESP32-S2, S3, C3, C5 and C6 have the hardware. The original ESP32 does not. A robot ranges to one beacon at a time.</td></tr>
+<tr><td><b>AMD Halo, graphics chip</b></td><td>Runs hloc for camera fixes. AMD's ROCm 10.2.0 lists this chip with PyTorch 2.13 to 2.15, and hloc selects its device through the same PyTorch call that ROCm answers.</td><td>Not tested here. Speed on this chip has no published number.</td></tr>
+<tr><td><b>AMD Halo, 16 processor cores</b></td><td>Runs COLMAP, one particle filter per robot, MuJoCo and the OpenClaw gateway. The Mac becomes a terminal.</td><td>COLMAP runs on the processor only.</td></tr>
+<tr><td><b>AMD Halo, 128 GB shared memory</b></td><td>Holds a local language model for the agent, or a large mapping model such as VGGT (40.6 GB for 200 frames).</td><td>VGGT on this chip is untested.</td></tr>
+</table></div>
+<div class="note">The Halo does not run MASt3R-SLAM, DROID-SLAM or Gaussian-splat training. Each one compiles code written for NVIDIA's CUDA interface, and ROCm needs a port of that code. The core plan uses none of them.</div>
+<p>WiFi and Bluetooth share one radio on an ESP32, so each pauses while the other runs. Use one board per job when boards are plentiful.</p>
+
+<h2 id="decide">9. Open decisions</h2>
+<p>The research could not settle these. Each answer changes the build.</p>
+<ul>
+  <li><b>Which robots?</b> A robot that already runs ROS 2 connects through the ROSClaw plugin. Any other robot uses the custom MCP server from step 8.</li>
+  <li><b>What moves the robots, and do the wheels report distance?</b> The MaixCAM2 has UART and PWM pins, but no motor driver. Without wheel distance, the filter uses the commanded speed with large noise.</li>
+  <li><b>Which memory size and which sensor do the MaixCAM2 boards have?</b> The board ships with 1 GB or 4 GB. The sensor decides the lens calibration.</li>
+  <li><b>Which ESP32 variant are the boards, and how many are there?</b> ESP32-S3, C3 or C6 boards unlock ranging. Count one board per robot plus one beacon per room.</li>
+  <li><b>What does MuJoCo do in the final demo?</b> The plan above treats MuJoCo as a live mirror and a test bench. If MuJoCo must also plan or control motion, the venue model needs accurate collision shapes.</li>
+</ul>
+
+<h2 id="sources">10. Sources</h2>
+<p>Seven research notes sit beside this file. Each note has a glossary, a comparison table with paper and code links, per-method failure modes, and a list of unverified points.</p>
+<div class="scroll"><table>
+<tr><th>File</th><th>Covers</th></tr>
+<tr><td><a href="../research/01-visual-slam-and-mapping.md">01-visual-slam-and-mapping.md</a></td><td>23 mapping systems: COLMAP, MASt3R-SLAM, VGGT family, Depth Anything 3, Gaussian splatting, scale, Apple Silicon support</td></tr>
+<tr><td><a href="../research/02-visual-relocalisation.md">02-visual-relocalisation.md</a></td><td>22 relocalisers: hloc, ACE family, Reloc3r, MegaLoc, AprilTag, pose-to-floor-plan steps</td></tr>
+<tr><td><a href="../research/03-wifi-radio-localisation.md">03-wifi-radio-localisation.md</a></td><td>RSSI, CSI, FTM, Bluetooth, ultra-wideband, scan interfaces per platform, enterprise WiFi effects</td></tr>
+<tr><td><a href="../research/04-vision-radio-fusion.md">04-vision-radio-fusion.md</a></td><td>Prior camera + radio systems, filter comparison, measurement models, particle-filter pseudocode, radio simulation</td></tr>
+<tr><td><a href="../research/05-mujoco-openclaw-integration.md">05-mujoco-openclaw-integration.md</a></td><td>OpenClaw nodes and MCP tools, ROSClaw, MuJoCo rendering and collision, splat backgrounds</td></tr>
+<tr><td><a href="../research/06-esp32-and-amd-halo.md">06-esp32-and-amd-halo.md</a></td><td>ESP32 roles (scanner, beacon, ranging), chip variants, AMD Halo with ROCm: what runs and what does not</td></tr>
+<tr><td><a href="../research/07-maixcam2.md">07-maixcam2.md</a></td><td>Sipeed MaixCAM2 as robot camera and computer: frame sending, lens distortion, gyroscope, on-board AprilTags, WiFi scan interface, accelerator limits</td></tr>
+</table></div>
+<p class="small">Limits of this research: no software was installed or run. Latency figures for hloc and scan-rate figures for 3-channel ESP32 scans are derived estimates, not measurements. hloc on the AMD Halo through ROCm is a conclusion from documentation, not a test. Several 2026 systems (VGGT-SLAM 2.0, SLAM3R-V2) have no independent evaluation yet.</p>
+
+</main>
+</div>
+</body>
+</html>

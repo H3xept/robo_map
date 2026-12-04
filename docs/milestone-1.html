@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Milestone 1: walk and check</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1b; --muted: #66645e; --border: #d9d6cc; --surface: #f1efe8;
+    --accent: #0b6e6e; --use: #1a7f37; --stretch: #9a6700; --r1: #2f6fed; --r2: #c2255c; --note: #fff6d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --fg: #e9e7df; --muted: #a09d93; --border: #3a3832; --surface: #21201c;
+      --accent: #5cc8c8; --use: #56d364; --stretch: #e3b341; --r1: #7aa7ff; --r2: #ff8fb3; --note: #3a3320;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 36px 22px 140px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 21px; margin: 0 0 6px; }
+  h3 { font-size: 16.5px; margin: 0 0 4px; }
+  p { max-width: 72ch; margin: 8px 0; }
+  a { color: var(--accent); }
+  .lede { color: var(--muted); font-size: 17px; }
+  .small { font-size: 13.5px; color: var(--muted); }
+  .pill { display: inline-block; font-size: 12.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase;
+    color: var(--stretch); border: 1px solid var(--stretch); border-radius: 999px; padding: 2px 10px; margin-bottom: 10px; }
+  section.blk { margin-top: 44px; position: relative; }
+  figure { margin: 14px 0 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 12px; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--muted); font: 12.5px ui-sans-serif, system-ui, sans-serif; }
+  .wall { stroke: var(--fg); stroke-width: 2.5; fill: none; stroke-linecap: square; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 14px; color: var(--muted); padding: 8px 4px 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .legend i { display: inline-block; width: 22px; height: 0; border-top: 2.5px solid var(--r1); }
+  .legend i.b { border-top: 2.5px dashed var(--r2); }
+  .legend i.p { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--stretch); }
+  .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 14px 0; }
+  .flow div { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-size: 14.5px; }
+  .flow b { display: block; font-size: 15.5px; }
+  .flow .n { color: var(--accent); font-weight: 700; font-size: 13px; letter-spacing: 0.05em; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+  td:first-child { font-weight: 650; }
+  .scroll { overflow-x: auto; }
+  ul { padding-left: 20px; margin: 8px 0; } li { max-width: 72ch; margin: 4px 0; }
+
+  /* questions */
+  .q { border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; margin: 14px 0; background: var(--surface); position: relative; }
+  .q.answered { border-color: var(--use); }
+  .q .why { color: var(--muted); font-size: 14.5px; margin: 2px 0 8px; }
+  .q label.opt { display: flex; gap: 9px; align-items: baseline; padding: 5px 0; cursor: pointer; max-width: 76ch; }
+  .q label.opt input { flex: none; }
+  .rec { font-size: 12px; font-weight: 650; color: var(--use); border: 1px solid var(--use); border-radius: 999px; padding: 0 7px; margin-left: 6px; white-space: nowrap; }
+  textarea, input[type=text] { width: 100%; font: inherit; font-size: 15px; color: var(--fg); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  textarea { min-height: 64px; resize: vertical; }
+  .q textarea { margin-top: 8px; min-height: 44px; }
+
+  /* comments */
+  .cbar { margin-top: 10px; }
+  button { font: inherit; font-size: 14px; cursor: pointer; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--fg); padding: 5px 12px; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 650; }
+  button.primary:hover { color: var(--bg); opacity: 0.9; }
+  button.link { border: 0; background: none; color: var(--muted); padding: 2px 4px; font-size: 13px; }
+  .cadd { color: var(--muted); border-style: dashed; }
+  .comment { background: var(--note); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 15px; display: flex; gap: 10px; align-items: flex-start; }
+  .comment p { margin: 0; flex: 1; white-space: pre-wrap; max-width: none; }
+  .cform { margin: 8px 0; }
+  .cform .row { display: flex; gap: 8px; margin-top: 6px; }
+
+  /* export bar */
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--border);
+    padding: 10px 22px; display: flex; gap: 14px; align-items: center; justify-content: center; flex-wrap: wrap; font-size: 14.5px; z-index: 5; }
+  .bar .count { color: var(--muted); }
+  dialog { width: min(760px, 94vw); border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--fg); padding: 18px 20px; }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+  dialog textarea { min-height: 320px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  dialog .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  dialog .sp { flex: 1; }
+</style>
+</head>
+<body>
+<main>
+
+<span class="pill">Round 2 · eight questions open</span>
+<h1>Milestone 1: walk and check</h1>
+<p class="lede">People act as the robots. You walk the venue with a phone camera, then check on the computer whether the camera can tell where you were. Deadline: 8 hours.</p>
+<p class="small">How to use this page: read what changed, answer the eight questions, and add a comment on any section. Then press <b>Export markdown</b> at the bottom and paste the result into the chat. The page saves your input in this browser.</p>
+
+<section class="blk" data-id="decided" data-title="What your answers decided">
+<h2>What your answers decided</h2>
+<ul>
+  <li><b>Place:</b> the venue only: hall C2 at OCT-LOFT, Shenzhen. You answered "2 to 4 rooms with a corridor".</li>
+  <li><b>Map from above:</b> the venue floor plan is the background when you find one. A web search found no plan of hall C2. Until a plan arrives, COLMAP builds the picture. COLMAP is the program that turns many pictures into a cloud of 3D points. Seen from above, the points show walls and furniture as grey dots. The recordings are the same for both backgrounds.</li>
+  <li><b>Accuracy:</b> a dot is correct when the dot is within 1 m of the true place.</li>
+  <li><b>Robots:</b> a mixed set. Some move, some stand still. Camera heights differ, and you measure them.</li>
+  <li><b>New cameras:</b> a new camera must join quickly. The target is no setup for each camera.</li>
+  <li><b>Halo:</b> reserved for you. Jobs run at any time. The robot programs that already run on the Halo stay untouched.</li>
+  <li><b>Deadline:</b> 8 hours. The earlier plan needed 11 to 17 hours, so the plan below is smaller.</li>
+</ul>
+<p><b>Smaller plan:</b> a phone records the videos. The WiFi layer becomes a stretch goal. Lens calibration is dropped. The answer key is the same taped point, visited twice.</p>
+</section>
+
+<section class="blk" data-id="picture" data-title="The walk in one picture">
+<h2>The walk in one picture</h2>
+<p>You tape 10 numbered sheets on the floor. Walk A builds the map. Walk B is the test. The taped points are the answer key: the dot of walk B must land where the dot of walk A was.</p>
+<figure>
+<svg viewBox="0 0 760 400" role="img" aria-label="Floor plan with ten taped points, the route of walk A and the route of walk B">
+  <path class="wall" d="M20,20 H740 V380 H20 Z"/>
+  <path class="wall" d="M300,20 V150 M300,210 V250"/>
+  <path class="wall" d="M20,250 H120 M190,250 H400 M470,250 H740"/>
+  <path class="wall" d="M540,250 V295 M540,345 V380"/>
+  <text x="34" y="42">Room A</text><text x="314" y="42">Hall</text><text x="34" y="272">Corridor</text><text x="554" y="272">Room B</text>
+  <!-- walk A: one loop through every room -->
+  <path d="M155,320 V140 Q155,90 205,90 Q255,90 255,140 V180 H440 V110 H650 V200 H435 V320 H640 V350 H80 V320 Z" fill="none" stroke="var(--r1)" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- walk B: other direction, different line -->
+  <path d="M700,300 H580 V310 H460 V225 H690 V70 H345 V195 H225 V60 H70 V215 H135 V300 H400" fill="none" stroke="var(--r2)" stroke-width="2.2" stroke-dasharray="7 6" stroke-linejoin="round"/>
+  <!-- taped points -->
+  <g fill="var(--stretch)" stroke="var(--bg)" stroke-width="1.5">
+    <circle cx="155" cy="300" r="7"/><circle cx="155" cy="150" r="7"/><circle cx="240" cy="90" r="7"/><circle cx="300" cy="185" r="7"/>
+    <circle cx="440" cy="130" r="7"/><circle cx="600" cy="110" r="7"/><circle cx="600" cy="205" r="7"/><circle cx="435" cy="250" r="7"/>
+    <circle cx="600" cy="320" r="7"/><circle cx="300" cy="350" r="7"/>
+  </g>
+  <g style="font-weight: 650">
+    <text x="166" y="296">1</text><text x="166" y="146">2</text><text x="251" y="84">3</text><text x="310" y="174">4</text>
+    <text x="451" y="126">5</text><text x="611" y="104">6</text><text x="611" y="222">7</text><text x="447" y="266">8</text>
+    <text x="611" y="340">9</text><text x="296" y="372">10</text>
+  </g>
+</svg>
+<div class="legend">
+  <span><i></i>walk A: builds the map</span>
+  <span><i class="b"></i>walk B: the test, other direction, also with a second camera</span>
+  <span><i class="p"></i>taped point, visited in both walks</span>
+</div>
+</figure>
+</section>
+
+<section class="blk" data-id="steps" data-title="Five steps and the time plan">
+<h2>Five steps and the time plan</h2>
+<div class="flow">
+  <div><span class="n">STEP 0</span><b>Prepare</b>Tape 10 numbered sheets on the floor, at columns, door edges and wall corners. Measure 2 distances between points.</div>
+  <div><span class="n">STEP 1</span><b>Walk A</b>One slow loop with the phone. Stop 5 s on each point and say the number.</div>
+  <div><span class="n">STEP 2</span><b>Map</b>The Halo builds the map. You see the venue from above for the first time.</div>
+  <div><span class="n">STEP 3</span><b>Walk B</b>A different route. Once with the phone, once with a second camera.</div>
+  <div><span class="n">STEP 4</span><b>Report</b>One page: the dots of walk B on the map and the error at each point.</div>
+</div>
+<div class="scroll"><table>
+<tr><th>Time (estimate)</th><th>You</th><th>Assistant</th></tr>
+<tr><td>0:00 to 0:30</td><td>Answer round 2. Tape the points.</td><td>Prepares the programs on the Halo</td></tr>
+<tr><td>0:30 to 1:00</td><td>Record walk A. Send the videos to the Mac.</td><td></td></tr>
+<tr><td>1:00 to 2:30</td><td>Record walk B</td><td>Builds the map. Shows the map from above.</td></tr>
+<tr><td>2:30 to 4:00</td><td>Check the map</td><td>Locates walk B. Writes the report.</td></tr>
+<tr><td>4:00 to 5:00</td><td>Decide: pass, or repeat a walk</td><td></td></tr>
+<tr><td>5:00 to 8:00</td><td colspan="2">Reserve: a repeat in the empty venue, the WiFi stretch, or the start of milestone 2</td></tr>
+</table></div>
+<p>Nothing is live. Nothing needs a robot. The recordings stay as a test set for milestone 2.</p>
+</section>
+
+<section class="blk" data-id="pass" data-title="Pass criteria">
+<h2>When does milestone 1 pass?</h2>
+<div class="scroll"><table>
+<tr><th>Layer</th><th>Pass</th><th>If the layer fails</th></tr>
+<tr><td>Camera</td><td>At 8 of 10 points, the dot of walk B is within 1 m of the dot of walk A. Stretch target: 0.5 m.</td><td>Put AprilTags (printed square markers) on the walls.</td></tr>
+<tr><td>New camera</td><td>The same pass line holds for a second camera that the system has never seen.</td><td>Calibrate that camera once with a checkerboard.</td></tr>
+<tr><td>Wrong fixes</td><td>Counted, no threshold. A wrong fix is far off but looks confident.</td><td>Expected in look-alike places. The WiFi layer catches them in milestone 2.</td></tr>
+<tr><td>WiFi (stretch)</td><td>8 of 10 points in the correct zone. A zone is one room or one corridor section.</td><td>Add own ESP32-S3 beacons at the weak spots.</td></tr>
+</table></div>
+</section>
+
+<section class="blk" data-id="kit" data-title="What you need">
+<h2>What you need</h2>
+<div class="scroll"><table>
+<tr><th>Item</th><th>Job</th></tr>
+<tr><td>Phone</td><td>Records walk A and walk B. Landscape, main lens (1×), 1080p.</td></tr>
+<tr><td>Second camera</td><td>Records walk B again. Tests a camera that the system has never seen.</td></tr>
+<tr><td>10 paper sheets with large numbers, tape</td><td>Mark the floor points.</td></tr>
+<tr><td>Tape measure</td><td>Measures 2 distances between taped points. The distances set the metres of the map.</td></tr>
+<tr><td>Mac and Halo</td><td>The Mac receives the videos. The Halo builds the map.</td></tr>
+</table></div>
+</section>
+
+<section class="blk" data-id="halo" data-title="Halo check">
+<h2>The Halo, checked today</h2>
+<ul>
+  <li><b>The graphics chip works with PyTorch.</b> PyTorch 2.13.0 sees the Radeon 8060S with 94 GB of graphics memory.</li>
+  <li><b>A small test ran 9 times faster on the graphics chip:</b> 64 ms against 588 ms on the processor.</li>
+  <li><b>The libraries are installed.</b> OpenCV, pycolmap and LightGlue are in the folder <code>~/venue-loc</code> on the Halo. Nothing outside that folder changed.</li>
+  <li><b>The map building runs on the processor.</b> pycolmap has no graphics-chip support on the Halo. The Halo has 32 processor threads for this work.</li>
+  <li><b>A new camera needs no calibration file.</b> pycolmap can estimate the lens of an unknown camera from the picture. Walk B tests how well this works.</li>
+  <li><b>Measured speed:</b> COLMAP's own picture method needs 0.35 s to prepare one picture and 0.25 s to compare two pictures, on the processor. Milestone 1 uses this method.</li>
+  <li><b>One method failed:</b> the faster matcher (LightGlue) stops with a driver error on the graphics chip. The plan does not use LightGlue.</li>
+</ul>
+</section>
+
+
+<section class="blk" data-id="questions" data-title="Questions, round 2">
+<h2>Eight questions, round 2</h2>
+<p>Each question shows my recommended answer. Pick one answer and add a note where the answer needs detail. I plan no third round, because the deadline is short.</p>
+
+<div class="q" data-q="q1" data-title="Q1 — What must exist at the 8-hour mark?">
+  <h3>Q1 · What must exist at the 8-hour mark?</h3>
+  <p class="why">Milestone 1 proves the method on recordings. Milestone 1 shows no live dot. If you need a live dot in 8 hours, the plan must skip part of the checks.</p>
+  <label class="opt"><input type="radio" name="q1" value="Milestone 1 only: the proof on recordings. The event continues after." data-rec><span>Milestone 1 only: the proof on recordings. The event continues after.</span></label>
+  <label class="opt"><input type="radio" name="q1" value="A live dot on the map as well (milestone 2)"><span>A live dot on the map as well (milestone 2)</span></label>
+  <label class="opt"><input type="radio" name="q1" value="The final demo with robots"><span>The final demo with robots</span></label>
+  <textarea placeholder="Note: when does the event end? When is the demo?"></textarea>
+</div>
+
+<div class="q" data-q="q2" data-title="Q2 — Which layers are in the 8 hours?">
+  <h3>Q2 · Which layers are in the 8 hours?</h3>
+  <p class="why">The camera layer alone can give the dot. The WiFi layer costs about 2 to 3 hours more (estimate). No ESP32-S3 board is connected to this Mac, and the Mac has no flashing tool.</p>
+  <label class="opt"><input type="radio" name="q2" value="Camera first. WiFi only if the camera layer passes with time left." data-rec><span>Camera first. WiFi only if the camera layer passes with time left.</span></label>
+  <label class="opt"><input type="radio" name="q2" value="Camera and WiFi together from the start"><span>Camera and WiFi together from the start</span></label>
+  <textarea placeholder="Note: where is the ESP32-S3 board? Does a program run on it?"></textarea>
+</div>
+
+<div class="q" data-q="q3" data-title="Q3 — Is the first recording now, with people present?">
+  <h3>Q3 · Is the first recording now, with people present?</h3>
+  <p class="why">You asked whether moving people are a problem. I expect a moderate problem, not a blocker. The map builder drops points that move, as long as walls, ceilings and furniture fill most of each picture. A crowd that fills the picture can break the map. One walk now shows the real effect in about 1 hour. People will also be present when the robots run, so a test with people is the honest test.</p>
+  <label class="opt"><input type="radio" name="q3" value="Record walk A now, with people. Repeat in the empty venue only if the map breaks." data-rec><span>Record walk A now, with people. Repeat in the empty venue only if the map breaks.</span></label>
+  <label class="opt"><input type="radio" name="q3" value="Wait for the empty venue"><span>Wait for the empty venue</span></label>
+  <textarea placeholder="Note: at what time can the venue be empty?"></textarea>
+</div>
+
+<div class="q" data-q="q4" data-title="Q4 — Which camera records the map walk?">
+  <h3>Q4 · Which camera records the map walk?</h3>
+  <p class="why">A phone needs no new program. The MaixCAM2 does not answer on the network from this Mac, and its recorder program does not exist yet.</p>
+  <label class="opt"><input type="radio" name="q4" value="A phone video: landscape, main lens (1×), 1080p" data-rec><span>A phone video: landscape, main lens (1×), 1080p</span></label>
+  <label class="opt"><input type="radio" name="q4" value="The MaixCAM2"><span>The MaixCAM2</span></label>
+  <textarea placeholder="Note: which phone? Which other cameras can you use in the next 8 hours?"></textarea>
+</div>
+
+<div class="q" data-q="q5" data-title="Q5 — How do we check the 1 m?">
+  <h3>Q5 · How do we check the 1 m?</h3>
+  <p class="why">A COLMAP map has no metres and no floor plan to compare with. The check needs an answer key and at least one measured distance.</p>
+  <label class="opt"><input type="radio" name="q5" value="Same point twice: stand on each taped point in walk A and in walk B. Measure 2 distances between points. About 15 minutes." data-rec><span>Same point twice: stand on each taped point in walk A and in walk B. Measure 2 distances between points. About 15 minutes.</span></label>
+  <label class="opt"><input type="radio" name="q5" value="Measure all 10 points from the walls. More exact. About 1 hour."><span>Measure all 10 points from the walls. More exact. About 1 hour.</span></label>
+  <textarea placeholder="Note"></textarea>
+</div>
+
+<div class="q" data-q="q6" data-title="Q6 — How much setup may a new camera need?">
+  <h3>Q6 · How much setup may a new camera need?</h3>
+  <p class="why">The software can estimate the lens from each picture, so a new camera can join with no setup. The risk is a very wide lens (fisheye). Walk B with a second camera tests this.</p>
+  <label class="opt"><input type="radio" name="q6" value="No setup. A 1-minute checkerboard calibration is the fallback for a camera that fails." data-rec><span>No setup. A 1-minute checkerboard calibration is the fallback for a camera that fails.</span></label>
+  <label class="opt"><input type="radio" name="q6" value="Every camera type gets a 1-minute checkerboard calibration"><span>Every camera type gets a 1-minute checkerboard calibration</span></label>
+  <textarea placeholder="Note: which robot cameras do you know already? Is one a fisheye?"></textarea>
+</div>
+
+<div class="q" data-q="q7" data-title="Q7 — Which camera heights?">
+  <h3>Q7 · Which camera heights?</h3>
+  <p class="why">A robot locates best when the map camera saw the venue from a similar height. A second walk costs you 5 minutes. A second walk also makes the map building longer, so the map uses one walk first.</p>
+  <label class="opt"><input type="radio" name="q7" value="Two walks now, at the lowest and the highest robot camera height. The map uses one walk first." data-rec><span>Two walks now, at the lowest and the highest robot camera height. The map uses one walk first.</span></label>
+  <label class="opt"><input type="radio" name="q7" value="One walk at one height"><span>One walk at one height</span></label>
+  <textarea placeholder="Note: lowest and highest camera height in metres"></textarea>
+</div>
+
+<div class="q" data-q="q8" data-title="Q8 — Does the walk wait for the floor plan?">
+  <h3>Q8 · Does the walk wait for the floor plan?</h3>
+  <p class="why">A floor plan gives a cleaner background and the metres. The walk does not need the plan. If each taped point is at a column, a door edge or a wall corner, I can place the points on the plan later. A web search found no plan of hall C2. One venue listing says C2 is one hall of about 900 m² with a 6 m ceiling.</p>
+  <label class="opt"><input type="radio" name="q8" value="Start the walk now with the COLMAP picture. Add the floor plan as the background when I find one." data-rec><span>Start the walk now with the COLMAP picture. Add the floor plan as the background when I find one.</span></label>
+  <label class="opt"><input type="radio" name="q8" value="Wait for the floor plan before the walk"><span>Wait for the floor plan before the walk</span></label>
+  <textarea placeholder="Note: is C2 one large hall? Who can give you the plan?"></textarea>
+</div>
+</section>
+
+<section class="blk" data-id="general" data-title="Anything else">
+<h2>Anything else</h2>
+<p>Write here what the plan misses or gets wrong.</p>
+<textarea id="general" placeholder="Free comment"></textarea>
+</section>
+
+<p class="small" style="margin-top: 40px">Full plan: <a href="milestone-1-plan.md">milestone-1-plan.md</a>. Overview: <a href="plan.html">plan.html</a>. Details and sources: <a href="guide.html">guide.html</a>.</p>
+
+</main>
+
+<div class="bar">
+  <span class="count" id="count"></span>
+  <button class="primary" id="exportBtn">Export markdown</button>
+</div>
+
+<dialog id="dlg">
+  <h2>Your answers and comments</h2>
+  <p class="small">Copy this text and paste it into the chat.</p>
+  <textarea id="md" readonly></textarea>
+  <div class="row">
+    <button class="primary" id="copyBtn">Copy</button>
+    <button id="dlBtn">Download .md</button>
+    <span class="small" id="copied"></span>
+    <span class="sp"></span>
+    <button class="link" id="resetBtn">Clear all input</button>
+    <button id="closeBtn">Close</button>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  const KEY = "m1-review-round2";
+  const blank = () => ({ answers: {}, comments: {}, general: "" });
+  let state = blank();
+  try { state = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} updateCount(); };
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+
+  // recommended badges
+  document.querySelectorAll("input[data-rec]").forEach(i => i.parentElement.querySelector("span").append(el("span", "rec", "recommended")));
+
+  // questions
+  const questions = [...document.querySelectorAll(".q")];
+  questions.forEach(q => {
+    const id = q.dataset.q, note = q.querySelector("textarea");
+    const a = state.answers[id] || {};
+    q.querySelectorAll("input[type=radio]").forEach(r => {
+      r.checked = r.value === a.choice;
+      r.addEventListener("change", () => { answer(id).choice = r.value; answer(id).rec = r.hasAttribute("data-rec"); mark(q); save(); });
+    });
+    note.value = a.note || "";
+    note.addEventListener("input", () => { answer(id).note = note.value; mark(q); save(); });
+    mark(q);
+  });
+  function answer(id) { return state.answers[id] || (state.answers[id] = {}); }
+  function answered(id) { const a = state.answers[id]; return !!(a && (a.choice || (a.note || "").trim())); }
+  function mark(q) { q.classList.toggle("answered", answered(q.dataset.q)); }
+
+  // comments on every section and every question
+  const targets = [...document.querySelectorAll("section.blk, .q")];
+  targets.forEach(t => {
+    const id = t.dataset.id || t.dataset.q;
+    if (id === "general") return;
+    const bar = el("div", "cbar"), list = el("div"), add = el("button", "cadd", "+ Comment");
+    bar.append(list, add); t.append(bar);
+    const render = () => {
+      list.replaceChildren(...(state.comments[id] || []).map((text, i) => {
+        const c = el("div", "comment"), p = el("p", null, text), del = el("button", "link", "Delete");
+        del.addEventListener("click", () => { state.comments[id].splice(i, 1); if (!state.comments[id].length) delete state.comments[id]; save(); render(); });
+        c.append(p, del); return c;
+      }));
+    };
+    add.addEventListener("click", () => {
+      if (bar.querySelector(".cform")) return;
+      const form = el("div", "cform"), ta = el("textarea"), row = el("div", "row"), ok = el("button", "primary", "Save comment"), no = el("button", null, "Cancel");
+      ta.placeholder = "Comment on: " + t.dataset.title;
+      row.append(ok, no); form.append(ta, row); bar.insertBefore(form, add); ta.focus();
+      const commit = () => { const v = ta.value.trim(); if (v) { (state.comments[id] || (state.comments[id] = [])).push(v); save(); render(); } form.remove(); };
+      ok.addEventListener("click", commit);
+      no.addEventListener("click", () => form.remove());
+      ta.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) commit(); });
+    });
+    render();
+  });
+
+  const general = document.getElementById("general");
+  general.value = state.general || "";
+  general.addEventListener("input", () => { state.general = general.value; save(); });
+
+  function updateCount() {
+    const a = questions.filter(q => answered(q.dataset.q)).length;
+    const c = Object.values(state.comments).reduce((n, l) => n + l.length, 0);
+    document.getElementById("count").textContent = `${a} of ${questions.length} questions answered · ${c} comment${c === 1 ? "" : "s"}`;
+  }
+
+  function toMarkdown() {
+    const d = new Date(), pad = n => String(n).padStart(2, "0");
+    const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const quote = s => s.trim().split("\n").map(l => "  " + l).join("\n").trim();
+    const done = questions.filter(q => answered(q.dataset.q)).length;
+    const out = ["# Milestone 1 review, round 2", "", `Exported: ${stamp}`, "", `## Answers (${done} of ${questions.length})`, ""];
+    questions.forEach(q => {
+      const a = state.answers[q.dataset.q] || {};
+      out.push(`### ${q.dataset.title}`);
+      const noteOnly = (a.note || "").trim() ? "- **Answer:** see note" : "- **Answer:** _not answered_";
+      out.push(a.choice ? `- **Answer:** ${a.choice}${a.rec ? " *(recommended)*" : ""}` : noteOnly);
+      if ((a.note || "").trim()) out.push(`- **Note:** ${quote(a.note)}`);
+      (state.comments[q.dataset.q] || []).forEach(c => out.push(`- **Comment:** ${quote(c)}`));
+      out.push("");
+    });
+    const secs = targets.filter(t => t.dataset.id && (state.comments[t.dataset.id] || []).length);
+    out.push("## Comments on the plan", "");
+    if (!secs.length) out.push("_none_", "");
+    secs.forEach(t => { out.push(`### ${t.dataset.title}`); state.comments[t.dataset.id].forEach(c => out.push(`- ${quote(c)}`)); out.push(""); });
+    out.push("## Anything else", "", (state.general || "").trim() || "_none_", "");
+    return out.join("\n");
+  }
+
+  const dlg = document.getElementById("dlg"), md = document.getElementById("md"), copied = document.getElementById("copied");
+  document.getElementById("exportBtn").addEventListener("click", () => { md.value = toMarkdown(); copied.textContent = ""; dlg.showModal(); md.scrollTop = 0; });
+  document.getElementById("closeBtn").addEventListener("click", () => dlg.close());
+  document.getElementById("copyBtn").addEventListener("click", async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(md.value); ok = true; } catch (e) { md.select(); try { ok = document.execCommand("copy"); } catch (e2) {} }
+    copied.textContent = ok ? "Copied." : "Select the text and copy it by hand.";
+  });
+  document.getElementById("dlBtn").addEventListener("click", () => {
+    const a = el("a"); a.href = URL.createObjectURL(new Blob([md.value], { type: "text/markdown" })); a.download = "milestone-1-review.md";
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    if (!confirm("Clear all answers and comments on this page?")) return;
+    localStorage.removeItem(KEY); location.reload();
+  });
+  updateCount();
+})();
+</script>
+</body>
+</html>
