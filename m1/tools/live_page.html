@@ -1,0 +1,319 @@
+<!doctype html><meta charset=utf-8><title>Live position map</title>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#0b0f14;color:#cbd5e1;font:14px system-ui}
+#app{display:flex;height:100%}
+#mapwrap{flex:1;min-width:0;display:flex;flex-direction:column}
+#map{flex:1;min-height:0;width:100%;display:block}
+.wall{fill:none;stroke:#64748b;stroke-width:1.2px;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.stop{fill:#f59e0b}
+.ring{fill:none;stroke:#f59e0b;stroke-opacity:.5;stroke-width:1px;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.stop-num{fill:#fff;font-weight:700;font-size:1.3px;paint-order:stroke;stroke:#0b0f14;stroke-width:.25px}
+.trail{fill:none;stroke-width:2px;stroke-opacity:.7;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.dot{stroke-width:2.5px;vector-effect:non-scaling-stroke}
+.cam-label{font-size:1.1px;font-weight:600;paint-order:stroke;stroke:#0b0f14;stroke-width:.3px}
+#banners{display:flex;flex-direction:column;gap:8px;padding:12px 12px 0}
+#banners:empty{display:none}
+.banner{padding:10px 14px;border-radius:8px;font-weight:600;color:#fff}
+.banner.warn{background:#92400ee6;border:1px solid #f59e0b}
+.banner.err{background:#7f1d1de6;border:1px solid #f43f5e}
+#panel{width:330px;flex:none;overflow:auto;border-left:1px solid #1e293b;padding:14px 16px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px}
+h1{margin:0;font-size:17px;color:#fff}
+h2{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#94a3b8}
+.small{font-size:12px;color:#94a3b8}
+.card{background:#111827;border:1px solid #1e293b;border-radius:8px;padding:10px 12px}
+.card .head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.card .head b{color:#fff;font-size:15px}
+.sw{width:12px;height:12px;border-radius:50%;flex:none}
+.state{margin-left:auto;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px}
+.state.fix{background:#064e3b;color:#6ee7b7}
+.state.nofix{background:#374151;color:#e5e7eb}
+.state.none{background:#1f2937;color:#94a3b8}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:0;font-size:13px}
+dt{color:#94a3b8}
+dd{margin:0;font-variant-numeric:tabular-nums}
+#empty{font-size:13px;color:#94a3b8}
+.key{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;margin-right:6px}
+#legend{font-size:12px;line-height:1.8}
+#notes{margin:0;padding-left:18px;font-size:12px;color:#94a3b8;line-height:1.5}
+#notes-box{margin-top:auto}
+#offline{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.7;padding:20px}
+#offline[hidden],#app[hidden]{display:none}
+#offline b{color:#fff;font-size:20px}
+code{background:#1e293b;padding:2px 6px;border-radius:4px;color:#e2e8f0}
+</style>
+<div id=app hidden>
+  <div id=mapwrap>
+    <div id=banners></div>
+    <svg id=map xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
+      <g id=walls></g><g id=stops></g><g id=tracks></g>
+    </svg>
+  </div>
+  <aside id=panel>
+    <div><h1>Live position map</h1><div id=status class=small></div></div>
+    <div id=cams><div id=empty>No camera has sent a picture yet.</div></div>
+    <div id=legend>
+      <span class=key style="background:#f59e0b"></span>taped point; dashed ring: 1 m around it<br>
+      <span class=key style="background:#3b82f6"></span>camera position (each camera its own colour)<br>
+      <span class=key style="background:#6b7280"></span>no position in the newest picture: last position<br>
+      line and small points: positions of the last 60 s
+    </div>
+    <div id=notes-box><h2>Known map errors</h2><ul id=notes></ul></div>
+  </aside>
+</div>
+<div id=offline hidden>
+  <div><b>Open this page through live.py</b><br>
+  This file needs the floor plan and the live positions from the relay.<br>
+  Run <code>python3 m1/tools/live.py</code> and open <code>http://127.0.0.1:8780/</code>.<br>
+  <span id=offline-why class=small></span></div>
+</div>
+<script type="application/json" id=map-data>__MAP__</script>
+<script>
+'use strict';
+const SVGNS = 'http://www.w3.org/2000/svg';
+const PALETTE = ['#3b82f6', '#10b981', '#e879f9', '#f43f5e', '#22d3ee', '#a3e635', '#fb923c', '#818cf8'];
+const GREY = '#6b7280';
+const TRAIL_MS = 60000;   // trail length
+const GAP_MS = 5000;      // fixes further apart in time are not joined by the trail line
+const MARGIN = 5;         // metres of empty view around the walls
+const DOT_PAD = 3;        // metres kept around every drawn position
+const DELAYS = 30;        // delays kept for the median
+const $ = id => document.getElementById(id);
+const r2 = v => Math.round(v * 100) / 100;
+
+function svg(tag, attrs, parent) {
+  const node = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+function html(tag, attrs, parent) {
+  const node = Object.assign(document.createElement(tag), attrs);
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+let map = null;
+try {
+  const raw = $('map-data').textContent.trim();
+  if (raw[0] !== '{') throw new Error('The floor plan was not filled in (page opened as a file).');
+  map = JSON.parse(raw);
+} catch (error) {
+  $('offline-why').textContent = error.message;
+  $('offline').hidden = false;
+}
+if (map) start(map);
+
+function start(map) {
+  $('app').hidden = false;
+  const tracks = $('tracks');
+  const cams = new Map();       // camera name -> state
+  const colours = new Map();    // camera name -> colour, kept across reconnects
+  let halo = 'ready', haloMessage = '', streamUp = null, viewBox = '';   // streamUp null: first connection pending
+
+  // walls: one path, plan y flipped to SVG y
+  const base = {x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity};
+  const grow = (b, x, y, pad = 0) => {
+    if (x - pad < b.x0) b.x0 = x - pad;
+    if (x + pad > b.x1) b.x1 = x + pad;
+    if (y - pad < b.y0) b.y0 = y - pad;
+    if (y + pad > b.y1) b.y1 = y + pad;
+  };
+  const path = [];
+  for (const [x1, y1, x2, y2] of map.walls || []) {
+    path.push(`M${r2(x1)} ${r2(-y1)}L${r2(x2)} ${r2(-y2)}`);
+    grow(base, x1, y1); grow(base, x2, y2);
+  }
+  svg('path', {d: path.join(''), class: 'wall'}, $('walls'));
+  for (const stop of map.stops || []) {
+    const [x, y] = stop.xy;
+    grow(base, x, y);
+    svg('circle', {cx: x, cy: -y, r: 1, class: 'ring'}, $('stops'));    // test 4: the dot must land inside the ring
+    svg('circle', {cx: x, cy: -y, r: 0.35, class: 'stop'}, $('stops'));
+    svg('text', {x: x + 0.45, y: -y - 0.45, class: 'stop-num'}, $('stops')).textContent = stop.point;
+  }
+  if (!isFinite(base.x0)) Object.assign(base, {x0: 0, y0: 0, x1: 50, y1: 40});
+  Object.assign(base, {x0: base.x0 - MARGIN, y0: base.y0 - MARGIN, x1: base.x1 + MARGIN, y1: base.y1 + MARGIN});
+
+  for (const note of map.notes || []) html('li', {textContent: note}, $('notes'));
+  if (!(map.notes || []).length) $('notes-box').hidden = true;
+
+  function camera(name) {
+    let c = cams.get(name);
+    if (c) return c;
+    if (!colours.has(name)) colours.set(name, PALETTE[colours.size % PALETTE.length]);
+    const colour = colours.get(name);
+    const g = svg('g', {}, tracks);
+    c = {
+      name, colour, lastSeq: -Infinity, last: null, lastFix: null, trail: [], delays: [], lastDelay: null,
+      g,
+      line: svg('path', {class: 'trail', stroke: colour}, g),
+      points: svg('g', {fill: colour, 'fill-opacity': 0.8}, g),
+      dot: svg('circle', {r: 0.5, class: 'dot', visibility: 'hidden'}, g),
+      label: svg('text', {class: 'cam-label', fill: colour, visibility: 'hidden'}, g),
+    };
+    c.labelName = svg('tspan', {}, c.label);
+    c.labelAge = svg('tspan', {fill: '#e5e7eb'}, c.label);
+    const card = html('div', {className: 'card'}, $('cams'));
+    const head = html('div', {className: 'head'}, card);
+    html('span', {className: 'sw', style: `background:${colour}`}, head);
+    html('b', {textContent: name}, head);
+    c.state = html('span', {className: 'state none'}, head);
+    const list = html('dl', {}, card);
+    const row = label => { html('dt', {textContent: label}, list); return html('dd', {textContent: '–'}, list); };
+    c.ageCell = row('Last position');
+    c.inliersCell = row('Inliers');
+    c.secondsCell = row('Halo time');
+    c.focalCell = row('Focal length');
+    c.delayCell = row('Picture to dot');
+    c.card = card;
+    $('empty').hidden = true;
+    cams.set(name, c);
+    return c;
+  }
+
+  // Returns the camera, or null for an answer that is already on the page.
+  function apply(a) {
+    const c = camera(a.camera);
+    if (a.seq <= c.lastSeq) return null;
+    c.lastSeq = a.seq;
+    c.last = a;
+    if (a.fix && a.x != null && a.y != null) {
+      c.lastFix = {x: a.x, y: a.y, taken: a.taken};
+      c.trail.push(c.lastFix);
+    }
+    return c;
+  }
+
+  function drawTrail(c) {
+    // a gap of more than GAP_MS between fixes breaks the line: no straight line through walls
+    c.line.setAttribute('d', c.trail.map((p, i) =>
+      `${i && p.taken - c.trail[i - 1].taken <= GAP_MS ? 'L' : 'M'}${r2(p.x)} ${r2(-p.y)}`).join(''));
+    c.points.replaceChildren(...c.trail.map(p => svg('circle', {cx: r2(p.x), cy: r2(-p.y), r: 0.13})));
+  }
+
+  function draw(c) {
+    drawTrail(c);
+    const a = c.last;
+    if (c.lastFix) {
+      const fixNow = a.fix;
+      const {x, y} = c.lastFix;
+      c.dot.setAttribute('cx', x); c.dot.setAttribute('cy', -y);
+      c.dot.setAttribute('fill', fixNow ? c.colour : GREY);
+      c.dot.setAttribute('stroke', fixNow ? '#fff' : c.colour);
+      c.dot.setAttribute('visibility', 'visible');
+      c.label.setAttribute('x', x + 0.75); c.label.setAttribute('y', -y + 0.35);
+      c.label.setAttribute('visibility', 'visible');
+      c.labelName.textContent = c.name;
+      // keep the dot on top of the other cameras' trails
+      tracks.appendChild(c.g);
+    }
+    c.state.className = 'state ' + (!c.lastFix && !a.fix ? 'none' : a.fix ? 'fix' : 'nofix');
+    c.state.textContent = a.fix ? 'fix' : a.x != null ? 'no fix (weak)' : 'no fix';
+    c.inliersCell.textContent = a.inliers;
+    c.secondsCell.textContent = a.seconds != null ? `${a.seconds.toFixed(2)} s` : '–';
+    c.focalCell.textContent = a.focal != null ? `${Math.round(a.focal)} px (${a.focal_state})` : '–';
+    ages(c, Date.now());
+  }
+
+  function ages(c, now) {
+    if (!c.lastFix) {
+      c.ageCell.textContent = 'no position yet';
+      return;
+    }
+    const text = `last fix ${Math.max(0, Math.floor((now - c.lastFix.taken) / 1000))} s ago`;
+    c.ageCell.textContent = text;
+    c.labelAge.textContent = c.last.fix ? '' : ` · ${text}`;
+  }
+
+  function drawDelay(c) {
+    if (c.lastDelay == null) { c.delayCell.textContent = '–'; return; }
+    const sorted = [...c.delays].sort((p, q) => p - q);
+    const mid = sorted.length >> 1;
+    const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    c.delayCell.textContent = `last ${(c.lastDelay / 1000).toFixed(1)} s · median ${(median / 1000).toFixed(1)} s (${sorted.length})`;
+  }
+
+  function prune(now) {
+    for (const c of cams.values()) {
+      const keep = c.trail.findIndex(p => now - p.taken <= TRAIL_MS);
+      if (keep !== 0) {
+        c.trail = keep < 0 ? [] : c.trail.slice(keep);
+        drawTrail(c);
+      }
+      ages(c, now);
+    }
+  }
+
+  function fit() {
+    const b = {...base};
+    for (const c of cams.values()) {
+      if (c.lastFix) grow(b, c.lastFix.x, c.lastFix.y, DOT_PAD);
+      for (const p of c.trail) grow(b, p.x, p.y, DOT_PAD);
+    }
+    const box = `${r2(b.x0)} ${r2(-b.y1)} ${r2(b.x1 - b.x0)} ${r2(b.y1 - b.y0)}`;
+    if (box !== viewBox) $('map').setAttribute('viewBox', viewBox = box);
+  }
+
+  function banners() {
+    const list = [];
+    if (streamUp === false) list.push(['err', 'Lost the connection to live.py. Reconnecting…']);
+    if (halo === 'loading') list.push(['warn', 'Loading the map on the Halo…']);
+    if (halo === 'lost') list.push(['err', haloMessage || 'Lost the connection to the Halo.']);
+    $('banners').replaceChildren(...list.map(([kind, text]) => html('div', {className: 'banner ' + kind, textContent: text})));
+    $('status').textContent = `Halo: ${halo} · live.py: ${streamUp ? 'connected' : streamUp === null ? 'connecting…' : 'disconnected'}`;
+  }
+
+  function reset() {
+    for (const c of cams.values()) { c.g.remove(); c.card.remove(); }
+    cams.clear();
+    $('empty').hidden = false;
+  }
+
+  function handle(m) {
+    if (m.type === 'snapshot') {
+      reset();
+      streamUp = true;
+      halo = m.halo; haloMessage = '';
+      const touched = new Set();
+      for (const a of m.answers || []) { const c = apply(a); if (c) touched.add(c); }
+      for (const c of touched) draw(c);
+      prune(Date.now());
+      fit();
+      banners();
+    } else if (m.type === 'answer') {
+      const c = apply(m);
+      if (!c) return;
+      draw(c);
+      fit();
+      c.lastDelay = Date.now() - m.taken;     // picture to dot, measured once the answer is drawn
+      c.delays.push(c.lastDelay);
+      if (c.delays.length > DELAYS) c.delays.shift();
+      drawDelay(c);
+    } else if (m.type === 'status') {
+      halo = m.halo; haloMessage = m.message || '';
+      banners();
+    }
+  }
+
+  function connect() {
+    const events = new EventSource('/api/events');
+    events.onmessage = event => {
+      let message;
+      try { message = JSON.parse(event.data); } catch { return; }
+      handle(message);
+    };
+    events.onerror = () => {
+      streamUp = false;
+      banners();
+      if (events.readyState === EventSource.CLOSED) setTimeout(connect, 2000);  // the browser gave up: start again
+    };
+  }
+
+  fit();
+  banners();
+  connect();
+  setInterval(() => { const now = Date.now(); prune(now); fit(); }, 250);
+}
+</script>
