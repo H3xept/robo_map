@@ -110,14 +110,19 @@ class Voice:
         text = " ".join(self.transcriber.transcribe(audio).split())
         if not text:
             return {"text": "", "stopped": False, "sent": False}
+        self.fleet.journal.add("voice", text=text)
         stopped = bool(STOP_WORD.search(text))
         if stopped:
             self.fleet.stop("all")
-        heard = {"text": text, "stopped": stopped}
-        if self.tell is None:
-            return {**heard, "sent": False, "error": NO_TOKEN}
-        try:
-            self.tell(f"Voice: {text}")
-        except OSError as error:
-            return {**heard, "sent": False, "error": f"the OpenClaw Gateway did not take the text: {error}"}
+        heard, message, failure = {"text": text, "stopped": stopped}, f"Voice: {text}", NO_TOKEN
+        if self.tell is not None:
+            try:
+                self.tell(message)
+                failure = None
+            except OSError as error:
+                failure = f"the OpenClaw Gateway did not take the text: {error}"
+        if failure:
+            self.fleet.journal.add("wake", text=message, error=failure)
+            return {**heard, "sent": False, "error": failure}
+        self.fleet.journal.add("wake", text=message)
         return {**heard, "sent": True}

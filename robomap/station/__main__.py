@@ -23,6 +23,7 @@ from robomap.station import acceptance, arm, recording, shoulder
 from robomap.station import settings as config
 from robomap.station.agent_tools import Fleet, wake, wake_sender
 from robomap.station.cameras import MaixcamUsb
+from robomap.station.chat import Chat
 from robomap.station.locator import Link, deploy
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
@@ -115,6 +116,7 @@ def main() -> int:
     tracker = Tracker()
     token = os.environ.get("CLAW_HOOK_TOKEN")
     fleet = Fleet(tracker, robots, wake_sender(settings.gateway, token) if token else None)
+    chat = Chat(settings.gateway, os.environ.get("OPENCLAW_GATEWAY_TOKEN"), fleet.journal)
     transcriber = Transcriber(settings.voice) if settings.voice else None
     voice = transcriber and Voice(transcriber, fleet, partial(wake, settings.gateway, token) if token else None)
     recorder = recording.Recorder(config.DATA / "sessions" / time.strftime("%Y%m%d-%H%M%S")) if args.record else None
@@ -137,9 +139,12 @@ def main() -> int:
             for name in dict.fromkeys(answer["camera"] for answer in answers):
                 tracker.add_camera(name, "ready", f"Playback of {args.playback}")
         inbox = settings.inbox if mode == "live" and settings.push_cameras else None
-        servers = serve(tracker, fleet, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token), voice)
+        servers = serve(tracker, fleet, chat, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token),
+                        voice)
         address = f"http://127.0.0.1:{settings.port}/"
         say(f"dashboard: {address}   (Ctrl-C stops everything)")
+        if not chat.available:
+            say("the chat of the dashboard is off: agent/start.sh starts the agent and gives the station its token")
         if inbox:
             say(f"inbox for the push cameras: http://{inbox.bind}:{inbox.port}/api/picture  (0.0.0.0 = every address of this Mac)")
         if transcriber:

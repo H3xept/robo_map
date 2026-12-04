@@ -7,6 +7,7 @@ from pathlib import Path
 from robomap.station import settings
 from robomap.station.agent_tools import Fleet
 from robomap.station.arm import Arm
+from robomap.station.chat import Chat
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
 from robomap.station.voice import NO_TOKEN, SpeechError, Transcriber, Voice
@@ -58,6 +59,17 @@ class VoiceTest(unittest.TestCase):
         heard = Voice(Heard("Wave with the arm three times."), self.fleet, self.tell).command(b"audio")
         self.assertEqual(heard, {"text": "Wave with the arm three times.", "stopped": False, "sent": True})
         self.assertEqual(self.told, [("Voice: Wave with the arm three times.", "running")])
+
+    def test_journal_shows_the_voice_command_the_stop_and_the_text_the_agent_did_not_get(self):
+        def gateway_down(text: str) -> None:
+            raise ConnectionRefusedError("connection refused")
+
+        Voice(Heard("Stop!"), self.fleet, gateway_down).command(b"audio")
+        events = self.fleet.journal.events()
+        heard = next(k for k, e in enumerate(events) if e["kind"] == "voice")
+        self.assertEqual([(e["kind"], e.get("text") or e.get("state") or e.get("command")) for e in events[heard:]],
+                         [("voice", "Stop!"), ("command", "stop"), ("task", "stopped"), ("wake", "Voice: Stop!")])
+        self.assertIn("connection refused", events[-1]["error"])
 
     def test_a_word_that_contains_stop_is_not_a_stop(self):
         heard = Voice(Heard("Show the nonstop tour"), self.fleet, self.tell).command(b"audio")
@@ -111,7 +123,8 @@ class SpeechServerTest(unittest.TestCase):
     def start(self, voice) -> None:
         self.tracker = Tracker()
         self.port, self.inbox = free_port(), free_port()
-        self.servers = serve(self.tracker, Fleet(self.tracker, []), "live", self.port,
+        fleet = Fleet(self.tracker, [])
+        self.servers = serve(self.tracker, fleet, Chat("http://127.0.0.1:9", None, fleet.journal), "live", self.port,
                              ("127.0.0.1", self.inbox, self.TOKEN), voice)
 
     def tearDown(self):
