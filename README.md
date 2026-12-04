@@ -35,6 +35,8 @@ Read in this order. The HTML pages do not render on GitHub: clone the repository
 
 [`docs/milestone-1.html`](docs/milestone-1.html) is the question form for milestone 1. It holds the round-2 questions and exports the answers as Markdown.
 
+[`docs/claw-controller.html`](docs/claw-controller.html) is the plan for the OpenClaw swarm controller: one chat agent commands all robots. Steps 1 and 2 of 6 are built. Run `claw/start.sh` and type a command in the chat, for example "send robot 1 to point 3". The script needs Docker Desktop and `OPENROUTER_API_KEY` in the shell. When the live map (`python3 m1/tools/live.py`) runs too, the agent also knows where the person with the camera is: ask "where is everyone?". With `claw/start.sh --arm root@192.168.116.102` the agent also commands the real robot arm: type "wave". Stand next to the arm, with its power switch in reach, when you do that.
+
 ## Milestones
 
 | Milestone | What happens | Done when |
@@ -62,6 +64,15 @@ docs/
   guide.html              the full guide with sources
   milestone-1-plan.md     milestone 1: steps, pass criteria, risks, open questions
   milestone-1.html        milestone 1 question form (exports answers as Markdown)
+  claw-controller.html    the plan of the claw controller, with the test results of each built step
+claw/                     the claw controller: an OpenClaw agent commands the robots
+  start.sh                one command: starts the fleet hub and the OpenClaw Gateway (in Docker)
+  hub.py                  fleet hub: robot state, simulated robots, the tools of the agent, STOP
+  arm_sidecar.py          the program that the hub runs on the computer of the robot arm (the wave)
+  fleet_page.html         map page of the hub with the STOP button (http://127.0.0.1:8790/)
+  compose.yml             the OpenClaw Gateway container
+  AGENTS.md               the instructions of the agent
+  state/                  OpenClaw settings, chat history and tokens (git ignores this folder)
 research/                 deep-dive notes, one topic per file
   01-visual-slam-and-mapping.md
   02-visual-relocalisation.md

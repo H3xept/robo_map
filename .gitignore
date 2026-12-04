@@ -14,3 +14,6 @@ m1/out/map/
 *.db
 *.db-shm
 *.db-wal
+
+# OpenClaw files and tokens of the claw controller
+claw/state/
