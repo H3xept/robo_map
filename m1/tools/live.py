@@ -2,6 +2,7 @@
 
   python3 m1/tools/live.py                                    the MaixCAM2 on the USB cable
   python3 m1/tools/live.py --replay walk-b/frames/maixcam     recorded pictures instead (acceptance tests 1 and 2)
+  python3 m1/tools/live.py --record                           the MaixCAM2, and keep every picture and answer
 
 The page is http://127.0.0.1:8780/. Ctrl-C stops the camera program on the board and the service on the Halo,
 then checks both. Design and tests: docs/live-map-prd.md. Python standard library only.
@@ -194,6 +195,42 @@ class Board:
             self.remote.forget()
 
 
+class Recorder:
+    """Keeps every picture that went to the Halo and its answer, so that a live walk can be studied afterwards."""
+
+    def __init__(self, camera: str):
+        self.folder = M1 / "out" / f"live-{camera}-{time.strftime('%Y%m%d-%H%M%S')}"
+        self.handle = self.writer = None        # opened at the first picture: a failed start leaves no folder
+        self.count = self.fixes = self.longest = 0
+        self.since: int | None = None           # time of the last fix, or of the first picture before any fix
+
+    def add(self, jpeg: bytes, a: dict) -> None:
+        if self.handle is None:
+            self.folder.mkdir(parents=True)
+            self.handle = open(self.folder / "answers.csv", "w", newline="")
+            self.writer = csv.writer(self.handle)
+            self.writer.writerow(["picture", "fix", "inliers", "matches", "searched", "x", "y", "heading_deg",
+                                  "seconds", "taken", "done"])
+        self.count += 1
+        name = f"live-{self.count:05d}.jpg"     # not 00001.jpg: those names belong to walk B in --compare
+        (self.folder / name).write_bytes(jpeg)
+        self.writer.writerow([name, a["fix"], a["inliers"], a["matches"], a["searched"], a["x"], a["y"],
+                              a["heading_deg"], a["seconds"], a["taken"], a["done"]])
+        self.handle.flush()
+        self.since = self.since or a["taken"]
+        self.longest = max(self.longest, a["done"] - self.since)
+        if a["fix"]:
+            self.fixes += 1
+            self.since = a["done"]
+
+    def close(self) -> str:
+        if self.handle is None:
+            return "recorded no picture"
+        self.handle.close()
+        return (f"recorded {self.count} pictures, {self.fixes} with a fix ({self.fixes / self.count:.0%}); longest "
+                f"time without a fix {self.longest / 1000:.0f} s. Folder: m1/out/{self.folder.name}/")
+
+
 # ---------------------------------------------------------------- relay
 
 class Relay:
@@ -210,6 +247,7 @@ class Relay:
         self.seq = 0
         self.stopping = threading.Event()
         self.failure: str | None = None
+        self.recorder: Recorder | None = None
 
     def submit(self, camera: str, jpeg: bytes, reply: dict | None = None) -> None:
         with self.lock:
@@ -242,6 +280,8 @@ class Relay:
                 if answer["fix"]:
                     self.last_fix[camera] = answer
                 self.publish(answer)
+            if self.recorder:
+                self.recorder.add(jpeg, answer)
             if reply is not None:
                 reply["answer"] = answer
                 reply["done"].set()
@@ -456,6 +496,8 @@ def main() -> int:
     parser.add_argument("--radius", type=float, default=8.0, help="metres around the last fix that the Halo searches")
     parser.add_argument("--port", type=int, default=8780, help="port of the page on this Mac")
     parser.add_argument("--no-browser", action="store_true", help="do not open the page in the browser")
+    parser.add_argument("--record", action="store_true",
+                        help="keep every picture sent to the Halo and its answer in m1/out/live-<camera>-<time>/")
     parser.add_argument("--replay", help="folder of pictures, relative to m1, instead of the board")
     parser.add_argument("--step", type=int, default=2, help="replay every n-th picture")
     parser.add_argument("--compare", default="out/fixes-walk-b_frames_maixcam.csv",
@@ -464,9 +506,12 @@ def main() -> int:
     args.camera = args.camera or ("replay" if args.replay else "maixcam")
     if not CAMERA_NAME.match(args.camera):
         parser.error("--camera: use letters, digits, - or _")
+    if args.record and args.replay:
+        parser.error("--record works with the camera only; the replay writes its own answer file")
 
     halo = Halo(args.halo, args.halo_root)
     relay = Relay(halo)
+    relay.recorder = Recorder(args.camera) if args.record else None
     board = server = dispatcher = None
     signal.signal(signal.SIGTERM, lambda *_: relay.stop())
     try:
@@ -514,6 +559,8 @@ def main() -> int:
                     say(part.stop_and_check())
                 except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
                     say(f"could not check {part.remote.host}: {error}")
+        if relay.recorder:
+            say(relay.recorder.close())
     if relay.failure:
         say(f"stopped because {relay.failure}")
         return 1
