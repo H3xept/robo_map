@@ -42,7 +42,7 @@ def start_voice(transcriber: Transcriber, model: str) -> None:
     except SpeechError as error:
         say(f"voice commands: {error}. The next voice command tries again.")
     else:
-        say("voice commands: ready. Hold Talk on the dashboard.")
+        say("voice commands: ready. Hold Talk on the dashboard, or the button of a voice device.")
 
 
 def arguments() -> argparse.Namespace:
@@ -139,15 +139,19 @@ def main() -> int:
             tracker.set_venue(venue)
             for name in dict.fromkeys(answer["camera"] for answer in answers):
                 tracker.add_camera(name, "ready", f"Playback of {args.playback}")
-        inbox = settings.inbox if mode == "live" and settings.push_cameras else None
+        pictures = mode == "live" and bool(settings.push_cameras)
+        speech = bool(voice and settings.inbox.token)       # voice devices, for example the StickS3
+        inbox = settings.inbox if pictures or speech else None
         servers = serve(tracker, fleet, chat, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token),
                         voice)
         address = f"http://127.0.0.1:{settings.port}/"
         say(f"dashboard: {address}   (Ctrl-C stops everything)")
         if not chat.available:
             say("the chat of the dashboard is off: agent/start.sh starts the agent and gives the station its token")
-        if inbox:
+        if pictures:
             say(f"inbox for the push cameras: http://{inbox.bind}:{inbox.port}/api/picture  (0.0.0.0 = every address of this Mac)")
+        if speech:
+            say(f"inbox for the voice devices: http://{inbox.bind}:{inbox.port}/api/speech  (0.0.0.0 = every address of this Mac)")
         if transcriber:
             if not token:
                 say("voice commands: no CLAW_HOOK_TOKEN, so the agent gets no text. A stop word still stops the robots. "

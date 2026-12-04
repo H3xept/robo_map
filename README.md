@@ -58,6 +58,7 @@ build a map.
 | Shoulder robot (Orange Pi, camera on a gimbal) | Pictures over WiFi; the station reads its tracking state | Position and state only; no commands |
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave |
 | Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); a spoken "stop" stops the robots at once |
+| Voice stick (M5Stack StickS3) | Hold the front button and speak; the stick sends the audio to the station over WiFi | Optional (`[voice]` and an `[inbox]` token); tested on the stick |
 
 ## Where things are
 
@@ -67,7 +68,7 @@ build a map.
 | `robomap/locator/` | The locate service that runs on the Halo, one per camera |
 | `robomap/voice/` | The speech service for voice commands (Parakeet), a child process of the station |
 | `robomap/mapping/` | Tools that build the map and the 3D view |
-| `robomap/devices/` | Programs that run on the MaixCAM2, on the Orange Pi and on the arm computer |
+| `robomap/devices/` | Programs that run on the MaixCAM2, on the Orange Pi, on the arm computer and on the voice stick |
 | `agent/` | The OpenClaw Gateway (Docker) and the instructions of the agent |
 | `venue/` | The floor plan, the map-to-plan fit, and one sample session |
 | `tests/` | Unit tests without hardware: `python3 -m unittest discover -s tests -t .` |

@@ -12,9 +12,10 @@ flowchart LR
     wifi["MaixCAM2 on the body, WiFi<br/>maixcam_snapshot.py"]
     pi["Shoulder robot<br/>Orange Pi, camera on a gimbal"]
     arm["Robot arm<br/>arm_sidecar.py"]
+    stick["Voice stick<br/>StickS3, stick_voice"]
   end
   subgraph Mac["Mac: the station (python3 -m robomap.station)"]
-    inbox["inbox :8781<br/>POST /api/picture + token"]
+    inbox["inbox :8781, token<br/>POST /api/picture, /api/speech"]
     tracker["tracker<br/>newest picture, 60 s of answers"]
     fleet["fleet<br/>robots, tasks, STOP"]
     http["server :8780, loopback<br/>dashboard, /api, /mcp"]
@@ -38,6 +39,7 @@ flowchart LR
   http --> browser["Dashboard<br/>2D map and 3D view"]
   http <-- "MCP tools" --> agent["OpenClaw agent<br/>Docker"]
   browser -- "speech" --> http
+  stick -- "speech, WAV over WiFi" --> inbox --> speech
   http <-- "audio / text" --> speech
   http -. "Voice: text, wake hook" .-> agent
 ```
@@ -48,7 +50,7 @@ flowchart LR
 | Locate service | Halo | `robomap/locator/` | Finds the position of one picture in the map. One process per camera. |
 | Speech service | Mac | `robomap/voice/` | Turns the speech of a voice command into text with Parakeet. A child process of the station; needs parakeet-mlx and ffmpeg. |
 | Map tools | Halo, Mac, fal.ai | `robomap/mapping/` | Build the map from a walk video, fit it to the floor plan, train the splat for the 3D view. Run by hand. |
-| Device programs | MaixCAM2, Orange Pi, arm computer | `robomap/devices/` | Send pictures; move the arm. Each program is one file. |
+| Device programs | MaixCAM2, Orange Pi, arm computer, StickS3 | `robomap/devices/` | Send pictures; move the arm; send speech. Each program is one file. |
 | Agent | Docker on the Mac | `agent/` | OpenClaw Gateway with one chat agent. The agent calls the station tools. |
 
 ## From a picture to a dot
@@ -111,9 +113,10 @@ refuses every command.
 
 ## Voice commands
 
-The dashboard records the speech while a person holds Talk, and sends it to `POST /api/speech`. The station gives
-the audio to the speech service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then acts on the
-text:
+The dashboard records the speech while a person holds Talk, and sends it to `POST /api/speech`. The voice stick
+(an M5Stack StickS3 with `devices/stick_voice`) records while a person holds its front button, and sends one WAV
+file (16 kHz, mono) to the same path on the inbox, with the inbox token. The station gives the audio to the speech
+service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then acts on the text:
 
 1. A text with the word "stop", "halt" or "freeze" stops every robot at once. This stop does not wait for the
    language model, and it works when the agent is down.
@@ -157,8 +160,9 @@ message. A read-only robot such as the shoulder robot gets no stop, so the log s
   or a chat message only as `application/json`. So a web page of another site cannot reach it. Pictures
   (`image/jpeg`) and speech (`audio/...`) are the two exceptions: a page of another site cannot send these types
   without a preflight request, and the station refuses that request (it has no `OPTIONS` handler).
-- The inbox on port 8781 starts only when `station.toml` has a camera of the kind `push`. It takes one thing:
-  `POST /api/picture` with the inbox token, for a camera name of `station.toml`.
+- The inbox on port 8781 starts when `station.toml` has a camera of the kind `push`, or `[voice]` and an inbox
+  token. It takes two things, each with the inbox token: `POST /api/picture` for a camera name of `station.toml`,
+  and `POST /api/speech` from a voice stick. Speech commands the robots, so the token must stay secret.
 - The locate services open no network port. They talk over the ssh session and end with it.
 - The agent container reaches the station tools at `host.docker.internal:8780/mcp`.
 
