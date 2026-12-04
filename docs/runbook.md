@@ -22,7 +22,8 @@ Each `[[camera]]` gets its own locate service on the Halo. Camera kinds:
 
 - `maixcam-usb`: the board is on the USB cable of the Mac. The station copies the camera program to the board
   and starts it.
-- `push`: the device sends its pictures to the inbox of the station. You start the program on the device.
+- `push`: the device sends its pictures to the inbox of the station. A MaixCAM2 on a battery gets its program
+  from `python3 -m robomap.station.board install`; on other devices you start the program yourself.
 
 ## Start
 
@@ -61,27 +62,43 @@ The panel of the map view has three tabs:
 
 The password of the board is `sipeed`. Set `MAIXCAM_PASSWORD` in the shell when the owner changed it.
 
-## MaixCAM2 on a power bank (WiFi)
+## MaixCAM2 worn on the body (WiFi, power bank)
 
-The board and the Mac must be on the same network, and the board must reach port 8781 of the Mac.
+The board runs a snapshot app that starts at boot. It joins the WiFi and posts one snapshot per interval to the
+inbox of the station. Each snapshot is the steadiest frame of its interval: the frame with the smallest turn rate
+of the motion sensor (IMU). The snapshot carries the direction of gravity, and the locate service refuses a pose
+that tilts more than 25° away from that direction. The mount in `station.toml` turns the camera pose into the pose
+of the wearer.
 
-1. In `station.toml`: add a `[[camera]]` with `kind = "push"` (for example `name = "maixcam-wifi"`) and an
-   `[inbox]` section with a token (`openssl rand -hex 24`).
-2. Start the station. It logs the inbox address.
-3. Copy the camera program to the board and start it. `nohup` keeps the program alive after ssh closes:
+1. In `station.toml`: add a `[[camera]]` with `kind = "push"` (for example `name = "maixcam-body"`), its
+   `[camera.mount]` and `fps`, and an `[inbox]` section with a token (`openssl rand -hex 24`).
+   For a camera on the chest that looks forward: `forward_m = 0.15`. The example file explains each key.
+2. Connect the board with the USB cable and install the app. Give `--wifi` the network that the Mac uses:
 
    ```
-   scp robomap/devices/maixcam_stream.py root@<board>:/root/
-   ssh root@<board> 'nohup python3 -u /root/maixcam_stream.py \
-     --post "http://<Mac address>:8781/api/picture?camera=maixcam-wifi" --token <token> \
-     > /root/stream.log 2>&1 &'
+   BOARD_WIFI_PASSWORD=<password> python3 -m robomap.station.board install maixcam-body --wifi <network>
    ```
 
-4. To stop it: `ssh root@<board> pkill -f maixcam_stream.py`.
+   The command writes the WiFi network, copies the app, sets it to start at boot, starts it, and shows its first
+   log lines. Without `BOARD_WIFI_PASSWORD`, it asks for the password. Leave out `--wifi` when the board already
+   knows the network.
+3. Unplug the board, power it from the battery and wear it. Start the station. It logs
+   "camera maixcam-body: pictures come from <address>" at the first snapshot.
 
-The program drops a picture that the station does not take. It tries again with the next picture, so it
-survives a station restart. This way is not yet tested on the board: the board was not reachable when it was
-written. The inbox side has unit tests.
+The board posts to the Bonjour name of the Mac (`scutil --get LocalHostName`, then `.local`), so a new WiFi address
+of the Mac changes nothing. A network that blocks multicast DNS needs `--station <Mac address>` at the install.
+The board itself is `root@<board hostname>.local` on the WiFi (`install` prints the name).
+
+Other commands, with the board on the USB cable:
+
+```
+python3 -m robomap.station.board status     # runs or not, WiFi address, the last log lines
+python3 -m robomap.station.board remove     # removes the app; the board shows its app menu at boot again
+```
+
+Install again after a change of the camera name, the inbox token, the inbox port or `fps`. The app logs to
+`/maixapp/tmp/robomap_snapshot.log` on the board, one status line per minute. The station stops the app before it
+uses the board as a `maixcam-usb` camera; the app starts again at the next boot.
 
 Any other device can be a push camera. It sends one JPEG per request:
 
@@ -92,7 +109,13 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: image/jpeg" \
 
 The inbox answers 202 when it took the picture, 401 for a missing or wrong token, 404 for a camera name
 that `station.toml` does not have, and 415 for another content type. With `&wait=1` the request waits for the
-position and returns it.
+position and returns it. Two headers are optional:
+
+- `X-Snapshot-Age-Ms`: milliseconds from the capture of the picture to the request (0 to 60000). The station
+  dates the position at the capture.
+- `X-Gravity`: `x,y,z`, the direction of gravity in camera axes (x right, y down, z forward).
+
+The inbox answers 400 for a wrong value of either header.
 
 ## The shoulder robot (Orange Pi)
 

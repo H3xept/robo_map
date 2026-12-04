@@ -62,9 +62,14 @@ class Locator:
             raise ConnectionError("the locate service on the Halo stopped. Its last lines:\n  " + "\n  ".join(self.recent))
         return message
 
-    def ask(self, camera: str, jpeg: bytes) -> dict:
+    def ask(self, camera: str, jpeg: bytes, mount: dict | None = None, gravity: list[float] | None = None) -> dict:
+        request = {"camera": camera, "jpeg": len(jpeg)}
+        if mount:
+            request["mount"] = mount
+        if gravity:
+            request["gravity"] = gravity
         try:
-            wire.write_message(self.process.stdin, {"camera": camera, "jpeg": len(jpeg)}, jpeg)
+            wire.write_message(self.process.stdin, request, jpeg)
         except (BrokenPipeError, ValueError) as error:
             raise ConnectionError(f"cannot send to the locate service on the Halo: {error}") from error
         return self.receive()
@@ -82,11 +87,13 @@ class Locator:
 
 
 class Link(threading.Thread):
-    """Keeps the locate service of one camera running, and moves its pictures and answers."""
+    """Keeps the locate service of one camera running, and moves its pictures and answers. `mount` is the body mount
+    of the camera (settings.Mount as a dict): the locate service turns the camera pose into the pose of the wearer."""
 
-    def __init__(self, tracker: Tracker, halo: Halo, camera: str, forget_focal: bool = False, recorder=None):
+    def __init__(self, tracker: Tracker, halo: Halo, camera: str, forget_focal: bool = False, recorder=None,
+                 mount: dict | None = None):
         super().__init__(daemon=True)
-        self.tracker, self.camera, self.recorder = tracker, camera, recorder
+        self.tracker, self.camera, self.recorder, self.mount = tracker, camera, recorder, mount
         self.locator, self.forget_focal = Locator(halo, camera), forget_focal
 
     def run(self) -> None:
@@ -99,11 +106,12 @@ class Link(threading.Thread):
                 self.tracker.set_camera(self.camera, "ready", f"Map loaded: {hello['map_frames']} map frames")
                 say(f"camera {self.camera}: map loaded on the Halo in {hello['load_seconds']} s, "
                     f"{hello['map_frames']} map frames. Saved focal lengths: {hello['cameras'] or 'none yet'}")
-                while (job := self.tracker.take(self.camera)) is not None:
-                    jpeg, taken, reply = job
-                    answer = self.tracker.record(self.locator.ask(self.camera, jpeg), taken)
+                while (picture := self.tracker.take(self.camera)) is not None:
+                    reply = picture.reply
+                    answer = self.tracker.record(self.locator.ask(self.camera, picture.jpeg, self.mount, picture.gravity),
+                                                 picture.taken)
                     if self.recorder:
-                        self.recorder.add(answer, jpeg)
+                        self.recorder.add(answer, picture.jpeg)
                     if reply is not None:
                         reply.set(answer)
                         reply = None

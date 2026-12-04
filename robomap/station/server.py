@@ -17,9 +17,14 @@ On the loopback of the Mac (port 8780 by default):
 
 On the network (port 8781, only when station.toml has a camera of the kind push):
   POST /api/picture?camera=<name>   with the header "Authorization: Bearer <inbox token>"
+
+A picture may come as a snapshot of a board on WiFi (robomap/devices/maixcam_snapshot.py), with two more headers:
+  X-Snapshot-Age-Ms   milliseconds from the moment the camera took the picture to the start of the request
+  X-Gravity           "x,y,z": the direction of gravity in camera axes (x right, y down, z forward)
 """
 import hmac
 import json
+import math
 import queue
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,6 +45,28 @@ PAGES = {"/": "index.html", "/venue3d": "venue3d.html"}
 MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 MAX_BODY = 8_000_000         # bytes; a 1280 x 720 JPEG of the MaixCAM2 has about 300 000, 10 s of WAV 320 000
 ANSWER_WAIT_S = 120
+MAX_AGE_MS = 60_000          # an older snapshot is a mistake of the sender
+
+
+def snapshot_of(headers) -> tuple[int, list[float] | None]:
+    """The capture age and the gravity of a snapshot, from its headers. ValueError names a wrong header."""
+    age, gravity = headers.get("X-Snapshot-Age-Ms"), headers.get("X-Gravity")
+    try:
+        age_ms = int(age) if age is not None else 0
+    except ValueError:
+        raise ValueError(f"X-Snapshot-Age-Ms must be whole milliseconds, not {age!r}") from None
+    if not 0 <= age_ms <= MAX_AGE_MS:
+        raise ValueError(f"X-Snapshot-Age-Ms must be 0 to {MAX_AGE_MS}, not {age_ms}")
+    if gravity is None:
+        return age_ms, None
+    try:
+        vector = [float(part) for part in gravity.split(",")]
+    except ValueError:
+        vector = []
+    size = math.sqrt(sum(v * v for v in vector)) if len(vector) == 3 else 0.0
+    if not math.isfinite(size) or size < 0.1:
+        raise ValueError(f"X-Gravity must be three numbers x,y,z that are not all near 0, not {gravity!r}")
+    return age_ms, [round(v / size, 4) for v in vector]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -51,6 +78,7 @@ class Handler(BaseHTTPRequestHandler):
     mode: str
     hosts: set          # the Host values of the loopback server
     token: str | None   # None: the loopback server. A text: the inbox on the network, which takes pictures only
+    senders: dict       # camera name -> network address of its last picture; shared by both servers
 
     def log_message(self, *args) -> None:
         pass
@@ -187,12 +215,21 @@ class Handler(BaseHTTPRequestHandler):
         if kind != "image/jpeg" or not jpeg:      # a page of another site cannot send this type without asking first
             self.reply(415, {"error": "send the JPEG bytes with Content-Type: image/jpeg"})
             return
+        try:
+            age_ms, gravity = snapshot_of(self.headers)
+        except ValueError as error:
+            self.reply(400, {"error": str(error)})
+            return
         reply = Reply() if query.get("wait", ["0"])[0] == "1" else None
         try:
-            self.tracker.submit(camera, jpeg, reply)
+            self.tracker.submit(camera, jpeg, reply, age_ms, gravity)
         except UnknownCamera:
             self.reply(404, {"error": f"no camera with the name {camera!r} in station.toml"})
             return
+        address = self.client_address[0]
+        if self.senders.get(camera) != address:     # a board on WiFi gets its address from the network: show it
+            self.senders[camera] = address
+            print(f"[station] camera {camera}: pictures come from {address}", flush=True)
         if reply is None:
             self.reply(202, {"queued": True})
         elif not reply.done.wait(ANSWER_WAIT_S):
@@ -249,7 +286,7 @@ def serve(tracker: Tracker, fleet: Fleet, chat: Chat, mode: str, port: int,
           inbox: tuple[str, int, str] | None = None, voice: Voice | None = None) -> list[Server]:
     """Start the loopback server and, with inbox = (address, port, token), the inbox on the network. The inbox
     takes pictures only; the chat and voice commands come through the loopback server."""
-    shared = {"tracker": tracker, "fleet": fleet, "chat": chat, "mode": mode, "voice": voice,
+    shared = {"tracker": tracker, "fleet": fleet, "chat": chat, "mode": mode, "voice": voice, "senders": {},
               "hosts": {f"{host}:{port}" for host in ("127.0.0.1", "localhost", "host.docker.internal")}}
     servers = []
     for address, number, token in [("127.0.0.1", port, None), *([inbox] if inbox else [])]:
