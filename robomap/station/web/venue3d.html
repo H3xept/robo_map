@@ -344,6 +344,7 @@ function apply(a) {
   if (!c) cams.set(a.camera, c = {trail: [], lastFix: null, seq: -Infinity});
   if (a.seq <= c.seq) return;
   c.seq = a.seq;
+  c.sim = a.source === 'sim';
   if (a.fix && Number.isFinite(a.x) && Number.isFinite(a.y)) {
     c.lastFix = a;
     c.trail.push({x: a.x, y: a.y, taken: a.taken});
@@ -357,7 +358,7 @@ function drawLive() {
     const age = now - c.lastFix.taken, old = age > OLD_MS;
     const row = element('li');
     element('span', 'sw', null, row).style.background = old ? OLD_COLOUR : colourOf(name);
-    element('span', '', shownName(name), row);
+    element('span', '', c.sim ? `${shownName(name)} · simulated` : shownName(name), row);
     element('span', 'num', old ? `old · ${ageText(age)}` : ageText(age), row);
     return row;
   });
