@@ -187,9 +187,11 @@ class SettingsTest(unittest.TestCase):
         loaded = settings.parse(example)
         self.assertEqual([(camera.name, camera.kind) for camera in loaded.cameras], [("maixcam", "maixcam-usb")])
         self.assertIsNone(loaded.arm)
+        self.assertIsNone(loaded.voice)
         everything = settings.parse(re.sub(r"(?m)^# (?=\[|\w+ = )", "", example))    # every commented section switched on
         self.assertEqual([camera.name for camera in everything.push_cameras], ["maixcam-wifi", "shoulder-camera"])
         self.assertEqual((everything.shoulder.camera, everything.arm.host), ("shoulder-camera", "root@192.168.116.102"))
+        self.assertEqual(everything.voice, settings.Voice())     # the example shows the defaults
 
     def test_mistakes_are_named(self):
         cases = {
@@ -200,6 +202,8 @@ class SettingsTest(unittest.TestCase):
             '[shoulder]\nhost = "pi"\ncamera = "none"': "not the name of a [[camera]]",
             '[arm]\nname = "arm"': "host",
             '[station]\nport = "8780"': "port must be of type int",
+            '[voice]\npython = ""': "must name the command",
+            '[voice]\npython = "uv \'run"': "not a command",
         }
         for text, expected in cases.items():
             with self.subTest(text=text), self.assertRaises(settings.SettingsError) as error:
