@@ -1,0 +1,29 @@
+set positional-arguments
+
+# Where OPENROUTER_API_KEY comes from when the shell does not have it.
+secrets := env("ROBOMAP_SECRETS", home_directory() / ".config/zsh-local/secrets.zsh")
+
+# List the recipes.
+default:
+    @just --list
+
+# The whole stack: the station, the OpenClaw Gateway and the chat. Options go to the station.
+up *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+      OPENROUTER_API_KEY=$(zsh -c 'source "$1" >/dev/null 2>&1; print -rn -- "$OPENROUTER_API_KEY"' _ "{{secrets}}")
+      export OPENROUTER_API_KEY
+    fi
+    exec agent/start.sh "$@"
+
+# The whole stack on the recorded sample walk: no hardware needed.
+demo: (up "--playback" "venue/sample-session" "--loop")
+
+# The station and the dashboard only, without the agent.
+station *args:
+    python3 -m robomap.station "$@"
+
+# The snapshot app of a MaixCAM2 worn on the body, over the USB cable: install <camera> [--wifi SSID], status, remove.
+board *args:
+    python3 -m robomap.station.board "$@"
