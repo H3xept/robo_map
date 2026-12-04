@@ -3,14 +3,16 @@
 On the loopback of the Mac (port 8780 by default):
   GET  /                    the dashboard, 2D view                 GET /venue3d    the dashboard, 3D view
   GET  /api/venue           walls, taped points, places; 503 while the first locator loads the map
-  GET  /api/state           robots, people, cameras, places, STOP (the same as the agent tool get_state, plus `now`, `mode`
-                            and `chat`: true when the dashboard chat reaches the agent)
+  GET  /api/state           robots, people, cameras, places, STOP (the same as the agent tool get_state, plus `now`, `mode`,
+                            `chat`: true when the dashboard chat reaches the agent, and `voice`: true when the station
+                            takes voice commands)
   GET  /api/events[?log=1]  server-sent events: one snapshot, then answer, status and venue events (tracker.py);
                             with log=1 also the event log of the station (journal.py)
   GET  /api/venue3d/<file>  scene.json, lower.splat, upper.splat (built by robomap/mapping/splat_clean.py)
   POST /api/picture?camera=<name>[&wait=1]   one JPEG; with wait=1 the response is the answer of the locator
   POST /api/stop, /api/release               the STOP button
   POST /api/chat            {"text": "..."}: one message to the OpenClaw agent; the response is {"answer": "..."} (chat.py)
+  POST /api/speech          audio of a person (Content-Type audio/...); only with [voice] in station.toml (voice.py)
   POST /mcp                 the tools of the agent (Model Context Protocol, streamable HTTP)
 
 On the network (port 8781, only when station.toml has a camera of the kind push):
@@ -28,6 +30,7 @@ from robomap.station.agent_tools import Fleet, Refused
 from robomap.station.chat import Chat, ChatRefused
 from robomap.station.settings import DATA
 from robomap.station.tracker import Reply, Tracker, UnknownCamera
+from robomap.station.voice import SpeechError, Voice
 
 WEB = Path(__file__).resolve().parent / "web"
 VENUE3D = DATA / "venue3d"
@@ -35,7 +38,7 @@ VENUE3D_FILES = {"scene.json": "application/json", "lower.splat": "application/o
                  "upper.splat": "application/octet-stream"}
 PAGES = {"/": "index.html", "/venue3d": "venue3d.html"}
 MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-MAX_PICTURE = 8_000_000      # bytes; a 1280 x 720 JPEG of the MaixCAM2 has about 300 000
+MAX_BODY = 8_000_000         # bytes; a 1280 x 720 JPEG of the MaixCAM2 has about 300 000, 10 s of WAV 320 000
 ANSWER_WAIT_S = 120
 
 
@@ -44,6 +47,7 @@ class Handler(BaseHTTPRequestHandler):
     tracker: Tracker
     fleet: Fleet
     chat: Chat
+    voice: Voice | None  # None: station.toml has no [voice]
     mode: str
     hosts: set          # the Host values of the loopback server
     token: str | None   # None: the loopback server. A text: the inbox on the network, which takes pictures only
@@ -85,6 +89,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(*((200, venue) if venue else (503, {"error": "the map is still loading"})))
         elif path == "/api/state":
             self.reply(200, {"now": self.tracker.clock(), "mode": self.mode, "chat": self.chat.available,
+                             "voice": self.voice is not None,
                              **self.fleet.get_state()})
         elif path == "/api/events":
             self.events(parse_qs(url.query).get("log") == ["1"])
@@ -129,9 +134,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         url = urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
-        if length > MAX_PICTURE:
+        if length > MAX_BODY:
             self.close_connection = True
-            self.reply(413, {"error": f"more than {MAX_PICTURE} bytes"})
+            self.reply(413, {"error": f"more than {MAX_BODY} bytes"})
             return
         body = self.rfile.read(length)
         kind = self.headers.get_content_type()
@@ -148,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/api/picture":
             self.picture(parse_qs(url.query), body, kind)
+        elif url.path == "/api/speech":
+            self.speech(body, kind)
         elif kind != "application/json":      # a form of another site cannot send this type
             self.reply(415, {"error": "send application/json"})
         elif url.path == "/api/stop":
@@ -193,6 +200,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(502 if "error" in reply.answer else 200, reply.answer)
 
+    def speech(self, audio: bytes, kind: str) -> None:
+        if self.voice is None:
+            self.reply(404, {"error": "voice commands are off: station.toml has no [voice] section"})
+        elif not kind.startswith("audio/") or not audio:     # a page of another site cannot send this type without asking
+            self.reply(415, {"error": "send the audio bytes with Content-Type: audio/... (WAV, WebM, Ogg or MP4)"})
+        else:
+            try:
+                heard = self.voice.command(audio)
+            except SpeechError as error:
+                self.reply(502, {"error": str(error)})
+            else:
+                self.reply(502 if "error" in heard else 200, heard)
+
     def rpc(self, message: dict) -> None:
         """Model Context Protocol, streamable HTTP: one JSON-RPC request in, one JSON answer out."""
         method, ident = message.get("method"), message.get("id")
@@ -226,9 +246,10 @@ class Server(ThreadingHTTPServer):
 
 
 def serve(tracker: Tracker, fleet: Fleet, chat: Chat, mode: str, port: int,
-          inbox: tuple[str, int, str] | None = None) -> list[Server]:
-    """Start the loopback server and, with inbox = (address, port, token), the inbox on the network."""
-    shared = {"tracker": tracker, "fleet": fleet, "chat": chat, "mode": mode,
+          inbox: tuple[str, int, str] | None = None, voice: Voice | None = None) -> list[Server]:
+    """Start the loopback server and, with inbox = (address, port, token), the inbox on the network. The inbox
+    takes pictures only; the chat and voice commands come through the loopback server."""
+    shared = {"tracker": tracker, "fleet": fleet, "chat": chat, "mode": mode, "voice": voice,
               "hosts": {f"{host}:{port}" for host in ("127.0.0.1", "localhost", "host.docker.internal")}}
     servers = []
     for address, number, token in [("127.0.0.1", port, None), *([inbox] if inbox else [])]:

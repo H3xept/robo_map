@@ -18,6 +18,7 @@ flowchart LR
     tracker["tracker<br/>newest picture, 60 s of answers"]
     fleet["fleet<br/>robots, tasks, STOP"]
     http["server :8780, loopback<br/>dashboard, /api, /mcp"]
+    speech["speech service<br/>Parakeet, robomap/voice"]
   end
   subgraph Halo["Halo (AMD, Linux)"]
     loc1["locate service<br/>camera 1"]
@@ -36,12 +37,16 @@ flowchart LR
   fleet <-- "commands / reports, ssh" --> arm
   http --> browser["Dashboard<br/>2D map and 3D view"]
   http <-- "MCP tools" --> agent["OpenClaw agent<br/>Docker"]
+  browser -- "speech" --> http
+  http <-- "audio / text" --> speech
+  http -. "Voice: text, wake hook" .-> agent
 ```
 
 | Part | Runs on | Code | Job |
 |---|---|---|---|
 | Station | Mac | `robomap/station/` | One process. Takes pictures, asks the locate services, keeps the positions, serves the dashboard and the agent tools, talks to the robots. Python standard library only. |
 | Locate service | Halo | `robomap/locator/` | Finds the position of one picture in the map. One process per camera. |
+| Speech service | Mac | `robomap/voice/` | Turns the speech of a voice command into text with Parakeet. A child process of the station; needs parakeet-mlx and ffmpeg. |
 | Map tools | Halo, Mac, fal.ai | `robomap/mapping/` | Build the map from a walk video, fit it to the floor plan, train the splat for the 3D view. Run by hand. |
 | Device programs | MaixCAM2, Orange Pi, arm computer | `robomap/devices/` | Send pictures; move the arm. Each program is one file. |
 | Agent | Docker on the Mac | `agent/` | OpenClaw Gateway with one chat agent. The agent calls the station tools. |
@@ -99,6 +104,25 @@ reads the same state with the tool `get_state`, and commands with `wave`, `wait`
 STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
 refuses every command.
 
+## Voice commands
+
+The dashboard records the speech while a person holds Talk, and sends it to `POST /api/speech`. The station gives
+the audio to the speech service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then acts on the
+text:
+
+1. A text with the word "stop", "halt" or "freeze" stops every robot at once. This stop does not wait for the
+   language model, and it works when the agent is down.
+2. The station gives the text to the agent as `Voice: <text>`, through the wake hook of the Gateway
+   (`/hooks/wake`). The agent reads it in its main session, the session of the web chat, as a chat message of
+   the person. The agent answers in the chat.
+
+The speech service is a child process because Parakeet needs MLX and ffmpeg, and the station uses the standard
+library only. It talks in the frames of `wire.py`, like a locate service. It loads the model once, at the start
+of the station (about 5 s). Then a 2 s command takes about 0.1 s on the M5 Max.
+
+The station uses the wake hook, not the agent hook (`/hooks/agent`). The agent hook starts a turn without the
+chat history, marks the text as untrusted outside content, and never returns the answer of the agent.
+
 ## The chat and the event log
 
 The dashboard has a chat with the agent. The page sends each message to the station (`POST /api/chat`). The
@@ -111,6 +135,7 @@ The station keeps an event log of the run in memory (`station/journal.py`, the n
 | Event | From → to | Written by |
 |---|---|---|
 | A chat message and its answer | person → agent, agent → person | `chat.py` |
+| A voice command, and its text to the agent | person → station, station → agent | `voice.py` |
 | A tool call of the agent, and a refusal with its reason | agent → station, station → agent | `Fleet.call` |
 | STOP and Release | dashboard → station | `Fleet.press_stop`, `Fleet.release` |
 | A wave or a stop | station → robot | `Fleet.wave`, `Fleet.halt` |
@@ -124,7 +149,9 @@ message. A read-only robot such as the shoulder robot gets no stop, so the log s
 ## Network rules
 
 - The server on port 8780 binds the loopback of the Mac only. It checks the `Host` header, and takes a command
-  or a chat message only as `application/json`. So a web page of another site cannot reach it.
+  or a chat message only as `application/json`. So a web page of another site cannot reach it. Pictures
+  (`image/jpeg`) and speech (`audio/...`) are the two exceptions: a page of another site cannot send these types
+  without a preflight request, and the station refuses that request (it has no `OPTIONS` handler).
 - The inbox on port 8781 starts only when `station.toml` has a camera of the kind `push`. It takes one thing:
   `POST /api/picture` with the inbox token, for a camera name of `station.toml`.
 - The locate services open no network port. They talk over the ssh session and end with it.
@@ -144,7 +171,9 @@ robomap/
   wire.py            message format between the station and the locate services
   station/           the station (Mac): __main__, settings, tracker, locator, cameras, recording,
                      acceptance, agent_tools, journal (the event log), chat (to the agent), arm, motion (records
-                     the wave), motions/ (the recorded wave), shoulder, server, ssh, web/ (the two dashboard pages)
+                     the wave), motions/ (the recorded wave), shoulder, voice, server, ssh, web/ (the two
+                     dashboard pages)
+  voice/             the speech service (Mac): transcriber.py (Parakeet)
   locator/           the locate service (Halo): service.py, localize.py
   mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_splat, splat_clean, frames.sh
   devices/           programs for the MaixCAM2, the Orange Pi and the arm computer
