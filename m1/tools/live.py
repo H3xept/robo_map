@@ -166,7 +166,8 @@ class Board:
         self.process, self.recent = None, deque(maxlen=30)
 
     def start(self, fps: float, on_picture, on_end) -> None:
-        self.remote.run('pkill -f "[l]ive_camera.py"; cat > /root/live_camera.py',
+        # The pattern names the running program only: this shell names the file too, and pkill must not end it
+        self.remote.run('pkill -f "python3 -u /root/[l]ive_camera.py"; cat > /root/live_camera.py',
                         stdin=(TOOLS / "live_camera.py").read_bytes())
         self.process = self.remote.start(f"exec python3 -u /root/live_camera.py {fps:g}")
         keep = lambda line: line.startswith("[camera]") or "Error" in line or "Traceback" in line
