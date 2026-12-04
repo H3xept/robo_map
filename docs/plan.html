@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live venue map: the plan on one page</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1b; --muted: #66645e; --border: #d9d6cc; --surface: #f1efe8;
+    --accent: #0b6e6e; --use: #1a7f37; --stretch: #9a6700; --r1: #2f6fed; --r2: #c2255c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --fg: #e9e7df; --muted: #a09d93; --border: #3a3832; --surface: #21201c;
+      --accent: #5cc8c8; --use: #56d364; --stretch: #e3b341; --r1: #7aa7ff; --r2: #ff8fb3;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 36px 22px 80px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 21px; margin: 48px 0 6px; }
+  p { max-width: 72ch; margin: 8px 0; }
+  a { color: var(--accent); }
+  .lede { color: var(--muted); font-size: 17px; }
+  .sub { color: var(--muted); margin-top: 0; }
+  .small { font-size: 13.5px; color: var(--muted); }
+  figure { margin: 18px 0 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 12px; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--muted); font: 12.5px ui-sans-serif, system-ui, sans-serif; }
+  .wall { stroke: var(--fg); stroke-width: 2.5; fill: none; stroke-linecap: square; }
+  .ring { fill: none; stroke: var(--accent); opacity: 0.28; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 14px; color: var(--muted); padding: 8px 4px 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; }
+  .dot1 { border-radius: 50%; background: var(--r1); } .dot2 { border-radius: 50%; background: var(--r2); }
+  .ap { border-radius: 50%; border: 2px solid var(--accent); }
+  .own { background: var(--stretch); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 16px 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .card .n { display: inline-block; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--bg);
+    font-weight: 700; text-align: center; line-height: 28px; margin-bottom: 8px; }
+  .card h3 { margin: 0 0 4px; font-size: 17px; }
+  .card p { margin: 4px 0 0; font-size: 15px; }
+  .card .tool { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+  td:first-child { font-weight: 650; white-space: nowrap; }
+  .scroll { overflow-x: auto; }
+  .ms { border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; margin: 12px 0; background: var(--surface); }
+  .ms.now { border-color: var(--accent); }
+  .ms h3 { margin: 0 0 4px; font-size: 17px; }
+  .ms .tag { font-size: 12.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+  .ms.now .tag { color: var(--accent); }
+  .ms p { margin: 4px 0 0; font-size: 15px; }
+  .ms .done { margin-top: 8px; } .ms .done b { color: var(--use); }
+  ul { padding-left: 20px; } li { max-width: 72ch; margin: 4px 0; }
+  .later li { color: var(--muted); }
+  .still { display: none; }
+  @media (prefers-reduced-motion: reduce) { .moving { display: none; } .still { display: inline; } }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Live venue map: the plan on one page</h1>
+<p class="lede">The goal is one screen. The screen shows the venue from above, one dot for each robot, and the radio beacons.</p>
+
+<figure>
+<svg viewBox="0 0 760 400" role="img" aria-label="Mock-up: floor plan from above with two robot dots and five beacons">
+  <!-- walls -->
+  <path class="wall" d="M20,20 H740 V380 H20 Z"/>
+  <path class="wall" d="M300,20 V150 M300,210 V250"/>
+  <path class="wall" d="M20,250 H120 M190,250 H400 M470,250 H740"/>
+  <path class="wall" d="M540,250 V295 M540,345 V380"/>
+  <text x="34" y="42">Room A</text>
+  <text x="314" y="42">Hall</text>
+  <text x="34" y="272">Corridor</text>
+  <text x="554" y="272">Room B</text>
+
+  <!-- venue WiFi access points -->
+  <g>
+    <circle class="ring" cx="160" cy="70" r="22"/><circle class="ring" cx="160" cy="70" r="38"/>
+    <circle cx="160" cy="70" r="5.5" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+    <circle class="ring" cx="540" cy="80" r="22"/><circle class="ring" cx="540" cy="80" r="38"/>
+    <circle cx="540" cy="80" r="5.5" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+    <circle class="ring" cx="270" cy="330" r="22"/><circle class="ring" cx="270" cy="330" r="38"/>
+    <circle cx="270" cy="330" r="5.5" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+    <circle class="ring" cx="650" cy="325" r="22"/>
+    <circle cx="650" cy="325" r="5.5" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+  </g>
+  <!-- own beacon -->
+  <rect x="704" y="34" width="12" height="12" fill="var(--stretch)"/>
+
+  <!-- paths the robots have covered -->
+  <path id="p1" d="M150,130 C220,180 260,180 330,180 S470,90 600,130 S480,220 380,195 S230,175 150,130 Z" fill="none" stroke="var(--r1)" stroke-width="1.2" stroke-dasharray="3 5" opacity="0.55"/>
+  <path id="p2" d="M80,320 C200,300 360,340 500,315 C360,335 200,345 80,320 Z" fill="none" stroke="var(--r2)" stroke-width="1.2" stroke-dasharray="3 5" opacity="0.55"/>
+
+  <!-- robots: .moving follows the dashed path, .still is the reduced-motion version -->
+  <g class="moving">
+    <g><circle r="17" fill="var(--r1)" opacity="0.18"/><circle r="7" fill="var(--r1)"/><path d="M9,-5 L19,0 L9,5 Z" fill="var(--r1)"/>
+      <animateMotion dur="26s" repeatCount="indefinite" rotate="auto"><mpath href="#p1"/></animateMotion></g>
+    <g><text x="14" y="-14" style="fill: var(--r1); font-weight: 650">robot 1</text>
+      <animateMotion dur="26s" repeatCount="indefinite"><mpath href="#p1"/></animateMotion></g>
+    <g><circle r="17" fill="var(--r2)" opacity="0.18"/><circle r="7" fill="var(--r2)"/><path d="M9,-5 L19,0 L9,5 Z" fill="var(--r2)"/>
+      <animateMotion dur="20s" repeatCount="indefinite" rotate="auto"><mpath href="#p2"/></animateMotion></g>
+    <g><text x="14" y="-14" style="fill: var(--r2); font-weight: 650">robot 2</text>
+      <animateMotion dur="20s" repeatCount="indefinite"><mpath href="#p2"/></animateMotion></g>
+  </g>
+  <g class="still">
+    <g transform="translate(600,130)"><circle r="17" fill="var(--r1)" opacity="0.18"/><circle r="7" fill="var(--r1)"/><path d="M9,-5 L19,0 L9,5 Z" fill="var(--r1)"/>
+      <text x="14" y="-14" style="fill: var(--r1); font-weight: 650">robot 1</text></g>
+    <g transform="translate(330,322)"><circle r="17" fill="var(--r2)" opacity="0.18"/><circle r="7" fill="var(--r2)"/><path d="M9,-5 L19,0 L9,5 Z" fill="var(--r2)"/>
+      <text x="14" y="-14" style="fill: var(--r2); font-weight: 650">robot 2</text></g>
+  </g>
+</svg>
+<div class="legend">
+  <span><i class="dot1"></i>robot, with heading</span>
+  <span><i class="ap"></i>venue WiFi (position estimated)</span>
+  <span><i class="own"></i>own ESP32-S3 beacon (position measured)</span>
+  <span>Mock-up. No real data.</span>
+</div>
+</figure>
+
+<h2>The idea in three steps</h2>
+<div class="cards">
+  <div class="card"><span class="n">1</span><h3>Walk the venue once</h3>
+    <p>You carry a camera and a WiFi scanner. The walk produces two maps: a picture map (what each spot looks like) and a signal map (how strong each WiFi is at each spot).</p>
+    <p class="tool">Tool: COLMAP builds the picture map.</p></div>
+  <div class="card"><span class="n">2</span><h3>Each robot reports</h3>
+    <p>About twice per second, a robot sends one photo and one list of WiFi signal strengths to the main computer.</p>
+    <p class="tool">Parts: MaixCAM2 camera, ESP32-S3 scanner.</p></div>
+  <div class="card"><span class="n">3</span><h3>The computer finds the spot</h3>
+    <p>The computer finds the place in both maps that fits the report best. The computer then moves that robot's dot on the screen.</p>
+    <p class="tool">Tools: hloc matches the photo. A particle filter merges both answers.</p></div>
+</div>
+
+<h2>Why camera and WiFi together</h2>
+<div class="scroll"><table>
+<tr><th>Signal</th><th>Strength</th><th>Weakness</th></tr>
+<tr><td>Camera</td><td>Precise. Often under 1 m.</td><td>Two places that look the same give a wrong answer.</td></tr>
+<tr><td>WiFi</td><td>Never far off. Tells the room or the zone.</td><td>Coarse. 2 to 5 m.</td></tr>
+</table></div>
+<p>WiFi selects the area. The camera selects the exact spot inside that area.</p>
+
+<h2>Which part does which job</h2>
+<div class="scroll"><table>
+<tr><th>Part</th><th>Job</th></tr>
+<tr><td>MaixCAM2</td><td>The eye of a robot. Takes the photos and sends the reports.</td></tr>
+<tr><td>ESP32-S3</td><td>The radio ear of a robot. Measures the strength of each WiFi signal. A spare ESP32-S3 can also be a beacon.</td></tr>
+<tr><td>AMD Halo</td><td>The main computer. Holds both maps, finds each robot, and serves the map screen.</td></tr>
+<tr><td>Any browser</td><td>Shows the map screen. The background is a floor plan image of the venue.</td></tr>
+</table></div>
+
+<h2>Three milestones</h2>
+<div class="ms now"><span class="tag">Milestone 1 · start here</span>
+  <h3>Walk and check</h3>
+  <p>People act as the robots. Mark 10 points on the floor with tape. Walk once to build the two maps. Walk a second time as the test. Process the recordings afterwards. Nothing is live.</p>
+  <p class="done"><b>Done when:</b> the camera places 8 of 10 marked points within 0.5 m, and WiFi places 8 of 10 in the correct zone.</p></div>
+<div class="ms"><span class="tag">Milestone 2</span>
+  <h3>One live dot</h3>
+  <p>One person carries a MaixCAM2 and an ESP32-S3. The Halo receives the reports and moves one dot on the map screen.</p>
+  <p class="done"><b>Done when:</b> the dot follows the person through the venue.</p></div>
+<div class="ms"><span class="tag">Milestone 3</span>
+  <h3>Robots and beacons</h3>
+  <p>Real robots send the same reports. The screen also shows the beacons. OpenClaw and MuJoCo read the same positions from the Halo.</p>
+  <p class="done"><b>Done when:</b> a new robot shows up as a new dot with no change on the Halo.</p></div>
+
+<h2>Beacons</h2>
+<ul>
+  <li><b>Start with the venue WiFi.</b> The access points are already there, and the scanner hears them for free.</li>
+  <li><b>Add an own ESP32-S3 beacon only where needed.</b> A spot needs one when the scanner hears fewer than about 5 steady venue signals there. Milestone 1 shows which spots those are.</li>
+  <li><b>A venue WiFi dot is an estimate.</b> Nobody tells us where the access points hang. The screen draws each one where the walk measured its strongest signal.</li>
+  <li><b>An own beacon dot is exact.</b> You place the beacon, so you measure its position.</li>
+</ul>
+
+<h2>Ignore for now</h2>
+<ul class="later">
+  <li>Distance ranging between ESP32-S3 boards. A later upgrade for the radio layer.</li>
+  <li>Neural networks on the MaixCAM2 itself.</li>
+  <li>Robots that build the map by themselves while they drive.</li>
+  <li>AprilTags on the walls. The backup if the camera test in milestone 1 fails.</li>
+</ul>
+
+<p class="small">Status: this is a plan from documentation. No part has run yet. Details, numbers and sources are in <a href="guide.html">guide.html</a>.</p>
+
+</main>
+</body>
+</html>
