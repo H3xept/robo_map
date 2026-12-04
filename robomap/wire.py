@@ -1,8 +1,10 @@
 """The messages between the station (Mac) and the locator (Halo), on the standard input and output of one ssh session.
 
 A frame is a 4-byte big-endian length, then that many bytes. A message is one frame of JSON. A request for a
-position is a message {"camera": name, "jpeg": byte count}, then the JPEG bytes without a frame of their own.
-A MaixCAM2 sends its pictures to the station as frames too: one frame is one JPEG.
+position is a message {"camera": name, "jpeg": byte count}, then the JPEG bytes without a frame of their own. A
+request may also carry "mount" (the body mount of the camera, from station.toml) and "gravity" (the direction of
+gravity in camera axes, measured by the board for this picture). robomap/locator/service.py lists the answer.
+A MaixCAM2 on the USB cable sends its pictures to the station as frames too: one frame is one JPEG.
 
 Python standard library only: this module runs on the Mac and on the Halo.
 """

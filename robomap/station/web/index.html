@@ -754,7 +754,8 @@ function drawCameraRows() {
     const lines = [];
     if (c && c.last) {
       const fixes = answers.filter(a => a.fix).length;
-      lines.push(`Last answer ${ageText(now - c.last.done)} ago, ${c.last.fix ? 'fix' : 'no fix'}` +
+      const outcome = c.last.fix ? 'fix' : c.last.rejected ? `no fix: ${c.last.rejected}` : 'no fix';
+      lines.push(`Last answer ${ageText(now - c.last.done)} ago, ${outcome}` +
                  (answers.length ? `; ${Math.round(100 * fixes / answers.length)} % with a fix` : ''));
     } else {
       lines.push('No answer yet');

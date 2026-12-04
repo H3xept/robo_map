@@ -137,6 +137,25 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(call(self.inbox, "/api/picture?camera=cam", b"jpeg", right)[0], 202)
         self.assertEqual(self.tracker.waiting["cam"][0], b"jpeg")
 
+    def test_inbox_keeps_the_capture_time_and_gravity_of_a_snapshot(self):
+        snapshot = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}", "X-Snapshot-Age-Ms": "250",
+                    "X-Gravity": "0,-3,4"}
+        before = self.tracker.clock()
+        self.assertEqual(call(self.inbox, "/api/picture?camera=cam", b"jpeg", snapshot)[0], 202)
+        picture = self.tracker.waiting["cam"]
+        self.assertTrue(before - 250 <= picture.taken <= self.tracker.clock() - 250)
+        self.assertEqual(picture.gravity, [0.0, -0.6, 0.8])
+
+    def test_inbox_refuses_a_wrong_snapshot_header(self):
+        right = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}"}
+        for header, value in [("X-Snapshot-Age-Ms", "-5"), ("X-Snapshot-Age-Ms", "999999"),
+                              ("X-Snapshot-Age-Ms", "soon"), ("X-Gravity", "0,0,0"), ("X-Gravity", "1,2")]:
+            with self.subTest(header=header, value=value):
+                status, body = call(self.inbox, "/api/picture?camera=cam", b"jpeg", {**right, header: value})
+                self.assertEqual(status, 400)
+                self.assertIn(header, body["error"])
+        self.assertNotIn("cam", self.tracker.waiting)
+
     def test_inbox_refuses_an_unknown_camera_and_everything_but_pictures(self):
         right = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}"}
         self.assertEqual(call(self.inbox, "/api/picture?camera=../etc", b"jpeg", right)[0], 404)
@@ -153,7 +172,7 @@ class ServerTest(unittest.TestCase):
 
     def test_picture_with_wait_returns_the_answer_of_the_locator(self):
         def locator() -> None:
-            jpeg, taken, reply = self.tracker.take("cam")
+            jpeg, taken, reply, _ = self.tracker.take("cam")
             reply.set(self.tracker.record(fix("cam", float(len(jpeg)), 2.0), taken))
 
         threading.Thread(target=locator, daemon=True).start()
@@ -333,7 +352,9 @@ class SettingsTest(unittest.TestCase):
         self.assertIsNone(loaded.arm)
         self.assertIsNone(loaded.voice)
         everything = settings.parse(re.sub(r"(?m)^# (?=\[|\w+ = )", "", example))    # every commented section switched on
-        self.assertEqual([camera.name for camera in everything.push_cameras], ["maixcam-wifi", "shoulder-camera"])
+        self.assertEqual([camera.name for camera in everything.push_cameras], ["maixcam-body", "shoulder-camera"])
+        self.assertEqual(everything.camera("maixcam-body").mount, settings.Mount(forward_m=0.15))
+        self.assertIsNone(everything.camera("shoulder-camera").mount)
         self.assertEqual((everything.shoulder.camera, everything.arm.host), ("shoulder-camera", "root@192.168.116.102"))
         self.assertEqual(everything.voice, settings.Voice())     # the example shows the defaults
 
@@ -348,6 +369,8 @@ class SettingsTest(unittest.TestCase):
             '[station]\nport = "8780"': "port must be of type int",
             '[voice]\npython = ""': "must name the command",
             '[voice]\npython = "uv \'run"': "not a command",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[camera.mount]\nyaw_deg = 270': "yaw_deg must be",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[camera.mount]\nup_m = 1': "up_m",
         }
         for text, expected in cases.items():
             with self.subTest(text=text), self.assertRaises(settings.SettingsError) as error:
