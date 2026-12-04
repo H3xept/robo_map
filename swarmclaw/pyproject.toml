@@ -1,0 +1,21 @@
+[project]
+name = "swarmclaw"
+version = "0.1.0"
+description = "MCP control plane for a heterogeneous robot fleet"
+requires-python = ">=3.11"
+dependencies = [
+    "anyio>=4,<5",
+    "httpx>=0.28,<1",
+    "mcp>=1.26,<2",
+    "pydantic>=2.11,<3",
+    "starlette>=0.52,<2",
+    "uvicorn>=0.35,<1",
+]
+
+[project.scripts]
+swarmclaw = "swarmclaw.server:main"
+swarmclaw-dashboard = "swarmclaw.dashboard:main"
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"

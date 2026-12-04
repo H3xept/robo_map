@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fleet monitor · SwarmClaw</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script defer src="/dashboard.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="wrap brand">
+      <span class="mark" aria-hidden="true">▦</span><span>SwarmClaw</span>
+      <span class="bar-divider"></span><span class="eyebrow">Fleet monitor</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <header class="intro">
+      <div>
+        <p class="eyebrow accent">Network observations</p>
+        <h1>Robot fleet</h1>
+        <p class="muted">Live status for the robots configured in SwarmClaw.</p>
+      </div>
+      <button id="refresh" type="button">Refresh now</button>
+    </header>
+    <section class="summary" aria-label="Fleet status">
+      <div><span class="eyebrow">Responding</span><strong id="responding">—</strong></div>
+      <div><span class="eyebrow">Unavailable</span><strong id="unavailable">—</strong></div>
+      <div class="feed">
+        <strong id="feed" class="pill" data-state="waiting" role="status">Connecting</strong>
+        <p><time id="sample-time">Waiting for first sample</time></p>
+      </div>
+    </section>
+    <section aria-labelledby="robots-heading">
+      <div class="section-heading">
+        <h2 id="robots-heading">Configured robots</h2>
+        <span class="eyebrow">Read-only</span>
+      </div>
+      <div id="robots" class="robots"></div>
+      <p id="empty" class="empty" hidden>No robots configured in this fleet.</p>
+    </section>
+    <noscript><p class="empty">Enable JavaScript to receive live fleet updates.</p></noscript>
+  </main>
+  <template id="robot-card">
+    <article class="card">
+      <header class="card-head">
+        <div class="robot-icon" aria-hidden="true"></div>
+        <div><p class="eyebrow robot-kind"></p><h3 class="robot-id"></h3></div>
+        <span class="robot-status pill"></span>
+      </header>
+      <p class="endpoint-error muted" hidden></p>
+      <dl class="facts"></dl>
+      <details><summary>Sample details</summary><pre></pre></details>
+    </article>
+  </template>
+</body>
+</html>
