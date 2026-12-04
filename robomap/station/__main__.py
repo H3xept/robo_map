@@ -1,6 +1,6 @@
 """The station: one program on the Mac for the live map, the robots and the agent tools.
 
-  python3 -m robomap.station                               the cameras and robots of station.toml
+  python3 -m robomap.station                               the cameras, robots and voice commands of station.toml
   python3 -m robomap.station --record                      the same, and keep every picture and answer
   python3 -m robomap.station --replay walk-b/frames/maixcam   recorded pictures through the Halo (acceptance tests)
   python3 -m robomap.station --playback venue/sample-session  a recorded session; needs no Halo and no camera
@@ -16,19 +16,31 @@ import sys
 import threading
 import time
 import webbrowser
+from functools import partial
 from pathlib import Path
 
 from robomap.station import acceptance, arm, recording, shoulder
 from robomap.station import settings as config
-from robomap.station.agent_tools import Fleet, wake_sender
+from robomap.station.agent_tools import Fleet, wake, wake_sender
 from robomap.station.cameras import MaixcamUsb
 from robomap.station.locator import Link, deploy
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
+from robomap.station.voice import SpeechError, Transcriber, Voice
 
 
 def say(text: str) -> None:
     print(f"[station] {text}", flush=True)
+
+
+def start_voice(transcriber: Transcriber, model: str) -> None:
+    say(f"voice commands: the speech service loads {model}; the first start downloads it")
+    try:
+        transcriber.start()
+    except SpeechError as error:
+        say(f"voice commands: {error}. The next voice command tries again.")
+    else:
+        say("voice commands: ready. Hold Talk on the dashboard.")
 
 
 def arguments() -> argparse.Namespace:
@@ -103,6 +115,8 @@ def main() -> int:
     tracker = Tracker()
     token = os.environ.get("CLAW_HOOK_TOKEN")
     fleet = Fleet(tracker, robots, wake_sender(settings.gateway, token) if token else None)
+    transcriber = Transcriber(settings.voice) if settings.voice else None
+    voice = transcriber and Voice(transcriber, fleet, partial(wake, settings.gateway, token) if token else None)
     recorder = recording.Recorder(config.DATA / "sessions" / time.strftime("%Y%m%d-%H%M%S")) if args.record else None
 
     if mode == "replay":
@@ -123,11 +137,16 @@ def main() -> int:
             for name in dict.fromkeys(answer["camera"] for answer in answers):
                 tracker.add_camera(name, "ready", f"Playback of {args.playback}")
         inbox = settings.inbox if mode == "live" and settings.push_cameras else None
-        servers = serve(tracker, fleet, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token))
+        servers = serve(tracker, fleet, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token), voice)
         address = f"http://127.0.0.1:{settings.port}/"
         say(f"dashboard: {address}   (Ctrl-C stops everything)")
         if inbox:
             say(f"inbox for the push cameras: http://{inbox.bind}:{inbox.port}/api/picture  (0.0.0.0 = every address of this Mac)")
+        if transcriber:
+            if not token:
+                say("voice commands: no CLAW_HOOK_TOKEN, so the agent gets no text. A stop word still stops the robots. "
+                    "agent/start.sh sets the token.")
+            threading.Thread(target=start_voice, args=(transcriber, settings.voice.model), daemon=True).start()
         threading.Thread(target=fleet.run, daemon=True).start()
         if settings.arm:
             threading.Thread(target=arm.watch, args=(robots[0], fleet.changed, fleet.hear), daemon=True).start()
@@ -175,7 +194,7 @@ def main() -> int:
         for robot in robots:
             robot.halt()
             robot.close()
-        for part in (*boards, *links):
+        for part in (*boards, *links, *([transcriber] if transcriber else [])):
             try:
                 say(part.stop_and_check())
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
