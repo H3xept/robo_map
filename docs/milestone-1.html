@@ -89,23 +89,23 @@
 <body>
 <main>
 
-<span class="pill">Round 2 · eight questions open</span>
+<span class="pill">Requirements locked</span>
 <h1>Milestone 1: walk and check</h1>
-<p class="lede">People act as the robots. You walk the venue with a phone camera, then check on the computer whether the camera can tell where you were. Deadline: 8 hours.</p>
-<p class="small">How to use this page: read what changed, answer the eight questions, and add a comment on any section. Then press <b>Export markdown</b> at the bottom and paste the result into the chat. The page saves your input in this browser.</p>
+<p class="lede">People act as the robots. You walk the venue with an iPhone camera and a WiFi sensor. Then the computer checks whether the camera can tell where you were. Deadline: 8 hours, until about 00:07 on 2026-12-05 (local time).</p>
+<p class="small">How to use this page: this page shows the locked plan. Add a comment on any section. Then press <b>Export markdown</b> at the bottom and paste the result into the chat. The page saves your comments in this browser.</p>
 
 <section class="blk" data-id="decided" data-title="What your answers decided">
 <h2>What your answers decided</h2>
 <ul>
-  <li><b>Place:</b> the venue only: hall C2 at OCT-LOFT, Shenzhen. You answered "2 to 4 rooms with a corridor".</li>
-  <li><b>Map from above:</b> the venue floor plan is the background when you find one. A web search found no plan of hall C2. Until a plan arrives, COLMAP builds the picture. COLMAP is the program that turns many pictures into a cloud of 3D points. Seen from above, the points show walls and furniture as grey dots. The recordings are the same for both backgrounds.</li>
+  <li><b>Place:</b> the venue only: building C2 ("Loft C2") at OCT-LOFT, Shenzhen. You answered "2 to 4 rooms with a corridor".</li>
   <li><b>Accuracy:</b> a dot is correct when the dot is within 1 m of the true place.</li>
-  <li><b>Robots:</b> a mixed set. Some move, some stand still. Camera heights differ, and you measure them.</li>
-  <li><b>New cameras:</b> a new camera must join quickly. The target is no setup for each camera.</li>
+  <li><b>Robots:</b> a mixed set. Some move, some stand still. Camera heights differ.</li>
   <li><b>Halo:</b> reserved for you. Jobs run at any time. The robot programs that already run on the Halo stay untouched.</li>
-  <li><b>Deadline:</b> 8 hours. The earlier plan needed 11 to 17 hours, so the plan below is smaller.</li>
+  <li><b>People:</b> two people do the walks.</li>
+  <li><b>Deadline:</b> 8 hours. Milestone 1 is the minimum result in that time.</li>
 </ul>
-<p><b>Smaller plan:</b> a phone records the videos. The WiFi layer becomes a stretch goal. Lens calibration is dropped. The answer key is the same taped point, visited twice.</p>
+<p><b>Smaller plan:</b> the iPhone records the map walk. The MaixCAM2 records the test walk. One walk records camera data and WiFi data together. The camera data is processed first. The WiFi data is processed after the camera layer passes. Lens calibration is dropped. The answer key is the same taped point, visited twice.</p>
+<p><b>Map from above:</b> the background is a floor plan with walls, cut from the 3D model of the venue. The dots from COLMAP lie on top. COLMAP is the program that turns many pictures into a cloud of 3D points. Seen from above, the dots show walls and furniture.</p>
 </section>
 
 <section class="blk" data-id="picture" data-title="The walk in one picture">
@@ -136,7 +136,7 @@
 </svg>
 <div class="legend">
   <span><i></i>walk A: builds the map</span>
-  <span><i class="b"></i>walk B: the test, other direction, also with a second camera</span>
+  <span><i class="b"></i>walk B: the test, other direction, once with the iPhone and once with the MaixCAM2</span>
   <span><i class="p"></i>taped point, visited in both walks</span>
 </div>
 </figure>
@@ -146,19 +146,32 @@
 <h2>Five steps and the time plan</h2>
 <div class="flow">
   <div><span class="n">STEP 0</span><b>Prepare</b>Tape 10 numbered sheets on the floor, at columns, door edges and wall corners. Measure 2 distances between points.</div>
-  <div><span class="n">STEP 1</span><b>Walk A</b>One slow loop with the phone. Stop 5 s on each point and say the number.</div>
-  <div><span class="n">STEP 2</span><b>Map</b>The Halo builds the map. You see the venue from above for the first time.</div>
-  <div><span class="n">STEP 3</span><b>Walk B</b>A different route. Once with the phone, once with a second camera.</div>
-  <div><span class="n">STEP 4</span><b>Report</b>One page: the dots of walk B on the map and the error at each point.</div>
+  <div><span class="n">STEP 1</span><b>Walk A</b>Three slow loops with the iPhone, at 0.3 m, 1.2 m and 2 m. The WiFi scan runs on the Mac.</div>
+  <div><span class="n">STEP 2</span><b>Map</b>The Halo builds the map from the 1.2 m loop. You see the venue from above for the first time.</div>
+  <div><span class="n">STEP 3</span><b>Walk B</b>A different route, with the WiFi scan running. Once with the iPhone, once with the MaixCAM2.</div>
+  <div><span class="n">STEP 4</span><b>Report</b>One page: the dots of walk B on the map and the error at each point. WiFi follows if the camera layer passes.</div>
 </div>
+<h3>Walk A, step by step</h3>
+<ol>
+  <li>Start the scan program on the Mac: <code>uv run m1/tools/wifi_log.py walk-a</code>.</li>
+  <li>Start the iPhone video: landscape, main lens (1×), 1080p. Film the Mac screen for 3 seconds.</li>
+  <li>Walk one slow loop at about half the normal speed.</li>
+  <li>Stop 5 seconds on each taped point. Say its number aloud.</li>
+  <li>Keep walls and furniture in the picture. Turn slowly.</li>
+  <li>End where you started. Walk the first 5 m again.</li>
+  <li>Repeat steps 2 to 6 for each height: 0.3 m, 1.2 m and 2 m, one video each.</li>
+  <li>Stop the scan program with Ctrl-C.</li>
+  <li>Send the three videos to the Mac by AirDrop, into <code>m1/walk-a</code>.</li>
+</ol>
+<p>Walk B is the same, with <code>walk-b</code> in the command. Record it once with the iPhone and once with the MaixCAM2.</p>
 <div class="scroll"><table>
 <tr><th>Time (estimate)</th><th>You</th><th>Assistant</th></tr>
-<tr><td>0:00 to 0:30</td><td>Answer round 2. Tape the points.</td><td>Prepares the programs on the Halo</td></tr>
-<tr><td>0:30 to 1:00</td><td>Record walk A. Send the videos to the Mac.</td><td></td></tr>
-<tr><td>1:00 to 2:30</td><td>Record walk B</td><td>Builds the map. Shows the map from above.</td></tr>
+<tr><td>0:00 to 0:30</td><td>Tape the points. Measure 2 distances.</td><td>Prepares the programs on the Halo</td></tr>
+<tr><td>0:30 to 1:00</td><td>Record walk A: three loops, with the scan program running. Send the videos to the Mac.</td><td></td></tr>
+<tr><td>1:00 to 2:30</td><td>Record walk B with the iPhone and the MaixCAM2</td><td>Builds the map from the 1.2 m loop. Shows the map from above.</td></tr>
 <tr><td>2:30 to 4:00</td><td>Check the map</td><td>Locates walk B. Writes the report.</td></tr>
-<tr><td>4:00 to 5:00</td><td>Decide: pass, or repeat a walk</td><td></td></tr>
-<tr><td>5:00 to 8:00</td><td colspan="2">Reserve: a repeat in the empty venue, the WiFi stretch, or the start of milestone 2</td></tr>
+<tr><td>4:00 to 5:00</td><td>Decide: pass, or repeat a walk</td><td>Processes the WiFi data if the camera layer passes</td></tr>
+<tr><td>5:00 to 8:00</td><td colspan="2">Reserve: a repeat in the empty venue if the map breaks, or the start of milestone 2</td></tr>
 </table></div>
 <p>Nothing is live. Nothing needs a robot. The recordings stay as a test set for milestone 2.</p>
 </section>
@@ -168,9 +181,9 @@
 <div class="scroll"><table>
 <tr><th>Layer</th><th>Pass</th><th>If the layer fails</th></tr>
 <tr><td>Camera</td><td>At 8 of 10 points, the dot of walk B is within 1 m of the dot of walk A. Stretch target: 0.5 m.</td><td>Put AprilTags (printed square markers) on the walls.</td></tr>
-<tr><td>New camera</td><td>The same pass line holds for a second camera that the system has never seen.</td><td>Calibrate that camera once with a checkerboard.</td></tr>
+<tr><td>New camera</td><td>The same pass line holds for the MaixCAM2, a camera that the system has never seen.</td><td>Calibrate that camera once with a checkerboard (1 minute).</td></tr>
 <tr><td>Wrong fixes</td><td>Counted, no threshold. A wrong fix is far off but looks confident.</td><td>Expected in look-alike places. The WiFi layer catches them in milestone 2.</td></tr>
-<tr><td>WiFi (stretch)</td><td>8 of 10 points in the correct zone. A zone is one room or one corridor section.</td><td>Add own ESP32-S3 beacons at the weak spots.</td></tr>
+<tr><td>WiFi</td><td>8 of 10 points in the correct zone. A zone is one room or one corridor section. Judged after the camera layer passes.</td><td>Add own ESP32-S3 beacons at the weak spots.</td></tr>
 </table></div>
 </section>
 
@@ -178,12 +191,27 @@
 <h2>What you need</h2>
 <div class="scroll"><table>
 <tr><th>Item</th><th>Job</th></tr>
-<tr><td>Phone</td><td>Records walk A and walk B. Landscape, main lens (1×), 1080p.</td></tr>
-<tr><td>Second camera</td><td>Records walk B again. Tests a camera that the system has never seen.</td></tr>
+<tr><td>iPhone</td><td>Records walk A (three loops) and walk B. Landscape, main lens (1×), 1080p.</td></tr>
+<tr><td>MaixCAM2</td><td>Second camera in walk B. Tests a camera that the system has never seen.</td></tr>
+<tr><td>ESP32-S3 board on a USB cable, with the Mac</td><td>Records the WiFi scans. The Mac also receives the videos.</td></tr>
 <tr><td>10 paper sheets with large numbers, tape</td><td>Mark the floor points.</td></tr>
 <tr><td>Tape measure</td><td>Measures 2 distances between taped points. The distances set the metres of the map.</td></tr>
-<tr><td>Mac and Halo</td><td>The Mac receives the videos. The Halo builds the map.</td></tr>
+<tr><td>AMD Halo</td><td>Builds the map and locates the test frames.</td></tr>
 </table></div>
+</section>
+
+<section class="blk" data-id="wifi" data-title="WiFi sensor">
+<h2>The WiFi sensor, checked today</h2>
+<ul>
+  <li><b>Board:</b> an ESP32-S3 on a USB (Universal Serial Bus) cable. It runs MicroPython.</li>
+  <li><b>Nothing on the board changed.</b> The scan program runs from the board's memory. The factory light demo returns when the program stops. A backup of the two board files is in <code>m1/esp32-backup/</code>.</li>
+  <li><b>Mac program:</b> <code>m1/tools/wifi_log.py</code> saves the scans with Mac clock times to <code>m1/&lt;walk&gt;/wifi-&lt;time&gt;.csv</code>. Ctrl-C stops it.</li>
+  <li><b>Test result:</b> one scan about every 2.2 s, with 12 to 18 access points per scan. The board sees the 2.4 GHz band only.</li>
+  <li><b>Phone hotspots:</b> several access points are phones, for example "Xiaomi 15 Pro". Phones move, so the processing removes them.</li>
+  <li><b>Keep the Mac open.</b> One person carries the open Mac with the board near the camera. A closed Mac stops the scans.</li>
+  <li><b>Clock match:</b> each video starts with 3 seconds of the Mac screen. The screen shows the clock of the scan program.</li>
+  <li><b>The Mac alone is a weak sensor.</b> Its own scan gives network names but no access point addresses.</li>
+</ul>
 </section>
 
 <section class="blk" data-id="halo" data-title="Halo check">
@@ -193,81 +221,32 @@
   <li><b>A small test ran 9 times faster on the graphics chip:</b> 64 ms against 588 ms on the processor.</li>
   <li><b>The libraries are installed.</b> OpenCV, pycolmap and LightGlue are in the folder <code>~/venue-loc</code> on the Halo. Nothing outside that folder changed.</li>
   <li><b>The map building runs on the processor.</b> pycolmap has no graphics-chip support on the Halo. The Halo has 32 processor threads for this work.</li>
-  <li><b>A new camera needs no calibration file.</b> pycolmap can estimate the lens of an unknown camera from the picture. Walk B tests how well this works.</li>
+  <li><b>A new camera needs no calibration file.</b> pycolmap can estimate the lens of an unknown camera from the picture. The MaixCAM2 in walk B tests how well this works.</li>
   <li><b>Measured speed:</b> COLMAP's own picture method needs 0.35 s to prepare one picture and 0.25 s to compare two pictures, on the processor. Milestone 1 uses this method.</li>
   <li><b>One method failed:</b> the faster matcher (LightGlue) stops with a driver error on the graphics chip. The plan does not use LightGlue.</li>
 </ul>
 </section>
 
 
-<section class="blk" data-id="questions" data-title="Questions, round 2">
-<h2>Eight questions, round 2</h2>
-<p>Each question shows my recommended answer. Pick one answer and add a note where the answer needs detail. I plan no third round, because the deadline is short.</p>
-
-<div class="q" data-q="q1" data-title="Q1 — What must exist at the 8-hour mark?">
-  <h3>Q1 · What must exist at the 8-hour mark?</h3>
-  <p class="why">Milestone 1 proves the method on recordings. Milestone 1 shows no live dot. If you need a live dot in 8 hours, the plan must skip part of the checks.</p>
-  <label class="opt"><input type="radio" name="q1" value="Milestone 1 only: the proof on recordings. The event continues after." data-rec><span>Milestone 1 only: the proof on recordings. The event continues after.</span></label>
-  <label class="opt"><input type="radio" name="q1" value="A live dot on the map as well (milestone 2)"><span>A live dot on the map as well (milestone 2)</span></label>
-  <label class="opt"><input type="radio" name="q1" value="The final demo with robots"><span>The final demo with robots</span></label>
-  <textarea placeholder="Note: when does the event end? When is the demo?"></textarea>
-</div>
-
-<div class="q" data-q="q2" data-title="Q2 — Which layers are in the 8 hours?">
-  <h3>Q2 · Which layers are in the 8 hours?</h3>
-  <p class="why">The camera layer alone can give the dot. The WiFi layer costs about 2 to 3 hours more (estimate). No ESP32-S3 board is connected to this Mac, and the Mac has no flashing tool.</p>
-  <label class="opt"><input type="radio" name="q2" value="Camera first. WiFi only if the camera layer passes with time left." data-rec><span>Camera first. WiFi only if the camera layer passes with time left.</span></label>
-  <label class="opt"><input type="radio" name="q2" value="Camera and WiFi together from the start"><span>Camera and WiFi together from the start</span></label>
-  <textarea placeholder="Note: where is the ESP32-S3 board? Does a program run on it?"></textarea>
-</div>
-
-<div class="q" data-q="q3" data-title="Q3 — Is the first recording now, with people present?">
-  <h3>Q3 · Is the first recording now, with people present?</h3>
-  <p class="why">You asked whether moving people are a problem. I expect a moderate problem, not a blocker. The map builder drops points that move, as long as walls, ceilings and furniture fill most of each picture. A crowd that fills the picture can break the map. One walk now shows the real effect in about 1 hour. People will also be present when the robots run, so a test with people is the honest test.</p>
-  <label class="opt"><input type="radio" name="q3" value="Record walk A now, with people. Repeat in the empty venue only if the map breaks." data-rec><span>Record walk A now, with people. Repeat in the empty venue only if the map breaks.</span></label>
-  <label class="opt"><input type="radio" name="q3" value="Wait for the empty venue"><span>Wait for the empty venue</span></label>
-  <textarea placeholder="Note: at what time can the venue be empty?"></textarea>
-</div>
-
-<div class="q" data-q="q4" data-title="Q4 — Which camera records the map walk?">
-  <h3>Q4 · Which camera records the map walk?</h3>
-  <p class="why">A phone needs no new program. The MaixCAM2 does not answer on the network from this Mac, and its recorder program does not exist yet.</p>
-  <label class="opt"><input type="radio" name="q4" value="A phone video: landscape, main lens (1×), 1080p" data-rec><span>A phone video: landscape, main lens (1×), 1080p</span></label>
-  <label class="opt"><input type="radio" name="q4" value="The MaixCAM2"><span>The MaixCAM2</span></label>
-  <textarea placeholder="Note: which phone? Which other cameras can you use in the next 8 hours?"></textarea>
-</div>
-
-<div class="q" data-q="q5" data-title="Q5 — How do we check the 1 m?">
-  <h3>Q5 · How do we check the 1 m?</h3>
-  <p class="why">A COLMAP map has no metres and no floor plan to compare with. The check needs an answer key and at least one measured distance.</p>
-  <label class="opt"><input type="radio" name="q5" value="Same point twice: stand on each taped point in walk A and in walk B. Measure 2 distances between points. About 15 minutes." data-rec><span>Same point twice: stand on each taped point in walk A and in walk B. Measure 2 distances between points. About 15 minutes.</span></label>
-  <label class="opt"><input type="radio" name="q5" value="Measure all 10 points from the walls. More exact. About 1 hour."><span>Measure all 10 points from the walls. More exact. About 1 hour.</span></label>
-  <textarea placeholder="Note"></textarea>
-</div>
-
-<div class="q" data-q="q6" data-title="Q6 — How much setup may a new camera need?">
-  <h3>Q6 · How much setup may a new camera need?</h3>
-  <p class="why">The software can estimate the lens from each picture, so a new camera can join with no setup. The risk is a very wide lens (fisheye). Walk B with a second camera tests this.</p>
-  <label class="opt"><input type="radio" name="q6" value="No setup. A 1-minute checkerboard calibration is the fallback for a camera that fails." data-rec><span>No setup. A 1-minute checkerboard calibration is the fallback for a camera that fails.</span></label>
-  <label class="opt"><input type="radio" name="q6" value="Every camera type gets a 1-minute checkerboard calibration"><span>Every camera type gets a 1-minute checkerboard calibration</span></label>
-  <textarea placeholder="Note: which robot cameras do you know already? Is one a fisheye?"></textarea>
-</div>
-
-<div class="q" data-q="q7" data-title="Q7 — Which camera heights?">
-  <h3>Q7 · Which camera heights?</h3>
-  <p class="why">A robot locates best when the map camera saw the venue from a similar height. A second walk costs you 5 minutes. A second walk also makes the map building longer, so the map uses one walk first.</p>
-  <label class="opt"><input type="radio" name="q7" value="Two walks now, at the lowest and the highest robot camera height. The map uses one walk first." data-rec><span>Two walks now, at the lowest and the highest robot camera height. The map uses one walk first.</span></label>
-  <label class="opt"><input type="radio" name="q7" value="One walk at one height"><span>One walk at one height</span></label>
-  <textarea placeholder="Note: lowest and highest camera height in metres"></textarea>
-</div>
-
-<div class="q" data-q="q8" data-title="Q8 — Does the walk wait for the floor plan?">
-  <h3>Q8 · Does the walk wait for the floor plan?</h3>
-  <p class="why">A floor plan gives a cleaner background and the metres. The walk does not need the plan. If each taped point is at a column, a door edge or a wall corner, I can place the points on the plan later. A web search found no plan of hall C2. One venue listing says C2 is one hall of about 900 m² with a 6 m ceiling.</p>
-  <label class="opt"><input type="radio" name="q8" value="Start the walk now with the COLMAP picture. Add the floor plan as the background when I find one." data-rec><span>Start the walk now with the COLMAP picture. Add the floor plan as the background when I find one.</span></label>
-  <label class="opt"><input type="radio" name="q8" value="Wait for the floor plan before the walk"><span>Wait for the floor plan before the walk</span></label>
-  <textarea placeholder="Note: is C2 one large hall? Who can give you the plan?"></textarea>
-</div>
+<section class="blk" data-id="locked" data-title="Locked requirements">
+<h2>Locked requirements</h2>
+<p>The question round locked these eight points on 2026-12-04.</p>
+<div class="scroll"><table>
+<tr><th>Topic</th><th>Locked</th></tr>
+<tr><td>Result</td><td>Milestone 1 is the minimum result within 8 hours. Deadline: about 00:07 on 2026-12-05 (local time).</td></tr>
+<tr><td>Layers</td><td>One walk records camera data and WiFi data together. The camera data is processed first. The WiFi data follows after the camera layer passes.</td></tr>
+<tr><td>First walk</td><td>Now, with people present. A repeat in the empty venue happens only if the map breaks.</td></tr>
+<tr><td>Cameras</td><td>The iPhone records walk A, the map walk. The MaixCAM2 is the second camera in walk B. It tests a camera that the system has never seen.</td></tr>
+<tr><td>Answer key</td><td>You visit the same taped point in walk A and in walk B. The walk-B dot must be within 1 m of the walk-A dot at 8 of 10 points. The floor plan gives the map its metres. Two tape-measure distances correct the parts of the map where the camera lost its track.</td></tr>
+<tr><td>New camera</td><td>No setup. A 1-minute checkerboard calibration is the fallback for a camera that fails.</td></tr>
+<tr><td>Camera heights</td><td>From 0.3 m to about 2 m (a camera on a shoulder). Walk A has three loops at 0.3 m, 1.2 m and 2 m, about 20 minutes of walking (estimate). The map uses the 1.2 m loop first. The other loops show how far the height can differ. That limit is not known yet.</td></tr>
+<tr><td>Background picture</td><td>The background is a floor plan with walls, in metres. The plan is a horizontal cut at 1.5 m height through the 3D model of the venue (<code>github.com/superconcinnity/mushenzhen-model-viewer</code>). The cut is in <code>m1/venue-model/plan.json</code>. The program turns and scales the COLMAP map until two facts hold: the dots lie on the walls of the plan, and the walk passes through no wall. This plan replaces the OpenStreetMap outline of building C2 (<code>m1/c2-outline.json</code>).</td></tr>
+</table></div>
+<h3>Still open</h3>
+<ul>
+  <li>Which part of building C2 the hackathon uses.</li>
+  <li>Which MaixCAM2 on the network is yours: <code>maixcam2-943c</code> or <code>maixcam2-943c-4</code>.</li>
+</ul>
 </section>
 
 <section class="blk" data-id="general" data-title="Anything else">
@@ -286,7 +265,7 @@
 </div>
 
 <dialog id="dlg">
-  <h2>Your answers and comments</h2>
+  <h2>Your comments</h2>
   <p class="small">Copy this text and paste it into the chat.</p>
   <textarea id="md" readonly></textarea>
   <div class="row">
@@ -301,7 +280,7 @@
 
 <script>
 (() => {
-  const KEY = "m1-review-round2";
+  const KEY = "m1-review-locked";
   const blank = () => ({ answers: {}, comments: {}, general: "" });
   let state = blank();
   try { state = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
@@ -362,15 +341,20 @@
   function updateCount() {
     const a = questions.filter(q => answered(q.dataset.q)).length;
     const c = Object.values(state.comments).reduce((n, l) => n + l.length, 0);
-    document.getElementById("count").textContent = `${a} of ${questions.length} questions answered · ${c} comment${c === 1 ? "" : "s"}`;
+    const parts = questions.length ? [`${a} of ${questions.length} questions answered`] : [];
+    parts.push(`${c} comment${c === 1 ? "" : "s"}`);
+    document.getElementById("count").textContent = parts.join(" · ");
   }
 
   function toMarkdown() {
     const d = new Date(), pad = n => String(n).padStart(2, "0");
     const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     const quote = s => s.trim().split("\n").map(l => "  " + l).join("\n").trim();
-    const done = questions.filter(q => answered(q.dataset.q)).length;
-    const out = ["# Milestone 1 review, round 2", "", `Exported: ${stamp}`, "", `## Answers (${done} of ${questions.length})`, ""];
+    const out = ["# Milestone 1 review, locked plan", "", `Exported: ${stamp}`, ""];
+    if (questions.length) {
+      const done = questions.filter(q => answered(q.dataset.q)).length;
+      out.push(`## Answers (${done} of ${questions.length})`, "");
+    }
     questions.forEach(q => {
       const a = state.answers[q.dataset.q] || {};
       out.push(`### ${q.dataset.title}`);
@@ -401,7 +385,7 @@
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
   document.getElementById("resetBtn").addEventListener("click", () => {
-    if (!confirm("Clear all answers and comments on this page?")) return;
+    if (!confirm("Clear all comments on this page?")) return;
     localStorage.removeItem(KEY); location.reload();
   });
   updateCount();

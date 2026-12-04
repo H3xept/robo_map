@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Mac clock</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #fff; font-family: ui-monospace, Menlo, monospace; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #time { font-size: 18vw; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  #date { font-size: 4vw; color: #aaa; margin-top: 2vw; }
+</style>
+<div id="time"></div>
+<div id="date"></div>
+<script>
+  const pad = n => String(n).padStart(2, "0");
+  const tick = () => {
+    const d = new Date();
+    document.getElementById("time").textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    document.getElementById("date").textContent = `Mac clock · ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    setTimeout(tick, 1000 - d.getMilliseconds());   // change exactly on the second
+  };
+  tick();
+</script>
+</html>

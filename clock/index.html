@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clock</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #000; color: #fff; cursor: pointer; user-select: none;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  #time { font-size: 18vw; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; line-height: 1; }
+  #date { font-size: 3vw; opacity: 0.6; margin-top: 2vh; font-family: system-ui, sans-serif; }
+</style>
+</head>
+<body title="Click to toggle full screen">
+<div id="time"></div>
+<div id="date"></div>
+<script>
+  const timeEl = document.getElementById("time");
+  const dateEl = document.getElementById("date");
+  const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  const dateFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+
+  function tick() {
+    const now = new Date();
+    timeEl.textContent = timeFmt.format(now);
+    dateEl.textContent = dateFmt.format(now);
+    // Align the next update to the start of the next second.
+    setTimeout(tick, 1000 - now.getMilliseconds());
+  }
+  tick();
+
+  document.body.addEventListener("click", () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  });
+</script>
+</body>
+</html>
