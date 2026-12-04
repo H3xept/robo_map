@@ -9,6 +9,10 @@ from robomap.station.settings import ROOT, Camera
 from robomap.station.ssh import Remote, finish, show_lines
 
 PROGRAM = ROOT / "robomap" / "devices" / "maixcam_stream.py"
+# The snapshot app (devices/maixcam_snapshot.py) holds the camera when the board started it at boot. It writes this file.
+STOP_SNAPSHOT_APP = ('pid=$(cat /tmp/robomap_snapshot.pid 2>/dev/null) && kill "$pid" 2>/dev/null && '
+                     'echo "stopped the snapshot app (it starts again at the next boot)" && '
+                     'for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done; ')
 
 
 class MaixcamUsb:
@@ -23,8 +27,10 @@ class MaixcamUsb:
     def start(self, on_picture, on_end) -> None:
         """on_picture(jpeg) for each picture; on_end(text) once, when the stream ends."""
         # The pattern names the running program only: this shell names the file too, and pkill must not end it
-        self.remote.run('pkill -f "python3 -u /root/[m]aixcam_stream.py"; cat > /root/maixcam_stream.py',
-                        stdin=PROGRAM.read_bytes())
+        stopped = self.remote.run(STOP_SNAPSHOT_APP + 'pkill -f "python3 -u /root/[m]aixcam_stream.py"; '
+                                  'cat > /root/maixcam_stream.py', stdin=PROGRAM.read_bytes())
+        if stopped.strip():
+            print(f"[board {self.camera.name}] {stopped.strip()}", flush=True)
         self.process = self.remote.start(f"exec python3 -u /root/maixcam_stream.py --fps {self.camera.fps:g}")
 
         def keep(line: str) -> bool:

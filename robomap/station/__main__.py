@@ -9,6 +9,7 @@ The dashboard is http://127.0.0.1:8780/. Ctrl-C stops the camera programs and th
 then checks both. docs/runbook.md has the steps for each device. Python standard library only.
 """
 import argparse
+import dataclasses
 import os
 import signal
 import subprocess
@@ -165,7 +166,10 @@ def main() -> int:
             say(f"copying the locator to the Halo ({settings.halo.host})")
             deploy(settings.halo)
             for name in names:                              # the replay measures a camera that the Halo has never seen
-                links.append(Link(tracker, settings.halo, name, forget_focal=mode == "replay", recorder=recorder))
+                camera = settings.camera(name) if mode == "live" else None
+                mount = dataclasses.asdict(camera.mount) if camera and camera.mount else None
+                links.append(Link(tracker, settings.halo, name, forget_focal=mode == "replay", recorder=recorder,
+                                  mount=mount))
                 links[-1].start()
         else:
             say("station.toml has no camera: the dashboard shows the robots only")

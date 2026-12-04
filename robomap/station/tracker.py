@@ -7,6 +7,7 @@ import queue
 import threading
 import time
 from collections import deque
+from typing import NamedTuple
 
 TRAIL_MS = 60_000     # the dashboard draws the answers of this time
 OLD_MS = 5_000        # a position older than this is not current
@@ -31,12 +32,20 @@ class Reply:
         self.done.set()
 
 
+class Picture(NamedTuple):
+    """One picture that waits for the locator of its camera."""
+    jpeg: bytes
+    taken: int                      # when the camera took it, in station milliseconds
+    reply: Reply | None             # the sender waits here for the answer
+    gravity: list[float] | None     # the direction of gravity in camera axes, when the board measured it
+
+
 class Tracker:
     def __init__(self, clock=now_ms):
         self.clock = clock
         self.lock = threading.Condition()                  # guards everything below
         self.cameras: dict[str, dict] = {}                 # name -> {"state": loading, ready or lost, "message"}
-        self.waiting: dict[str, tuple[bytes, int, Reply | None]] = {}   # name -> newest picture, its time, its sender
+        self.waiting: dict[str, Picture] = {}               # name -> newest picture
         self.answers: deque[dict] = deque()                # answers of the last TRAIL_MS, oldest first
         self.last_fix: dict[str, dict] = {}                # newest answer with a fix per camera
         self.listeners: set[queue.Queue] = set()
@@ -50,18 +59,20 @@ class Tracker:
         with self.lock:
             self.cameras[name] = {"state": state, "message": message}
 
-    def submit(self, camera: str, jpeg: bytes, reply: Reply | None = None) -> None:
-        """Give the newest picture of a camera. A picture that still waits for the locator is dropped."""
+    def submit(self, camera: str, jpeg: bytes, reply: Reply | None = None, age_ms: int = 0,
+               gravity: list[float] | None = None) -> None:
+        """Give the newest picture of a camera. A picture that still waits for the locator is dropped.
+        age_ms: how long before now the camera took the picture (a board on WiFi says it with its snapshot)."""
         with self.lock:
             if camera not in self.cameras:
                 raise UnknownCamera(camera)
             old = self.waiting.get(camera)
-            if old and old[2] is not None:
-                old[2].set({"camera": camera, "dropped": True})
-            self.waiting[camera] = (jpeg, self.clock(), reply)
+            if old and old.reply is not None:
+                old.reply.set({"camera": camera, "dropped": True})
+            self.waiting[camera] = Picture(jpeg, self.clock() - age_ms, reply, gravity)
             self.lock.notify_all()
 
-    def take(self, camera: str) -> tuple[bytes, int, Reply | None] | None:
+    def take(self, camera: str) -> Picture | None:
         """Wait for the next picture of a camera. None when the station stops."""
         with self.lock:
             while camera not in self.waiting and not self.stopping:
@@ -140,9 +151,9 @@ class Tracker:
         with self.lock:
             self.stopping = True
             self.lock.notify_all()
-            for reply in (waiting[2] for waiting in self.waiting.values()):
-                if reply is not None:
-                    reply.set({"error": "the station stops"})
+            for picture in self.waiting.values():
+                if picture.reply is not None:
+                    picture.reply.set({"error": "the station stops"})
             self.waiting.clear()
             self.publish(None)
 

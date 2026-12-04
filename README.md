@@ -54,7 +54,7 @@ build a map.
 | Device | How it connects | State |
 |---|---|---|
 | MaixCAM2 on the USB cable of the Mac | The station starts the camera program over ssh | Works |
-| MaixCAM2 on a power bank | The board sends pictures to the station over WiFi | Built; not yet tested on the board |
+| MaixCAM2 worn on the body, on a power bank | A snapshot app on the board starts at boot and posts the steadiest frame with gravity over WiFi; `python3 -m robomap.station.board install` sets it up | Gives the position and heading of the wearer |
 | Shoulder robot (Orange Pi, camera on a gimbal) | Pictures over WiFi; the station reads its tracking state | Position and state only; no commands |
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave |
 | Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); a spoken "stop" stops the robots at once |

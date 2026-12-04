@@ -25,11 +25,20 @@ class Halo:
 
 
 @dataclass
+class Mount:
+    """Where a camera sits on the body of its wearer. robomap/locator/mount.py uses it."""
+    yaw_deg: float = 0.0                            # camera direction relative to the wearer's forward; 90 = to the left
+    forward_m: float = 0.0                          # camera position relative to the wearer's centre: to the front,
+    left_m: float = 0.0                             # and to the left
+
+
+@dataclass
 class Camera:
     name: str
     kind: str                                       # maixcam-usb: the station starts the camera over ssh; push: the device posts
     host: str = "root@10.15.125.1"                  # maixcam-usb only
-    fps: float = 2.0                                # maixcam-usb only
+    fps: float = 2.0                                # maixcam-usb, and the board app that robomap.station.board installs
+    mount: Mount | None = None                      # [camera.mount]: the camera is worn on the body
 
 
 @dataclass
@@ -106,6 +115,16 @@ def build(kind, table: dict, where: str):
         raise SettingsError(f"[{where}] {str(error).split(') ', 1)[-1]}") from None
 
 
+def camera_of(table: dict) -> Camera:
+    """One [[camera]], with its [camera.mount] table."""
+    if not isinstance(table, dict):
+        raise SettingsError("[camera] must be a table")
+    camera = build(Camera, {key: value for key, value in table.items() if key != "mount"}, "camera")
+    if "mount" in table:
+        camera.mount = build(Mount, table["mount"], f"camera {camera.name} mount")
+    return camera
+
+
 def parse(text: str) -> Settings:
     try:
         raw = tomllib.loads(text)
@@ -117,7 +136,7 @@ def parse(text: str) -> Settings:
     station = build(Station, raw.get("station", {}), "station")
     settings = Settings(port=station.port, gateway=station.gateway, halo=build(Halo, raw.get("halo", {}), "halo"),
                         inbox=build(Inbox, raw.get("inbox", {}), "inbox"),
-                        cameras=[build(Camera, table, "camera") for table in raw.get("camera", [])],
+                        cameras=[camera_of(table) for table in raw.get("camera", [])],
                         arm=build(Arm, raw["arm"], "arm") if "arm" in raw else None,
                         shoulder=build(Shoulder, raw["shoulder"], "shoulder") if "shoulder" in raw else None,
                         voice=build(Voice, raw["voice"], "voice") if "voice" in raw else None)
@@ -136,6 +155,10 @@ def check(settings: Settings) -> None:
     for camera in settings.cameras:
         if camera.kind not in CAMERA_KINDS:
             raise SettingsError(f"camera {camera.name}: kind must be one of {', '.join(CAMERA_KINDS)}")
+        mount = camera.mount
+        if mount and not (-180 <= mount.yaw_deg <= 180 and abs(mount.forward_m) <= 1 and abs(mount.left_m) <= 1):
+            raise SettingsError(f"camera {camera.name} mount: yaw_deg must be -180 to 180, and forward_m and left_m "
+                                "-1 to 1 (metres from the centre of the wearer)")
     if settings.push_cameras and not settings.inbox.token:
         raise SettingsError("a camera of the kind push needs [inbox] token: the devices send it with each picture")
     if settings.shoulder and settings.shoulder.camera and settings.shoulder.camera not in names:
