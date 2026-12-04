@@ -1,0 +1,27 @@
+#!/bin/bash
+# Record a walk with the MaixCAM2 that is connected to this Mac with a USB cable.
+# Usage: m1/tools/maixcam_record.sh walk-b [name, default maixcam]
+# Press Enter to stop. Result: m1/<walk>/frames/<name>/00001.jpg ... at 2 pictures per second.
+set -euo pipefail
+walk=$1
+name=${2:-maixcam}
+board=${MAIXCAM_HOST:-root@10.15.125.1}
+cd "$(dirname "$0")/.."
+out="$walk/frames/$name"
+if [ -d "$out" ]; then echo "$out exists. Give a new name: $0 $walk ${name}2"; exit 1; fi
+
+# The password of a MaixCAM2 is `sipeed` unless the owner changed it.
+askpass=$(mktemp)
+trap 'rm -f "$askpass"' EXIT
+printf '#!/bin/sh\necho "%s"\n' "${MAIXCAM_PASSWORD:-sipeed}" > "$askpass"
+chmod 700 "$askpass"
+export SSH_ASKPASS=$askpass SSH_ASKPASS_REQUIRE=force
+remote() { ssh -o ControlPath=none -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new -o ConnectTimeout=6 "$board" "$@"; }
+
+remote 'rm -rf /root/m1-rec && cat > /root/maixcam_record.py' < tools/maixcam_record.py
+echo "Wait for RECORDING, then walk. Press Enter to stop."
+remote 'python3 -u /root/maixcam_record.py /root/m1-rec 2>&1' | grep --line-buffered -E "RECORDING|STOPPED|^[0-9]+ s$|Traceback|^[A-Za-z.]+Error" || true
+mkdir -p "$out"
+remote 'tar -C /root/m1-rec -cf - .' < /dev/null | tar -C "$out" -xf -
+remote 'rm -rf /root/m1-rec' < /dev/null
+echo "$(ls "$out" | grep -c jpg) pictures in m1/$out"

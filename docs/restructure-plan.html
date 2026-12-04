@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan: one clean repository for the live venue map</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1b; --muted: #66645e; --border: #d9d6cc; --surface: #f1efe8;
+    --accent: #0b6e6e; --use: #1a7f37; --stretch: #9a6700; --r1: #2f6fed; --r2: #c2255c; --note: #fff6d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --fg: #e9e7df; --muted: #a09d93; --border: #3a3832; --surface: #21201c;
+      --accent: #5cc8c8; --use: #56d364; --stretch: #e3b341; --r1: #7aa7ff; --r2: #ff8fb3; --note: #3a3320;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 36px 22px 150px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 22px; margin: 0 0 6px; }
+  h3 { font-size: 16.5px; margin: 0 0 4px; }
+  p { max-width: 74ch; margin: 8px 0; }
+  code { font: 13.5px ui-monospace, "SF Mono", Menlo, monospace; background: var(--surface); padding: 1px 5px; border-radius: 4px; }
+  .lede { color: var(--muted); font-size: 17px; }
+  .small { font-size: 13.5px; color: var(--muted); }
+  .pill { display: inline-block; font-size: 12.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase;
+    color: var(--stretch); border: 1px solid var(--stretch); border-radius: 999px; padding: 2px 10px; margin-bottom: 10px; }
+  section.blk { margin-top: 46px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 14px; font-size: 14px; }
+  nav a { color: var(--accent); text-decoration: none; }
+  nav a:hover { text-decoration: underline; }
+
+  figure { margin: 14px 0 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  figcaption { font-weight: 650; margin-bottom: 6px; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--fg); font: 13px ui-sans-serif, system-ui, sans-serif; }
+  svg text.sub { fill: var(--muted); font-size: 11.5px; }
+  svg .box { fill: var(--bg); stroke: var(--border); stroke-width: 1.5; }
+  svg .core { fill: var(--bg); stroke: var(--accent); stroke-width: 2; }
+  svg .gone { fill: none; stroke: var(--r2); stroke-width: 1.5; stroke-dasharray: 5 4; }
+  svg .frame { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 2 4; }
+  svg .wire { fill: none; stroke: var(--muted); stroke-width: 1.6; }
+  svg .tip { fill: var(--muted); }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; margin-top: 14px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+  .card b { display: block; margin-bottom: 2px; }
+  .card.risk { border-color: var(--r2); }
+
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 14.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--border); }
+  th { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .tag { display: inline-block; font-size: 12px; font-weight: 650; border-radius: 999px; padding: 1px 9px; border: 1px solid; white-space: nowrap; }
+  .tag.move { color: var(--muted); } .tag.split { color: var(--accent); } .tag.merge { color: var(--r1); }
+  .tag.new { color: var(--use); } .tag.remove { color: var(--r2); }
+
+  pre.tree { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; overflow-x: auto;
+    font: 13px/1.6 ui-monospace, "SF Mono", Menlo, monospace; margin: 14px 0 0; }
+  pre.tree .d { font-weight: 700; } pre.tree .c { color: var(--muted); }
+  pre.tree .mac { color: var(--r1); } pre.tree .halo { color: var(--stretch); } pre.tree .dev { color: var(--r2); } pre.tree .once { color: var(--use); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+  details.note { margin-top: 12px; }
+  details.note summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+  textarea { width: 100%; min-height: 62px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--fg); font: 14.5px/1.45 ui-sans-serif, system-ui, sans-serif; resize: vertical; }
+
+  .q { border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-top: 14px; background: var(--surface); }
+  .q.answered { border-left-color: var(--use); }
+  .q h3 span.n { color: var(--muted); margin-right: 6px; }
+  .q label.opt { display: flex; gap: 10px; align-items: flex-start; padding: 7px 10px; margin-top: 6px; border: 1px solid var(--border);
+    border-radius: 8px; background: var(--bg); cursor: pointer; }
+  .q label.opt:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .q label.opt input { margin-top: 5px; }
+  .q label.opt .why { display: block; color: var(--muted); font-size: 13.5px; }
+  .rec { font-size: 11.5px; font-weight: 700; color: var(--use); border: 1px solid var(--use); border-radius: 999px; padding: 0 7px; margin-left: 6px; white-space: nowrap; }
+  .q .extra { margin-top: 10px; font-size: 14.5px; }
+  .q .extra input { width: 70px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; }
+
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--border); }
+  #bar div { max-width: 980px; margin: 0 auto; padding: 10px 22px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  #bar .grow { flex: 1; color: var(--muted); font-size: 14px; }
+  button { font: 600 14.5px ui-sans-serif, system-ui, sans-serif; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--fg); cursor: pointer; }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  #md { min-height: 180px; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <span class="pill">Proposal, waiting for your answers</span>
+  <h1>One clean repository for the live venue map</h1>
+  <p class="lede">People wear cameras. One dashboard shows one dot per person on the venue plan, live, in 2D and in 3D. An OpenClaw agent answers "where is everyone?". Walking robots are out.</p>
+  <p class="small">The full plan is in <code>docs/restructure-plan.md</code>. This page is the summary. Answer the 11 questions, add comments where you want a change, then press <b>Copy answers</b> and paste the text into the chat. Your answers are saved in this browser.</p>
+  <nav>
+    <a href="#today">1. Today</a><a href="#problems">2. Problems</a><a href="#target">3. Target</a><a href="#layout">4. Layout</a>
+    <a href="#files">5. Each file</a><a href="#steps">6. Steps</a><a href="#questions">7. Questions</a><a href="#send">8. Send</a>
+  </nav>
+
+  <section class="blk" id="today">
+    <h2>1. Today: three servers, three pages, work on three branches</h2>
+    <p>Each box with a port number is its own program on the Mac. The hub and the 3D page only read the relay. The dashed boxes are not on <code>main</code>.</p>
+    <figure>
+      <svg viewBox="0 0 880 320" role="img" aria-label="The parts of the system today">
+        <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="tip" d="M0 0L10 5L0 10z"/></marker></defs>
+        <rect class="box" x="10" y="34" width="160" height="56" rx="8"/><text x="22" y="57">MaixCAM2</text><text class="sub" x="22" y="75">1 board, USB cable</text>
+        <rect class="core" x="230" y="26" width="200" height="72" rx="8"/><text x="242" y="49">live.py · port 8780</text><text class="sub" x="242" y="67">relay + 2D page</text><text class="sub" x="242" y="83">1 camera</text>
+        <rect class="box" x="490" y="34" width="190" height="56" rx="8"/><text x="502" y="57">Halo: live_service.py</text><text class="sub" x="502" y="75">picture → position</text>
+        <rect class="box" x="230" y="146" width="200" height="86" rx="8"/><text x="242" y="169">hub.py · port 8790</text><text class="sub" x="242" y="187">simulated robots, agent tools,</text><text class="sub" x="242" y="203">fleet page, STOP, arm</text>
+        <rect class="box" x="490" y="140" width="190" height="46" rx="8"/><text x="502" y="168">OpenClaw agent (Docker)</text>
+        <rect class="box" x="490" y="196" width="190" height="42" rx="8"/><text x="502" y="222">Robot arm (waves)</text>
+        <rect class="box" x="10" y="150" width="160" height="62" rx="8"/><text x="22" y="173">splat_view.py · 8781</text><text class="sub" x="22" y="191">3D page</text>
+        <path class="wire" d="M170 62H228" marker-end="url(#a)"/>
+        <path class="wire" d="M430 62H488" marker-start="url(#a)" marker-end="url(#a)"/><text class="sub" x="446" y="54">ssh</text>
+        <path class="wire" d="M330 98V144" marker-end="url(#a)"/><text class="sub" x="338" y="126">reads 2 times per second</text>
+        <path class="wire" d="M250 98L130 148" marker-end="url(#a)"/><text class="sub" x="96" y="126">forwards events</text>
+        <path class="wire" d="M430 166H488" marker-start="url(#a)" marker-end="url(#a)"/>
+        <path class="wire" d="M430 216H488" marker-end="url(#a)"/>
+        <rect class="gone" x="710" y="26" width="160" height="72" rx="8"/><text x="722" y="49">Only on this Mac</text><text class="sub" x="722" y="67">map tools, splat tools,</text><text class="sub" x="722" y="83">WiFi tools, floor.json</text>
+        <rect class="gone" x="710" y="140" width="160" height="46" rx="8"/><text x="722" y="160">Branch: swarmclaw</text><text class="sub" x="722" y="176">2nd controller, also 8790</text>
+        <rect class="gone" x="710" y="196" width="160" height="42" rx="8"/><text x="722" y="214">Branch: sim</text><text class="sub" x="722" y="230">Gorino in MuJoCo</text>
+        <text class="sub" x="10" y="284">All of this works: the map on the Halo, the locator (acceptance tests 1 and 2 passed), the 2D page, the hub with the agent,</text>
+        <text class="sub" x="10" y="301">the arm wave, the 3D splat. The structure is the problem, not the function.</text>
+      </svg>
+    </figure>
+    <details class="note"><summary>Comment on this section</summary><textarea data-sec="1. Today"></textarea></details>
+  </section>
+
+  <section class="blk" id="problems">
+    <h2>2. Problems that the cleanup fixes</h2>
+    <div class="cards">
+      <div class="card risk"><b>Code outside git</b>The programs that built the map exist only on this Mac and on the Halo: <code>stitch.py</code>, <code>view3d.py</code>, the splat tools, <code>floor.json</code>, <code>plan.json</code>.</div>
+      <div class="card"><b>Three servers on the Mac</b>Ports 8780, 8781 and 8790. Two of them only read the first. A fourth dashboard sits on a branch.</div>
+      <div class="card"><b>Two fleet controllers</b><code>claw/</code> and <code>swarmclaw/</code> do the same job and want the same port.</div>
+      <div class="card"><b>Names follow the timeline</b><code>m1/</code> means milestone 1 but holds the milestone 2 code. <code>m1/tools/</code> mixes programs for four computers, next to 1.3 GB of recordings.</div>
+      <div class="card"><b>Two sources for the venue</b>The relay gets the walls from the Halo. The hub reads two files that git does not have. A fresh clone cannot start the hub.</div>
+      <div class="card"><b>Dead robot code</b>Simulated robots, <code>goto</code>, <code>walk</code>, <code>posture</code>, steering, arrival reports: about half of <code>hub.py</code>.</div>
+      <div class="card"><b>The README describes another system</b>WiFi, a particle filter and a MuJoCo mirror were planned. None of them is in the system that works.</div>
+      <div class="card risk"><b>One camera only</b>The relay starts exactly one board on a USB cable. Several people with cameras need several sources.</div>
+      <div class="card"><b>Copies</b>The ssh password helper, the map-to-metres function, the HTTP reply code, the SVG map code, the message format (3 files), two clock pages.</div>
+      <div class="card"><b>No tests, no project file</b>Nothing checks the rules of the relay without the Halo and a board.</div>
+      <div class="card"><b>7 GB of footage</b><code>3rd-person/</code> is not ignored fully: git sees the <code>.LRF</code> and <code>.WAV</code> files.</div>
+    </div>
+    <details class="note"><summary>Comment on this section</summary><textarea data-sec="2. Problems"></textarea></details>
+  </section>
+
+  <section class="blk" id="target">
+    <h2>3. Target: one station, one dashboard</h2>
+    <p>The <b>station</b> is the one program on the Mac. It replaces the relay, the hub and the splat server. Every camera gives pictures to the station in the same way. The contracts that were tested (station to locator, events to the page, tools for the agent) stay as they are.</p>
+    <figure>
+      <svg viewBox="0 0 880 330" role="img" aria-label="The parts of the system after the cleanup">
+        <rect class="box" x="10" y="28" width="180" height="50" rx="8"/><text x="22" y="49">MaixCAM2 on USB</text><text class="sub" x="22" y="66">ssh stream, as today</text>
+        <rect class="box" x="10" y="98" width="180" height="50" rx="8"/><text x="22" y="119">Push camera</text><text class="sub" x="22" y="136">any device: HTTP POST of a JPEG</text>
+        <rect class="box" x="10" y="168" width="180" height="50" rx="8"/><text x="22" y="189">Replay or playback</text><text class="sub" x="22" y="206">recorded pictures or a session</text>
+        <rect class="frame" x="250" y="14" width="330" height="218" rx="12"/><text x="264" y="36" style="font-weight:700">Station on the Mac · port 8780</text>
+        <rect class="core" x="264" y="50" width="146" height="70" rx="8"/><text x="276" y="72">tracker</text><text class="sub" x="276" y="90">newest picture wins,</text><text class="sub" x="276" y="105">state of each camera</text>
+        <rect class="box" x="424" y="50" width="142" height="70" rx="8"/><text x="436" y="72">server</text><text class="sub" x="436" y="90">dashboard, events,</text><text class="sub" x="436" y="105">picture inbox</text>
+        <rect class="box" x="264" y="134" width="146" height="40" rx="8"/><text x="276" y="159">record · playback</text>
+        <rect class="box" x="424" y="134" width="142" height="40" rx="8"/><text x="436" y="159">agent tools</text>
+        <rect class="box" x="264" y="184" width="146" height="36" rx="8"/><text x="276" y="207">arm (optional)</text>
+        <text class="sub" x="424" y="206">Python standard</text><text class="sub" x="424" y="221">library only</text>
+        <rect class="box" x="650" y="20" width="220" height="56" rx="8"/><text x="662" y="43">Locator on the Halo</text><text class="sub" x="662" y="61">picture → position, no port</text>
+        <rect class="box" x="650" y="92" width="220" height="56" rx="8"/><text x="662" y="115">Dashboard</text><text class="sub" x="662" y="133">2D plan and 3D view, one state</text>
+        <rect class="box" x="650" y="164" width="220" height="50" rx="8"/><text x="662" y="186">OpenClaw agent (Docker)</text><text class="sub" x="662" y="203">"where is everyone?"</text>
+        <rect class="box" x="650" y="230" width="220" height="40" rx="8"/><text x="662" y="255">Robot arm (optional)</text>
+        <path class="wire" d="M190 53H248" marker-end="url(#a)"/><path class="wire" d="M190 123H248" marker-end="url(#a)"/><path class="wire" d="M190 193H248" marker-end="url(#a)"/>
+        <path class="wire" d="M582 48H648" marker-start="url(#a)" marker-end="url(#a)"/><text class="sub" x="602" y="40">ssh</text>
+        <path class="wire" d="M582 120H648" marker-end="url(#a)"/>
+        <path class="wire" d="M582 189H648" marker-start="url(#a)" marker-end="url(#a)"/>
+        <path class="wire" d="M582 222L648 248" marker-start="url(#a)" marker-end="url(#a)"/>
+        <rect class="box" x="250" y="262" width="330" height="44" rx="8" style="stroke-dasharray:5 4"/><text x="264" y="282">Map building (once): Halo and fal.ai</text><text class="sub" x="264" y="298">makes the map that the locator reads</text>
+      </svg>
+    </figure>
+    <div class="cards">
+      <div class="card"><b>Tracker</b>All rules about pictures and positions sit behind two calls: "camera X took this picture" and "give me the state". The server, the agent tools and the recorder read that one state. The polling between hub and relay disappears.</div>
+      <div class="card"><b>Locator client</b>The station asks "where was this picture taken?". Two things can answer: the Halo over ssh, or a recorded session. The tests and the demo fallback use the second.</div>
+      <div class="card"><b>One venue source</b>The locator sends the walls and the taped points when it starts. The station reads no venue file. A recorded session stores that message, so playback needs no Halo.</div>
+      <div class="card"><b>Pictures from the network</b>The station listens on the Mac only, as today. Only when the settings name a push camera does the picture inbox open to the network, and then it asks for a token.</div>
+    </div>
+    <details class="note"><summary>Comment on this section</summary><textarea data-sec="3. Target"></textarea></details>
+  </section>
+
+  <section class="blk" id="layout">
+    <h2>4. Repository layout</h2>
+    <p>A folder is named after the place where its code runs.</p>
+    <div class="legend"><span><i style="background:var(--r1)"></i>Mac</span><span><i style="background:var(--stretch)"></i>Halo</span><span><i style="background:var(--r2)"></i>small computers (MaixCAM2, arm)</span><span><i style="background:var(--use)"></i>once, to build the map</span></div>
+<pre class="tree"><span class="d">README.md</span>                  <span class="c">what the system does today, quick start, layout</span>
+<span class="d">pyproject.toml</span>             <span class="c">project name, Python version, lint and test settings</span>
+<span class="d">station.example.toml</span>       <span class="c">hosts and cameras of one setup (the real station.toml stays out of git)</span>
+<span class="d">robomap/</span>
+  wire.py                  <span class="c">the message format that the station and the locator share</span>
+  <span class="d mac">station/</span>                 <span class="c">the one program on the Mac: python3 -m robomap.station</span>
+    __main__.py            <span class="c">reads the settings, starts and stops everything in order</span>
+    settings.py  ssh.py    <span class="c">station.toml and command line; one helper for ssh sessions</span>
+    locator.py             <span class="c">client of the locator: copy the code, start, ask, stop and check</span>
+    cameras.py             <span class="c">picture sources: MaixCAM2 on USB, replay folder</span>
+    tracker.py             <span class="c">the core: newest picture wins, state and trail of each camera</span>
+    recording.py           <span class="c">save a session; play it back with no Halo and no camera</span>
+    acceptance.py          <span class="c">the replay report (acceptance tests 1 and 2)</span>
+    agent_tools.py         <span class="c">the tools of the OpenClaw agent</span>
+    arm.py                 <span class="c">the robot arm, only with [arm] in the settings</span>
+    server.py              <span class="c">one web server: dashboard, events, picture inbox, agent tools</span>
+    web/index.html         <span class="c">the dashboard: 2D plan, people, status</span>
+    web/venue3d.html       <span class="c">the 3D view of the same state</span>
+  <span class="d halo">locator/</span>                 <span class="c">runs on the Halo</span>
+    service.py             <span class="c">the live service (was live_service.py)</span>
+    localize.py            <span class="c">picture to position (was part of pipeline.py)</span>
+  <span class="d once">mapping/</span>                 <span class="c">builds the map once: Halo, fal.ai, Mac</span>
+    pipeline.py  stitch.py  view3d.py  frames.sh
+    fal_remap.py  fal_splat.py  splat_clean.py
+  <span class="d dev">devices/</span>                 <span class="c">programs for the small computers</span>
+    maixcam_stream.py      <span class="c">sends pictures: on the ssh stream, or with --post to the station</span>
+    maixcam_record.py  maixcam_record.sh  arm_sidecar.py
+<span class="d mac">agent/</span>                     <span class="c">OpenClaw Gateway: start.sh, compose.yml, AGENTS.md, state/ (not in git)</span>
+<span class="d">venue/</span>                     <span class="c">small files of this venue, in git: floor.json, plan.json, a sample session</span>
+<span class="d">data/</span>                      <span class="c">large files, not in git: walk-a/, walk-b/, out/, splat/, footage/</span>
+<span class="d">tests/</span>                     <span class="c">tests of the station that need no hardware</span>
+<span class="d">docs/</span>
+  architecture.md          <span class="c">the parts, the contracts between them, the coordinates</span>
+  runbook.md               <span class="c">demo day: start, checks, what to do when a part fails</span>
+  archive/  research/      <span class="c">the hackathon plans and test summaries; the seven research notes</span></pre>
+    <details class="note"><summary>Comment on this section</summary><textarea data-sec="4. Layout"></textarea></details>
+  </section>
+
+  <section class="blk" id="files">
+    <h2>5. Where each file goes</h2>
+    <table>
+      <tr><th>Today</th><th>Change</th><th>Target</th></tr>
+      <tr><td><code>m1/tools/live.py</code> (571 lines)</td><td><span class="tag split">split</span></td><td><code>station/</code>: <code>__main__</code>, <code>ssh</code>, <code>locator</code>, <code>cameras</code>, <code>tracker</code>, <code>recording</code>, <code>acceptance</code>, <code>server</code></td></tr>
+      <tr><td><code>claw/hub.py</code> (676 lines)</td><td><span class="tag merge">merge</span></td><td>The people state, the agent tools and the arm go into the station. The robot half is removed.</td></tr>
+      <tr><td><code>live_page.html</code>, <code>fleet_page.html</code></td><td><span class="tag merge">merge</span></td><td><code>station/web/index.html</code></td></tr>
+      <tr><td><code>splat_view.py</code></td><td><span class="tag split">split</span></td><td><code>mapping/splat_clean.py</code> (build step) and <code>station/web/venue3d.html</code></td></tr>
+      <tr><td><code>live_service.py</code></td><td><span class="tag move">move</span></td><td><code>locator/service.py</code></td></tr>
+      <tr><td><code>pipeline.py</code> (761 lines)</td><td><span class="tag split">split</span></td><td><code>locator/localize.py</code> (what the live service uses) and <code>mapping/pipeline.py</code></td></tr>
+      <tr><td><code>stitch.py</code>, <code>view3d.py</code>, <code>frames.sh</code>, <code>fal_remap.py</code>, <code>fal_splat.py</code></td><td><span class="tag move">move</span></td><td><code>mapping/</code></td></tr>
+      <tr><td><code>live_camera.py</code></td><td><span class="tag move">move</span> <span class="tag new">new: --post</span></td><td><code>devices/maixcam_stream.py</code></td></tr>
+      <tr><td><code>maixcam_record.py</code>, <code>.sh</code>, <code>claw/arm_sidecar.py</code></td><td><span class="tag move">move</span></td><td><code>devices/</code></td></tr>
+      <tr><td><code>claw/start.sh</code>, <code>compose.yml</code>, <code>AGENTS.md</code>, <code>state/</code></td><td><span class="tag move">move</span></td><td><code>agent/</code>, with shorter instructions (no robot rules)</td></tr>
+      <tr><td><code>m1/out/floor.json</code>, <code>m1/venue-model/plan.json</code></td><td><span class="tag new">into git</span></td><td><code>venue/</code></td></tr>
+      <tr><td><code>m1/walk-a</code>, <code>walk-b</code>, <code>out</code>, <code>preview</code>, <code>venue.glb</code>, <code>3rd-person/</code></td><td><span class="tag move">move</span></td><td><code>data/</code>, not in git</td></tr>
+      <tr><td><code>docs/*.html</code>, <code>docs/*.md</code>, <code>research/</code></td><td><span class="tag move">move</span></td><td><code>docs/archive/</code>, <code>docs/research/</code></td></tr>
+      <tr><td>—</td><td><span class="tag new">new</span></td><td><code>pyproject.toml</code>, <code>station.example.toml</code>, <code>robomap/wire.py</code>, <code>tests/</code>, <code>docs/architecture.md</code>, <code>docs/runbook.md</code>, new <code>README.md</code></td></tr>
+      <tr><td><code>wifi.py</code>, <code>wifi_log.py</code>, <code>esp32-backup/</code>, WiFi logs, two clock pages, <code>c2-outline.json</code></td><td><span class="tag remove">remove</span></td><td>Kept in the tag <code>hackathon-snapshot</code>. WiFi was measured and rejected (8.5 m median error).</td></tr>
+      <tr><td>Simulated robots, <code>goto</code>, <code>walk</code>, <code>posture</code>, arrival reports</td><td><span class="tag remove">remove</span></td><td>Kept in the tag</td></tr>
+      <tr><td><code>swarmclaw/</code>, <code>sim/</code> (branches)</td><td><span class="tag remove">remove</span></td><td>Merged once, tagged, then not in the tree of <code>main</code></td></tr>
+    </table>
+    <p class="small"><b>The tag.</b> Before any move, I merge the two branches into <code>main</code>, add every program and small data file of the working folder as it is, and tag that commit <code>hackathon-snapshot</code>. From then on nothing exists outside git, and every removed part can be restored.</p>
+    <p class="small"><b>The Halo.</b> The data folder <code>~/venue-loc/m1</code> stays unchanged. The station copies the locator code to a new folder <code>~/venue-loc/app</code>.</p>
+    <details class="note"><summary>Comment on this section</summary><textarea data-sec="5. Each file"></textarea></details>
+  </section>
+
+  <section class="blk" id="steps">
+    <h2>6. Steps, and the check after each step</h2>
+    <table>
+      <tr><th>#</th><th>Step</th><th>Check</th></tr>
+      <tr><td>0</td><td>Snapshot commit and tag</td><td><code>git status</code> is clean; the tag holds all code</td></tr>
+      <tr><td>1</td><td>New folders, pure moves, project file, <code>venue/</code>, <code>data/</code></td><td>Lint passes; every program starts with <code>--help</code></td></tr>
+      <tr><td>2</td><td>Message format module; <code>localize.py</code> split from <code>pipeline.py</code></td><td>The locator starts on the Halo and sends its first message</td></tr>
+      <tr><td>3</td><td>Station: <code>live.py</code> split into modules, same behaviour</td><td>Replay of walk B on the Halo: acceptance tests 1 and 2 pass as before (94.9 % within 0.3 m, median 0.9 s)</td></tr>
+      <tr><td>4</td><td>The hub merges into the station; the robots go; one dashboard</td><td>Tests of the tracker and the server; screenshot of the dashboard</td></tr>
+      <tr><td>5</td><td>Settings file, several cameras, picture inbox with token, <code>--post</code> in the camera program</td><td>Replay with two camera names at once: two dots; measured time between positions per camera</td></tr>
+      <tr><td>6</td><td>Record and playback</td><td>Playback of the sample session drives the dashboard with no Halo</td></tr>
+      <tr><td>7</td><td>3D view inside the dashboard</td><td>Screenshot of the 3D view with a live dot</td></tr>
+      <tr><td>8</td><td><code>agent/</code>: start script starts the station and the Gateway</td><td>Chat: "where is everyone?" names each person and the nearest taped point</td></tr>
+      <tr><td>9</td><td>Tests and lint</td><td><code>python3 -m unittest</code> and <code>ruff check</code> pass</td></tr>
+      <tr><td>10</td><td>New README, architecture page, runbook, archive</td><td>A fresh clone starts the playback demo with one command</td></tr>
+    </table>
+    <div class="cards">
+      <div class="card risk"><b>I cannot check the MaixCAM2 alone</b>The board is not on the USB cable now. The live walk and the stop check need you and the board.</div>
+      <div class="card risk"><b>I will not move the arm alone</b>The computer of the arm answers. I check the link and the joint report. A wave needs you next to the arm.</div>
+      <div class="card risk"><b>A push camera on the venue WiFi</b>I test the HTTP path from this Mac. A test with a real device on the WiFi needs the device.</div>
+    </div>
+    <details class="note"><summary>Comment on this section</summary><textarea data-sec="6. Steps"></textarea></details>
+  </section>
+
+  <section class="blk" id="questions">
+    <h2>7. Questions</h2>
+    <p>My recommendation is selected already. Change an option, or leave it. A comment under a question overrides the option.</p>
+    <div id="qs"></div>
+  </section>
+
+  <section class="blk" id="send">
+    <h2>8. Send your answers</h2>
+    <div class="q" id="decision">
+      <h3>Decision</h3>
+      <label class="opt"><input type="radio" name="decision" value="Approved. Implement the plan with the answers below."><span>Approved. Implement the plan with these answers.</span></label>
+      <label class="opt"><input type="radio" name="decision" value="Not approved yet. Revise the plan with the answers and comments below, then show it again."><span>Not yet. Revise the plan with my comments, then show it again.</span></label>
+    </div>
+    <h3 style="margin-top:18px">Anything else</h3>
+    <textarea id="general" placeholder="Free comment"></textarea>
+    <p><button class="main" id="copy">Copy answers</button> <button id="reset">Reset the form</button> <span class="small" id="copied"></span></p>
+    <textarea id="md" readonly></textarea>
+  </section>
+</main>
+
+<div id="bar"><div>
+  <span class="grow" id="count"></span>
+  <button class="main" id="copy2">Copy answers</button>
+</div></div>
+
+<script>
+const QUESTIONS = [
+  {id: "cameras", title: "Which devices are the body cameras?", multi: true,
+   text: "Tick every kind that you plan to use. The first kind works today. Every other kind sends pictures to the same picture inbox of the station.",
+   options: [
+     {v: "MaixCAM2 on the USB cable of a laptop that the person carries", rec: true, why: "Works today. One laptop per camera. A second laptop sends its pictures to the station of the first."},
+     {v: "MaixCAM2 on a power bank, pictures over the venue WiFi", rec: true, why: "New: the camera program gets --post. Not tested yet on the shared venue WiFi."},
+     {v: "Phone in a chest mount, a web page sends the pictures", why: "New, and the largest of the four: a phone browser gives its camera only to an HTTPS page, so the station needs a certificate."},
+     {v: "Cerberus shoulder camera (Orange Pi)", why: "New: a small sender program on the Pi. I need its camera interface from your teammate."}],
+   extra: {key: "count", label: "Number of people with a camera in the demo:", value: 2}},
+  {id: "station", title: "One station on the Mac, or two programs?",
+   text: "Today the relay (port 8780) and the hub (port 8790) are two programs with two pages.",
+   options: [
+     {v: "One station: one state, one server, one dashboard", rec: true, why: "The hub loses its robot half. The rest (people, agent tools, arm) is small and reads the relay state anyway."},
+     {v: "Keep two programs; only move and rename them", why: "Less change now. The polling, the second page and the copied code stay."}]},
+  {id: "agent", title: "Does the OpenClaw agent stay?",
+   text: "Without robots the agent has nothing to steer. It can still read the map.",
+   options: [
+     {v: "Yes: the agent answers questions about positions", rec: true, why: "\"Where is everyone?\", \"who is nearest to point 3?\". This works today with the tool get_state."},
+     {v: "Yes, and the agent can also watch a place", why: "New tool: \"tell me when Leo reaches point 3\". The station wakes the agent, with the mechanism that told it about robot arrivals. One more step."},
+     {v: "No: remove agent/ and the agent tools", why: "The demo is the dashboard only."}]},
+  {id: "arm", title: "Does the robot arm stay?",
+   text: "The arm stands in one place and waves when the agent asks. It is not a walking robot. Its safety rules are built and tested.",
+   options: [
+     {v: "Keep it as an optional part", rec: true, why: "Off unless the settings name the arm. STOP shows on the dashboard only then."},
+     {v: "Remove it", why: "The arm program, the wave tool and STOP go. The tag keeps them."}]},
+  {id: "simulated", title: "Simulated robots",
+   text: "The hub moves three simulated dots. They exist to test goto and walk.",
+   options: [
+     {v: "Remove them with all walking tools", rec: true, why: "When you want dots without hardware, playback of a recorded session gives real ones (question 9)."},
+     {v: "Keep them as extra dots on the dashboard", why: "Half of hub.py stays for dots that show no real thing."}]},
+  {id: "swarmclaw", title: "swarmclaw/ and sim/ (the two branches)",
+   text: "swarmclaw is the second fleet controller, by your teammate. It reads the Gorino simulator and the state of the Cerberus shoulder robot. It reads no positions. sim/ is the Gorino walking robot in MuJoCo.",
+   options: [
+     {v: "Both out of the tree of main; the tag keeps them", rec: true, why: "Gorino is a walking robot. The station already has the agent tools and the dashboard."},
+     {v: "Keep swarmclaw/ unchanged as its own folder", why: "Two controllers and two dashboards stay. I move its dashboard to another port."},
+     {v: "Remove both, but show Cerberus on the dashboard", why: "Only when Cerberus is in the demo: the station reads its tracking state and shows a card. Tell me in the comment how the station reaches the Pi."}]},
+  {id: "archive", title: "WiFi tools and old plans",
+   text: "WiFi positioning was measured and rejected. The plans and test summaries hold the measurements and the reasons for decisions.",
+   options: [
+     {v: "WiFi tools: tag only. Plans and research: docs/archive/ and docs/research/", rec: true, why: "The tree holds what the system uses, plus the written record."},
+     {v: "Also keep the WiFi tools and logs in experiments/wifi/", why: "The raw scans stay in the tree (1.1 MB)."},
+     {v: "Tag only for the old plans too", why: "docs/ holds only the new pages and the research notes."}]},
+  {id: "view3d", title: "The 3D splat view",
+   text: "Today a third server (port 8781) shows the splat and forwards the events of the relay. The splat is 72 MB and loads three.js from the internet.",
+   options: [
+     {v: "Second view of the one dashboard", rec: true, why: "The station serves it. A build step makes the splat files once, so the station needs no numpy."},
+     {v: "Keep it as its own program", why: "Only moved and renamed."},
+     {v: "Drop the 3D view", why: "The demo is the 2D plan only."}]},
+  {id: "playback", title: "Playback without the Halo",
+   text: "Other teams share the Halo and the venue WiFi. A recorded session can drive the dashboard and the agent with no Halo and no camera.",
+   options: [
+     {v: "Build it, with one sample session in git", rec: true, why: "It is the demo fallback. It is also how the tests and a fresh clone run."},
+     {v: "Skip it", why: "The dashboard then needs the Halo every time."}]},
+  {id: "rate", title: "Update rate with several cameras",
+   text: "The locator takes one picture at a time: about 0.9 s per picture. With 3 cameras each dot gets a new position about every 3 s (estimate).",
+   options: [
+     {v: "One locator process now; I measure with a 3-camera replay and report the number", rec: true, why: "You decide after you see the number."},
+     {v: "One locator process per camera now", why: "Each process holds its own 1 GB copy of the map in memory. The Halo has 125 GB. More moving parts on a shared machine."}]},
+  {id: "git", title: "Git: push and old branches",
+   text: "The tag hackathon-snapshot keeps the content of both old branches.",
+   options: [
+     {v: "Push main and the tag when you approve the final result; the old branches stay", rec: true, why: "Nothing is deleted on GitHub."},
+     {v: "Push main and the tag, then delete live-map-maixcam and gorino-playground on GitHub", why: "Only main stays. Your teammate's commits stay in the history of main."},
+     {v: "Do not push; you push", why: "I stop at a clean local main."}]},
+];
+
+const KEY = "restructure-plan-v1";
+const blank = () => ({answers: {}, sections: {}, general: "", decision: ""});
+let state = blank();
+let stored = false;
+try { const raw = localStorage.getItem(KEY); if (raw) { state = Object.assign(blank(), JSON.parse(raw)); stored = true; } } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} refresh(); };
+const el = (tag, attrs, parent) => { const node = Object.assign(document.createElement(tag), attrs || {}); if (parent) parent.appendChild(node); return node; };
+
+const qs = document.getElementById("qs");
+QUESTIONS.forEach((q, index) => {
+  if (!stored) {      // first visit: the recommendations are selected
+    state.answers[q.id] = {choice: q.options.filter(o => o.rec).map(o => o.v), note: "", extra: q.extra ? q.extra.value : undefined};
+  }
+  const answer = state.answers[q.id] || (state.answers[q.id] = {choice: [], note: ""});
+  const box = el("div", {className: "q answered"}, qs);
+  const head = el("h3", {}, box);
+  el("span", {className: "n", textContent: `Q${index + 1}`}, head);
+  head.append(q.title);
+  el("p", {className: "small", textContent: q.text}, box);
+  q.options.forEach(option => {
+    const label = el("label", {className: "opt"}, box);
+    const input = el("input", {type: q.multi ? "checkbox" : "radio", name: q.id, value: option.v}, label);
+    input.checked = answer.choice.includes(option.v);
+    input.addEventListener("change", () => {
+      answer.choice = [...box.querySelectorAll("input[name]:checked")].map(i => i.value);
+      save();
+    });
+    const text = el("span", {}, label);
+    text.append(option.v);
+    if (option.rec) el("span", {className: "rec", textContent: "recommended"}, text);
+    el("span", {className: "why", textContent: option.why}, text);
+  });
+  if (q.extra) {
+    const row = el("div", {className: "extra", textContent: q.extra.label + " "}, box);
+    const input = el("input", {type: "number", min: 1, max: 12, value: answer.extra ?? q.extra.value}, row);
+    input.addEventListener("input", () => { answer.extra = input.value; save(); });
+  }
+  const note = el("textarea", {placeholder: "Comment (optional)", value: answer.note || ""}, box);
+  note.addEventListener("input", () => { answer.note = note.value; save(); });
+});
+
+document.querySelectorAll("textarea[data-sec]").forEach(area => {
+  area.value = state.sections[area.dataset.sec] || "";
+  if (area.value) area.closest("details").open = true;
+  area.addEventListener("input", () => { state.sections[area.dataset.sec] = area.value; save(); });
+});
+const general = document.getElementById("general");
+general.value = state.general;
+general.addEventListener("input", () => { state.general = general.value; save(); });
+document.querySelectorAll("input[name=decision]").forEach(input => {
+  input.checked = state.decision === input.value;
+  input.addEventListener("change", () => { state.decision = input.value; save(); });
+});
+
+function toMarkdown() {
+  const lines = ["# Answers: restructure plan", "", `**Decision:** ${state.decision || "(none selected)"}`, ""];
+  QUESTIONS.forEach((q, index) => {
+    const answer = state.answers[q.id];
+    lines.push(`## Q${index + 1}. ${q.title}`);
+    (answer.choice.length ? answer.choice : ["(no option selected)"]).forEach(choice => lines.push(`- ${choice}`));
+    if (q.extra) lines.push(`- ${q.extra.label} ${answer.extra ?? q.extra.value}`);
+    if ((answer.note || "").trim()) lines.push(`- Comment: ${answer.note.trim()}`);
+    lines.push("");
+  });
+  const sections = Object.entries(state.sections).filter(([, text]) => text.trim());
+  if (sections.length) {
+    lines.push("## Comments on sections");
+    sections.forEach(([name, text]) => lines.push(`- **${name}:** ${text.trim()}`));
+    lines.push("");
+  }
+  if (state.general.trim()) lines.push("## Anything else", state.general.trim(), "");
+  return lines.join("\n");
+}
+
+const md = document.getElementById("md");
+function refresh() {
+  md.value = toMarkdown();
+  const notes = QUESTIONS.filter(q => (state.answers[q.id].note || "").trim()).length
+    + Object.values(state.sections).filter(text => text.trim()).length + (state.general.trim() ? 1 : 0);
+  const changed = QUESTIONS.filter(q => {
+    const recommended = q.options.filter(o => o.rec).map(o => o.v).join("|");
+    return state.answers[q.id].choice.join("|") !== recommended;
+  }).length;
+  document.getElementById("count").textContent =
+    `${QUESTIONS.length} questions · ${changed} changed from my recommendation · ${notes} comments · ` +
+    (state.decision ? "decision selected" : "no decision selected yet");
+}
+async function copy() {
+  refresh();
+  let ok = false;
+  try { await navigator.clipboard.writeText(md.value); ok = true; } catch (e) { md.select(); try { ok = document.execCommand("copy"); } catch (e2) {} }
+  document.getElementById("copied").textContent = ok ? "Copied. Paste the text into the chat." : "Copy the text of the box below by hand.";
+  md.scrollIntoView({behavior: "smooth", block: "center"});
+}
+document.getElementById("copy").addEventListener("click", copy);
+document.getElementById("copy2").addEventListener("click", copy);
+document.getElementById("reset").addEventListener("click", () => {
+  if (confirm("Remove all answers and comments?")) { localStorage.removeItem(KEY); location.reload(); }
+});
+refresh();
+</script>
+</body>
+</html>

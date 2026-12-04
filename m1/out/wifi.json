@@ -1,0 +1,285 @@
+{
+ "access_points": {
+  "00be3b4bb5f7": {
+   "quality": -0.3735829412028622,
+   "ssid": "HUAWEI-B311-B5F7",
+   "used": false
+  },
+  "00be3b4bb5fa": {
+   "quality": -0.35361794117023293,
+   "ssid": "",
+   "used": false
+  },
+  "125f0215dadc": {
+   "quality": -0.2816811523177347,
+   "ssid": "pLeace_2.4G",
+   "used": false
+  },
+  "125f0215f434": {
+   "quality": -0.09688656749420321,
+   "ssid": "pLeace_2.4G",
+   "used": false
+  },
+  "125f0255dadc": {
+   "quality": -0.23065727126112723,
+   "ssid": "",
+   "used": false
+  },
+  "2e7714285a69": {
+   "quality": -0.650080145062238,
+   "ssid": "Tomas\u2019s iPhone",
+   "used": false
+  },
+  "3a37c8fd5809": {
+   "quality": -1.5104191980432269,
+   "ssid": "mimicverse",
+   "used": false
+  },
+  "4617c2a143d3": {
+   "quality": -0.3169209980994856,
+   "ssid": "",
+   "used": false
+  },
+  "46de99d47ffc": {
+   "quality": -0.501736741364841,
+   "ssid": "hamter",
+   "used": false
+  },
+  "521ff22e8ac0": {
+   "quality": -0.21614931931719794,
+   "ssid": "\u8c22\u8d85\u7684iPhone",
+   "used": false
+  },
+  "6083e25a7fb6": {
+   "quality": -1.4510471630287078,
+   "ssid": "MiFi-7FB6",
+   "used": false
+  },
+  "68ddb79e45c3": {
+   "quality": 0.3165760929966406,
+   "ssid": "B10",
+   "used": true
+  },
+  "6addb77e45c3": {
+   "quality": 0.33202728463698605,
+   "ssid": "",
+   "used": true
+  },
+  "6e58fb0b42b7": {
+   "quality": -1.036224791590496,
+   "ssid": "OPPO Reno16 Pro",
+   "used": false
+  },
+  "6e5c3cfa5d37": {
+   "quality": -1.1036056156072869,
+   "ssid": "Xiaomi 15",
+   "used": false
+  },
+  "7405a5fe8540": {
+   "quality": -0.11318431688617547,
+   "ssid": "JD-A",
+   "used": false
+  },
+  "7405a5fe8af2": {
+   "quality": -0.1561345674282404,
+   "ssid": "JD-B",
+   "used": false
+  },
+  "74872e3b9160": {
+   "quality": 0.05392168809229192,
+   "ssid": "MUSZ",
+   "used": true
+  },
+  "74872e3b9161": {
+   "quality": -0.07829731761837255,
+   "ssid": "MUSZ_Welcome",
+   "used": false
+  },
+  "74872e3b9163": {
+   "quality": 0.02640561712006495,
+   "ssid": "MUSZ_Guest",
+   "used": true
+  },
+  "74872e3bd690": {
+   "quality": -0.18256254962683083,
+   "ssid": "MUSZ",
+   "used": false
+  },
+  "74872e3bd691": {
+   "quality": -0.13365134067029283,
+   "ssid": "MUSZ_Welcome",
+   "used": false
+  },
+  "74872e3bd693": {
+   "quality": -0.11564680453772325,
+   "ssid": "MUSZ_Guest",
+   "used": false
+  },
+  "82c01e569c0d": {
+   "quality": -1.5179707926425805,
+   "ssid": "cbot",
+   "used": false
+  },
+  "88c397cddb32": {
+   "quality": -0.1533245924576263,
+   "ssid": "xiongshi2",
+   "used": false
+  },
+  "8ec397cddb32": {
+   "quality": -0.12818250958632915,
+   "ssid": "",
+   "used": false
+  },
+  "921e83034372": {
+   "quality": -0.8946534561571555,
+   "ssid": "Leilaatje",
+   "used": false
+  },
+  "98c377f4d7e9": {
+   "quality": -0.7182645947463182,
+   "ssid": "Xiaozhi-D7E9",
+   "used": false
+  },
+  "98c377f84275": {
+   "quality": -0.7201442250008057,
+   "ssid": "OpenClaw-4275",
+   "used": false
+  },
+  "b69133215ecb": {
+   "quality": -0.08146673253159897,
+   "ssid": "Datasurf",
+   "used": false
+  },
+  "cc68c78bf051": {
+   "quality": -0.3885916369112561,
+   "ssid": "Xiaozhi-F051",
+   "used": false
+  },
+  "d4ee072638b8": {
+   "quality": 0.04657709678465871,
+   "ssid": "HiWiFi_2638B8",
+   "used": true
+  },
+  "e8136ef7024b": {
+   "quality": -0.05719519116700922,
+   "ssid": "hw_manage_0240",
+   "used": false
+  },
+  "e8136ef7024f": {
+   "quality": -0.07162979639495659,
+   "ssid": "",
+   "used": false
+  },
+  "f2f3151da617": {
+   "quality": -1.2730007195029311,
+   "ssid": "iPhone 13 von Benjamin",
+   "used": false
+  },
+  "fa9c7f5cb6e8": {
+   "quality": -0.649690377973632,
+   "ssid": "Remi\uc758 iPhone",
+   "used": false
+  },
+  "fcab90b4bc4b": {
+   "quality": 0.2412065196054406,
+   "ssid": "HUAWEI-B311-BC4B",
+   "used": true
+  },
+  "fcab90b4bc4e": {
+   "quality": 0.17225726590877544,
+   "ssid": "",
+   "used": true
+  },
+  "fe1aefc4532a": {
+   "quality": -1.2138899295787469,
+   "ssid": "",
+   "used": false
+  }
+ },
+ "results": [
+  {
+   "walk": "loop1 (against the other reference walks)",
+   "wifi": {
+    "median": 8.11797810958581,
+    "p90": 17.973532052990247,
+    "zone": 0.3403141361256545,
+    "scans": 191
+   },
+   "smooth": {
+    "median": 7.911302729435392,
+    "p90": 15.351064991196951,
+    "zone": 0.35602094240837695,
+    "scans": 191
+   },
+   "no_wifi": {
+    "median": 14.649654203861905,
+    "p90": 19.737439353251002,
+    "zone": 0.09424083769633508,
+    "scans": 191
+   }
+  },
+  {
+   "walk": "loop2 (against the other reference walks)",
+   "wifi": {
+    "median": 8.857792291706556,
+    "p90": 18.936056371857035,
+    "zone": 0.29441624365482233,
+    "scans": 197
+   },
+   "smooth": {
+    "median": 8.594103752377213,
+    "p90": 15.764394825895575,
+    "zone": 0.3350253807106599,
+    "scans": 197
+   },
+   "no_wifi": {
+    "median": 14.431375347731958,
+    "p90": 19.189291021368298,
+    "zone": 0.14213197969543148,
+    "scans": 197
+   }
+  },
+  {
+   "walk": "loop3 (against the other reference walks)",
+   "wifi": {
+    "median": 10.33855186826418,
+    "p90": 22.7329031820739,
+    "zone": 0.21040189125295508,
+    "scans": 423
+   },
+   "smooth": {
+    "median": 9.956268417078181,
+    "p90": 18.816173022493622,
+    "zone": 0.21749408983451538,
+    "scans": 423
+   },
+   "no_wifi": {
+    "median": 14.441778812936256,
+    "p90": 19.88154124085795,
+    "zone": 0.1182033096926714,
+    "scans": 423
+   }
+  },
+  {
+   "walk": "maixcam (test walk)",
+   "wifi": {
+    "median": 9.043119714606165,
+    "p90": 17.469363161042356,
+    "zone": 0.2317596566523605,
+    "scans": 233
+   },
+   "smooth": {
+    "median": 8.53111478035972,
+    "p90": 14.030818751931285,
+    "zone": 0.2575107296137339,
+    "scans": 233
+   },
+   "no_wifi": {
+    "median": 14.557008433058293,
+    "p90": 19.649266491340054,
+    "zone": 0.11158798283261803,
+    "scans": 233
+   }
+  }
+ ]
+}
