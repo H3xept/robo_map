@@ -2,7 +2,8 @@
 
 OpenClaw hackathon project. Each person or robot carries a camera. robo_map finds the position of each camera
 on the floor plan, about once per second, and shows all of them on one dashboard. An OpenClaw chat agent reads
-the same positions ("where is everyone?") and commands the robots ("wave").
+the same positions ("where is everyone?") and commands the robots ("wave"). The dashboard has the chat with the
+agent, and an event log of the commands that the station received and sent to the robots.
 
 The position comes from the picture alone. A walk through the venue with a camera gives a map (COLMAP, SIFT
 features). Each new picture is matched against that map, which gives the camera pose. A fit to the floor plan

@@ -1,3 +1,4 @@
+import http.client
 import json
 import re
 import socket
@@ -7,11 +8,13 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from robomap.station import acceptance, recording, settings
 from robomap.station.agent_tools import STOP_PRESSED, Fleet, Refused
 from robomap.station.arm import Arm
+from robomap.station.chat import Chat
 from robomap.station.server import serve
 from robomap.station.shoulder import Shoulder
 from robomap.station.tracker import Tracker
@@ -86,6 +89,26 @@ class FleetTest(unittest.TestCase):
         with self.assertRaises(Refused):
             self.fleet.call("wave", {"robot": "arm", "speed": 9})
 
+    def test_journal_shows_the_command_received_then_the_commands_sent_to_the_robots(self):
+        self.arm.hear({"joints": []})
+        self.fleet.call("wave", {"robot": "arm", "times": 2})
+        self.fleet.press_stop()                             # the shoulder takes no command: no stop goes to it
+        shown = [(e["kind"], e.get("tool") or e.get("button") or e.get("robot"), e.get("command"), e.get("detail"),
+                  e.get("state")) for e in self.fleet.journal.events()]
+        self.assertEqual(shown, [("tool", "wave", None, None, None),
+                                 ("command", "arm", "wave", "2 times", None),
+                                 ("button", "stop", None, None, None),
+                                 ("command", "arm", "stop", "task 1", None),
+                                 ("task", "arm", "wave", None, "stopped")])
+
+    def test_journal_shows_why_a_tool_call_was_refused(self):
+        with self.assertRaises(Refused):
+            self.fleet.call("wave", {"robot": "shoulder"})
+        tool, refused = self.fleet.journal.events()
+        self.assertEqual((tool["kind"], tool["arguments"]), ("tool", {"robot": "shoulder"}))
+        self.assertEqual((refused["kind"], refused["reason"]), ("refused", "shoulder cannot do wave"))
+        self.assertFalse(any(e["kind"] == "command" for e in self.fleet.journal.events()))
+
 
 class ServerTest(unittest.TestCase):
     TOKEN = "secret-token"
@@ -95,7 +118,9 @@ class ServerTest(unittest.TestCase):
         self.tracker = Tracker()
         self.tracker.add_camera("cam")
         self.port, self.inbox = free_port(), free_port()
-        self.servers = serve(self.tracker, Fleet(self.tracker, []), "live", self.port, ("127.0.0.1", self.inbox, self.TOKEN))
+        self.fleet = Fleet(self.tracker, [])
+        self.servers = serve(self.tracker, self.fleet, Chat("http://127.0.0.1:9", None, self.fleet.journal), "live",
+                             self.port, ("127.0.0.1", self.inbox, self.TOKEN))
 
     def tearDown(self):
         self.tracker.stop()
@@ -149,6 +174,125 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((status, answer["id"], answer["result"]["isError"]), (200, 7, False))
         self.assertEqual(state["people"][0]["nearest_place"], {"name": "point 2", "distance_m": 1.0})
         self.assertEqual(state["cameras"], [{"name": "cam", "state": "loading", "message": ""}])
+
+    def test_event_stream_with_log_sends_the_log_then_each_new_event(self):
+        self.fleet.press_stop()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection.request("GET", "/api/events?log=1")
+        stream = connection.getresponse()
+
+        def next_event() -> dict:
+            line = stream.readline()
+            while not line.startswith(b"data: "):
+                line = stream.readline()
+            return json.loads(line[6:])
+
+        try:
+            self.assertEqual(next_event()["type"], "snapshot")
+            log = next_event()
+            self.assertEqual((log["type"], [e["button"] for e in log["events"]]), ("log", ["stop"]))
+            self.fleet.release()
+            logged = next_event()
+            self.assertEqual((logged["type"], logged["event"]["button"], logged["event"]["seq"]), ("logged", "release", 2))
+        finally:
+            connection.close()
+
+    def test_chat_is_off_without_the_gateway_token(self):
+        self.assertFalse(call(self.port, "/api/state")[1]["chat"])
+        status, answer = call(self.port, "/api/chat", b'{"text": "wave"}', {"Content-Type": "application/json"})
+        self.assertEqual(status, 503)
+        self.assertIn("agent/start.sh", answer["error"])
+        self.assertEqual(self.fleet.journal.events(), [])
+
+
+class FakeGateway(BaseHTTPRequestHandler):
+    """The chat completions endpoint of the OpenClaw Gateway, as the station uses it."""
+    protocol_version = "HTTP/1.1"
+    requests: list
+    status = 200
+    release: threading.Event
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.requests.append((self.path, self.headers["Authorization"], body))
+        self.release.wait(5)
+        if self.status == 200:
+            text = json.dumps({"choices": [{"message": {"role": "assistant",
+                                                        "content": f"you said: {body['messages'][-1]['content']}"}}]})
+        else:
+            text = json.dumps({"error": {"message": "Method Not Allowed", "type": "invalid_request_error"}})
+        data = text.encode()
+        self.send_response(self.status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class ChatTest(unittest.TestCase):
+    JSON = {"Content-Type": "application/json"}
+
+    def setUp(self):
+        self.release = threading.Event()
+        self.release.set()
+        self.handler = type("Gateway", (FakeGateway,), {"requests": [], "release": self.release})
+        self.gateway = ThreadingHTTPServer(("127.0.0.1", 0), self.handler)
+        threading.Thread(target=self.gateway.serve_forever, daemon=True).start()
+        self.tracker = Tracker()
+        self.fleet = Fleet(self.tracker, [])
+        self.chat = Chat(f"http://127.0.0.1:{self.gateway.server_port}", "gateway-token", self.fleet.journal)
+        self.port = free_port()
+        self.servers = serve(self.tracker, self.fleet, self.chat, "live", self.port)
+
+    def tearDown(self):
+        self.release.set()
+        self.tracker.stop()
+        for server in [*self.servers, self.gateway]:
+            server.shutdown()
+            server.server_close()
+
+    def said(self) -> list:
+        return [(e["who"], e["text"]) for e in self.fleet.journal.events() if e["kind"] == "said"]
+
+    def test_messages_go_to_one_agent_session_and_both_sides_are_logged(self):
+        self.assertTrue(call(self.port, "/api/state")[1]["chat"])
+        for text in ("where is everyone?", "wave"):
+            self.assertEqual(call(self.port, "/api/chat", json.dumps({"text": text}).encode(), self.JSON),
+                             (200, {"answer": f"you said: {text}"}))
+        (path, auth, first), (_, _, second) = self.handler.requests
+        self.assertEqual((path, auth, first["model"]), ("/v1/chat/completions", "Bearer gateway-token", "openclaw/main"))
+        self.assertEqual(first["user"], second["user"])
+        self.assertEqual(self.said(), [("person", "where is everyone?"), ("agent", "you said: where is everyone?"),
+                                       ("person", "wave"), ("agent", "you said: wave")])
+
+    def test_a_refusal_of_the_gateway_reaches_the_page_and_the_log(self):
+        self.handler.status = 405
+        status, answer = call(self.port, "/api/chat", b'{"text": "wave"}', self.JSON)
+        self.assertEqual(status, 502)
+        self.assertIn("405: Method Not Allowed", answer["error"])
+        self.assertIn("agent/start.sh", answer["error"])
+        self.assertEqual(self.said(), [("person", "wave"), ("station", answer["error"])])
+
+    def test_a_second_message_is_refused_while_the_agent_answers_the_first(self):
+        self.release.clear()
+        first = threading.Thread(target=call, args=(self.port, "/api/chat", b'{"text": "wave"}', self.JSON), daemon=True)
+        first.start()
+        deadline = time.monotonic() + 5
+        while not self.handler.requests and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(call(self.port, "/api/chat", b'{"text": "stop"}', self.JSON)[0], 409)
+        self.release.set()
+        first.join(5)
+        self.assertEqual(self.said(), [("person", "wave"), ("agent", "you said: wave")])
+
+    def test_an_empty_message_is_refused_and_not_logged(self):
+        for body in (b'{"text": "  "}', b'{"words": "wave"}', b"not json", b'["wave"]'):
+            with self.subTest(body=body):
+                self.assertEqual(call(self.port, "/api/chat", body, self.JSON)[0], 400)
+        self.assertEqual((self.handler.requests, self.said()), ([], []))
 
 
 class RecordingTest(unittest.TestCase):

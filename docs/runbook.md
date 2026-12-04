@@ -27,7 +27,7 @@ Each `[[camera]]` gets its own locate service on the Halo. Camera kinds:
 
 ```
 python3 -m robomap.station                 # the station; opens the dashboard at http://127.0.0.1:8780/
-agent/start.sh                             # the station and the agent; the chat is at http://127.0.0.1:18789/
+agent/start.sh                             # the station and the agent; the chat is in the dashboard
 ```
 
 `agent/start.sh` gives its options to the station. Ctrl-C stops everything: the camera programs, the locate
@@ -42,6 +42,16 @@ agent/start.sh --playback venue/sample-session --loop
 
 The dashboard has two views. `/` is the map from above. `/venue3d` is the 3D view; it needs the files of
 "The 3D view" below.
+
+The panel of the map view has three tabs:
+
+- **Fleet**: the people, the robots and the cameras.
+- **Chat**: a chat with the OpenClaw agent. Under each message, the chat lists the tool calls of the agent. The chat
+  works only when `agent/start.sh` started the station. The OpenClaw Control UI at http://127.0.0.1:18789/ is a
+  second way to chat; the dashboard chat keeps its own conversation.
+- **Log**: the events of this run, newest first. The log shows the messages to the agent, its tool calls, STOP and
+  Release, the commands to the robots and the ends of the tasks. The timeline above the list has one lane per
+  sender and one per robot. The log restarts with the station.
 
 ## MaixCAM2 on the USB cable
 

@@ -99,10 +99,32 @@ reads the same state with the tool `get_state`, and commands with `wave`, `wait`
 STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
 refuses every command.
 
+## The chat and the event log
+
+The dashboard has a chat with the agent. The page sends each message to the station (`POST /api/chat`). The
+station (`station/chat.py`) passes it to the chat completions endpoint of the Gateway (`/v1/chat/completions`)
+with the Gateway token, and returns the answer of the agent. So the token never reaches the page. `agent/start.sh`
+switches that endpoint on and gives the station the token. A station without the token shows the chat as off.
+
+The station keeps an event log of the run in memory (`station/journal.py`, the newest 2000 events):
+
+| Event | From → to | Written by |
+|---|---|---|
+| A chat message and its answer | person → agent, agent → person | `chat.py` |
+| A tool call of the agent, and a refusal with its reason | agent → station, station → agent | `Fleet.call` |
+| STOP and Release | dashboard → station | `Fleet.press_stop`, `Fleet.release` |
+| A wave or a stop | station → robot | `Fleet.wave`, `Fleet.halt` |
+| The end of a task: done, stopped, replaced or failed | robot → station | `Fleet.end` |
+| The report of a failed task to the agent | station → agent | `Fleet.end` |
+
+The map page reads the log from its event stream (`GET /api/events?log=1`). The Log tab draws one timeline lane
+per sender and per robot, and lists the events. The Chat tab shows the tool calls that the agent made for each
+message. A read-only robot such as the shoulder robot gets no stop, so the log shows none for it.
+
 ## Network rules
 
 - The server on port 8780 binds the loopback of the Mac only. It checks the `Host` header, and takes a command
-  only as `application/json`. So a web page of another site cannot reach it.
+  or a chat message only as `application/json`. So a web page of another site cannot reach it.
 - The inbox on port 8781 starts only when `station.toml` has a camera of the kind `push`. It takes one thing:
   `POST /api/picture` with the inbox token, for a camera name of `station.toml`.
 - The locate services open no network port. They talk over the ssh session and end with it.
@@ -121,8 +143,8 @@ pictures): walk B of the MaixCAM2, located by the Halo.
 robomap/
   wire.py            message format between the station and the locate services
   station/           the station (Mac): __main__, settings, tracker, locator, cameras, recording,
-                     acceptance, agent_tools, arm, motion (records the wave), motions/ (the recorded wave),
-                     shoulder, server, ssh, web/ (the two dashboard pages)
+                     acceptance, agent_tools, journal (the event log), chat (to the agent), arm, motion (records
+                     the wave), motions/ (the recorded wave), shoulder, server, ssh, web/ (the two dashboard pages)
   locator/           the locate service (Halo): service.py, localize.py
   mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_splat, splat_clean, frames.sh
   devices/           programs for the MaixCAM2, the Orange Pi and the arm computer
