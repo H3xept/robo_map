@@ -1,5 +1,6 @@
 """The settings of the station, from station.toml. station.example.toml explains every key."""
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -55,6 +56,13 @@ class Shoulder:
 
 
 @dataclass
+class Voice:
+    # The command of a Python that has parakeet-mlx; the station adds "-m robomap.voice.transcriber --model <model>"
+    python: str = "uv run --no-project --python 3.12 --with parakeet-mlx==0.8.0 python"
+    model: str = "mlx-community/parakeet-tdt-0.6b-v3"   # v3 hears 25 European languages; -v2 hears English only
+
+
+@dataclass
 class Station:
     port: int = 8780                                # the dashboard and the agent tools, on the loopback of the Mac
     gateway: str = "http://127.0.0.1:18789"         # the OpenClaw Gateway
@@ -69,6 +77,7 @@ class Settings:
     inbox: Inbox = field(default_factory=Inbox)
     arm: Arm | None = None
     shoulder: Shoulder | None = None
+    voice: Voice | None = None
 
     def camera(self, name: str) -> Camera | None:
         return next((camera for camera in self.cameras if camera.name == name), None)
@@ -102,7 +111,7 @@ def parse(text: str) -> Settings:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"not valid TOML: {error}") from None
-    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder"})
+    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder", "voice"})
     if unknown:
         raise SettingsError(f"unknown sections {unknown}")
     station = build(Station, raw.get("station", {}), "station")
@@ -110,7 +119,8 @@ def parse(text: str) -> Settings:
                         inbox=build(Inbox, raw.get("inbox", {}), "inbox"),
                         cameras=[build(Camera, table, "camera") for table in raw.get("camera", [])],
                         arm=build(Arm, raw["arm"], "arm") if "arm" in raw else None,
-                        shoulder=build(Shoulder, raw["shoulder"], "shoulder") if "shoulder" in raw else None)
+                        shoulder=build(Shoulder, raw["shoulder"], "shoulder") if "shoulder" in raw else None,
+                        voice=build(Voice, raw["voice"], "voice") if "voice" in raw else None)
     check(settings)
     return settings
 
@@ -130,6 +140,13 @@ def check(settings: Settings) -> None:
         raise SettingsError("a camera of the kind push needs [inbox] token: the devices send it with each picture")
     if settings.shoulder and settings.shoulder.camera and settings.shoulder.camera not in names:
         raise SettingsError(f"[shoulder] camera = {settings.shoulder.camera!r} is not the name of a [[camera]]")
+    if settings.voice:
+        try:
+            program = shlex.split(settings.voice.python)
+        except ValueError as error:
+            raise SettingsError(f"[voice] python is not a command: {error}") from None
+        if not program:
+            raise SettingsError("[voice] python must name the command of a Python that has parakeet-mlx")
 
 
 def load(path: Path | None) -> Settings:

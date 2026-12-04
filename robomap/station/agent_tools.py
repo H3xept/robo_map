@@ -273,17 +273,23 @@ def near(places: list, position: dict) -> dict | None:
             "distance_m": round(math.dist((place["x"], place["y"]), (position["x"], position["y"])), 1)}
 
 
+def wake(gateway: str, token: str, text: str) -> None:
+    """Give the agent one message through the wake hook of the OpenClaw Gateway. Raises OSError when the Gateway
+    does not take it. The agent reads the message in its main session: the session of the web chat."""
+    body = json.dumps({"text": text, "mode": "now", "agentId": "main"}).encode()
+    request = urllib.request.Request(f"{gateway}/hooks/wake", body, {
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    urllib.request.urlopen(request, timeout=20).close()
+
+
 def wake_sender(gateway: str, token: str):
-    """Returns a function that tells the agent one sentence, through the wake hook of the OpenClaw Gateway."""
+    """Returns a function that gives the agent one message later, from a thread, so that the caller does not wait."""
     texts: queue.Queue = queue.Queue()
 
     def send() -> None:
         while True:
-            body = json.dumps({"text": texts.get(), "mode": "now", "agentId": "main"}).encode()
-            request = urllib.request.Request(f"{gateway}/hooks/wake", body, {
-                "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
             try:
-                urllib.request.urlopen(request, timeout=20).close()
+                wake(gateway, token, texts.get())
             except OSError as error:
                 print(f"[station] the Gateway did not take the report for the agent: {error}", flush=True)
 

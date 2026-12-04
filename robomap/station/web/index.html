@@ -54,6 +54,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 .alerts{position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;z-index:3;pointer-events:none}
 .alert{align-self:flex-start;max-width:640px;background:var(--floor-ink);color:var(--paint);border-left:5px solid var(--lamp-lost);padding:9px 14px;border-radius:4px;box-shadow:0 4px 14px #0003;font-weight:500}
 .alert.warn{border-left-color:var(--tape)}
+.alert.info{border-left-color:var(--lamp-ok)}
+.talk{background:transparent;border:2px solid var(--paint-muted);color:var(--paint);border-radius:6px;font:17px/1 var(--display);letter-spacing:.06em;text-transform:uppercase;padding:9px 12px 5px;white-space:nowrap;user-select:none;-webkit-user-select:none}
+.talk:hover{border-color:var(--paint)}
+.talk.on{background:var(--lamp-lost);border-color:var(--lamp-lost);color:#fff}
+.talk:disabled{opacity:.6;cursor:wait}
 
 /* ---- the floor ---- */
 .app{flex:1;min-height:0;display:flex}
@@ -119,7 +124,7 @@ details li + li{margin-top:4px}
 
 /* ---- the chat with the agent ---- */
 .chat{display:flex;flex-direction:column;padding:0}
-.talk{flex:1;min-height:0;overflow:auto;list-style:none;margin:0;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.messages{flex:1;min-height:0;overflow:auto;list-style:none;margin:0;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:88%;padding:8px 11px 6px;border-radius:9px;white-space:pre-wrap;overflow-wrap:anywhere}
 .msg time{display:block;font:11px/1.3 var(--mono);opacity:.65;margin-top:3px}
 .msg.person{align-self:flex-end;background:var(--paint);color:var(--enamel);border-bottom-right-radius:2px}
@@ -187,6 +192,7 @@ details li + li{margin-top:4px}
   <nav class=views aria-label="View"><a href="/" aria-current=page>Map</a><a href="/venue3d">3D</a></nav>
   <span class=mode id=mode title=""><b>…</b><i></i></span>
   <span class=feed id=feed><span class=lamp></span><span>Connecting…</span></span>
+  <button class=talk id=talk type=button hidden aria-keyshortcuts=T title="Hold, speak, let go: the agent gets what you say (or hold the T key)">Hold to talk</button>
   <div class=estop>
     <button class=release id=release type=button hidden>Release STOP</button>
     <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop every robot now (Esc)"><span class=dome>STOP</span><span class=key>Esc</span></button>
@@ -224,7 +230,7 @@ details li + li{margin-top:4px}
       </ul></details>
     </div>
     <div class="pane chat" id=pane-chat role=tabpanel aria-labelledby=tab-chat hidden>
-      <ol class=talk id=talk aria-live=polite aria-label="Chat with the OpenClaw agent"></ol>
+      <ol class=messages id=messages aria-live=polite aria-label="Chat with the OpenClaw agent"></ol>
       <p class=chat-note id=chat-note hidden></p>
       <form class=say id=say>
         <textarea id=say-text rows=2 maxlength=4000 aria-label="Message to the agent" placeholder="Message the agent. Enter sends, Shift+Enter is a new line."></textarea>
@@ -245,7 +251,7 @@ details li + li{margin-top:4px}
 <script>
 'use strict';
 // ---------------------------------------------------------------------------------------------------------------
-// Shared with venue3d.html: colours, clock, top bar (mode, STOP, Release).
+// Shared with venue3d.html: colours, clock, top bar (mode, Talk, STOP, Release).
 const PALETTE = ['#1D4FD8', '#C0157A', '#127A3A', '#7340DB', '#00839A', '#8B4A1C'];
 const OLD_COLOUR = '#858B87';
 const OLD_MS = 5000;           // a position from a picture older than this is old (tracker.OLD_MS)
@@ -337,6 +343,73 @@ addEventListener('keydown', event => {
     command('/api/stop', 'STOP');
   }
 });
+
+// Voice commands: hold Talk (or the T key), speak, let go. The station turns the speech into text (Parakeet) and
+// gives the text to the agent; a text with a stop word stops every robot at once (station/voice.py).
+const MIN_TALK_MS = 300;
+const talk = {held: false, stream: null, recorder: null, timer: 0};
+function showTalk(phase) {
+  $('talk').classList.toggle('on', phase === 'on');
+  $('talk').disabled = phase === 'busy';
+  $('talk').textContent = {on: 'Listening…', busy: 'Sending…'}[phase] || 'Hold to talk';
+}
+async function talkDown() {
+  if (talk.held || $('talk').disabled || $('talk').hidden) return;
+  talk.held = true;
+  try {
+    talk.stream ||= await navigator.mediaDevices.getUserMedia({audio: true});    // kept: the next press starts at once
+  } catch (error) {
+    talk.held = false;
+    alertSet('voice', `The page cannot use the microphone (${error.message}). Allow the microphone for this page.`);
+    return;
+  }
+  if (!talk.held) return;              // let go before the microphone was ready, for example at the permission prompt
+  const chunks = [], recorder = new MediaRecorder(talk.stream), started = Date.now();
+  recorder.ondataavailable = event => chunks.push(event.data);
+  recorder.onstop = () => sendSpeech(new Blob(chunks, {type: recorder.mimeType}), Date.now() - started);
+  recorder.start();
+  talk.recorder = recorder;
+  showTalk('on');
+}
+function talkUp() {
+  talk.held = false;
+  if (talk.recorder) talk.recorder.stop();
+  talk.recorder = null;
+}
+async function sendSpeech(audio, ms) {
+  clearTimeout(talk.timer);
+  if (ms < MIN_TALK_MS) {
+    showTalk('');
+    alertSet('voice', 'Hold Talk while you speak, then let go.', 'warn');
+    return;
+  }
+  showTalk('busy');
+  try {
+    const response = await fetch('/api/speech', {method: 'POST', headers: {'Content-Type': audio.type || 'audio/webm'}, body: audio});
+    const heard = await response.json().catch(() => ({}));
+    if (!heard.text && !response.ok) throw new Error(heard.error || `the station answered ${response.status}`);
+    if (!heard.text) {
+      alertSet('voice', 'The station heard no words. Speak again.', 'warn');
+    } else {
+      const said = [`Heard: “${heard.text}”.`, heard.stopped ? 'The station stopped every robot.' : '',
+                    heard.sent ? 'The agent has it; its answer is in the chat.' : `The agent did not get it: ${heard.error}`];
+      alertSet('voice', said.filter(Boolean).join(' '), heard.sent ? 'info' : 'err');
+      if (heard.sent) talk.timer = setTimeout(() => alertSet('voice', ''), 10000);
+    }
+  } catch (error) {
+    alertSet('voice', `The voice command did not reach the agent (${error.message}). Speak again.`);
+  } finally {
+    showTalk('');
+  }
+}
+$('talk').addEventListener('pointerdown', event => { $('talk').setPointerCapture(event.pointerId); talkDown(); });
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) $('talk').addEventListener(type, talkUp);
+const isTalkKey = event => event.key === 't' || event.key === 'T';
+addEventListener('keydown', event => {
+  if (isTalkKey(event) && !event.repeat && !event.target.closest('input, select, textarea')) talkDown();
+});
+addEventListener('keyup', event => { if (isTalkKey(event)) talkUp(); });
+addEventListener('blur', talkUp);
 
 let polledAt = 0;
 async function poll() {
@@ -694,6 +767,7 @@ function drawCameraRows() {
 
 function onState(state) {
   showStop(!!state.stop_pressed);
+  if (state.voice !== undefined) $('talk').hidden = !state.voice;
   if (state.mode) showMode(state.mode);
   carriers.clear();
   for (const robot of state.robots || []) if (robot.camera) carriers.set(robot.camera, robot.robot);
@@ -705,7 +779,7 @@ function onState(state) {
   const lost = (state.cameras || []).filter(c => c.state === 'lost');
   alertSet('cameras', lost.length ? `${lost.map(c => c.name).join(', ')}: ${lost[0].message || 'the camera is lost'}` : '', 'warn');
   if (state.robots) robotNames = state.robots.map(r => r.robot);
-  if (typeof state.chat === 'boolean' && (state.chat !== chatOn || !chatKnown)) { chatOn = state.chat; chatKnown = true; drawTalk(false); }
+  if (typeof state.chat === 'boolean' && (state.chat !== chatOn || !chatKnown)) { chatOn = state.chat; chatKnown = true; drawChat(false); }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -721,7 +795,7 @@ function showTab(name) {
   }
   $('panel').classList.toggle('wide', tab !== 'fleet');
   try { localStorage.setItem('robomap.tab', tab); } catch { /* private mode: the tab is not kept */ }
-  if (tab === 'chat') { $('chat-dot').hidden = true; drawTalk(true); }
+  if (tab === 'chat') { $('chat-dot').hidden = true; drawChat(true); }
   if (tab === 'log') drawLog();
 }
 for (const t of TABS) $(`tab-${t}`).onclick = () => showTab(t);
@@ -773,8 +847,11 @@ function describe(e) {
     case 'task':
       return {route: `${e.robot} → station`, text: `task ${e.task} (${e.command} ${e.target}) ${e.state}${e.note ? `: ${e.note}` : ''}`,
               badge: [e.state, e.state === 'failed' ? 'bad' : e.state === 'done' ? 'ok' : '']};
+    case 'voice':
+      return {route: 'person → station', text: `voice: “${e.text}”`, dir: 'in'};
     case 'wake':
-      return {route: 'station → agent', text: e.text};
+      return {route: 'station → agent', text: e.error ? `${e.text} · not sent: ${e.error}` : e.text,
+              badge: e.error ? ['not sent', 'bad'] : null};
     default:
       return {route: e.kind, text: JSON.stringify(e)};
   }
@@ -782,7 +859,7 @@ function describe(e) {
 
 function onLog(events) {
   logEvents = events.slice(-MAX_LOG);
-  drawTalk(true);
+  drawChat(true);
   drawLog();
 }
 
@@ -791,7 +868,7 @@ function onLogged(event) {
   logEvents.push(event);
   if (logEvents.length > MAX_LOG) logEvents.shift();
   if (event.kind === 'said' && event.who !== 'person' && tab !== 'chat') $('chat-dot').hidden = false;
-  drawTalk(false);
+  drawChat(false);
   drawLog();
 }
 
@@ -808,9 +885,9 @@ function waiting() {
   return null;
 }
 
-function drawTalk(jump) {
-  const talk = $('talk');
-  const atEnd = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 40;
+function drawChat(jump) {
+  const list = $('messages');
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   const items = [];
   let steps = null;
   for (const e of logEvents) {
@@ -846,8 +923,8 @@ function drawTalk(jump) {
     }
     items.push(intro);
   }
-  talk.replaceChildren(...items.filter(item => !item.classList.contains('steps') || item.childElementCount));
-  if (jump || atEnd) talk.scrollTop = talk.scrollHeight;
+  list.replaceChildren(...items.filter(item => !item.classList.contains('steps') || item.childElementCount));
+  if (jump || atEnd) list.scrollTop = list.scrollHeight;
   showSay();
 }
 
@@ -904,10 +981,10 @@ $('say-text').addEventListener('keydown', event => {
 let logFilter = 'all', laneWindow = 600000;
 const FILTERS = {
   all: () => true,
-  received: e => ['tool', 'refused', 'button'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
+  received: e => ['tool', 'refused', 'button', 'voice'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
   robots: e => e.kind === 'command' || e.kind === 'task',
 };
-const LANES = {said: 'chat', tool: 'agent', refused: 'agent', wake: 'agent', button: 'dashboard'};
+const LANES = {said: 'chat', voice: 'voice', tool: 'agent', refused: 'agent', wake: 'agent', button: 'dashboard'};
 const laneOf = e => e.robot || LANES[e.kind];
 
 function segment(attribute, apply) {
@@ -935,7 +1012,9 @@ function markColour(info) {
 function drawLanes() {
   const lanes = $('lanes');
   const W = Math.max(200, lanes.clientWidth || lanes.parentElement.clientWidth);
-  const names = ['chat', 'agent', 'dashboard', ...new Set([...robotNames, ...logEvents.map(e => e.robot).filter(Boolean)])];
+  const voice = !$('talk').hidden || logEvents.some(e => e.kind === 'voice');       // a lane only when the station hears
+  const names = ['chat', ...(voice ? ['voice'] : []), 'agent', 'dashboard',
+                 ...new Set([...robotNames, ...logEvents.map(e => e.robot).filter(Boolean)])];
   const LABEL = 76, ROW = 22, TOP = 4, x1 = W - 6;
   const H = TOP + names.length * ROW + 16;
   lanes.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -1036,7 +1115,7 @@ function connect() {
 
 new ResizeObserver(() => { view = null; drawCams(); }).observe($('floor'));
 setInterval(() => { drawCams(); drawCameraRows(); }, 1000);
-setInterval(() => { if (tab === 'log') drawLanes(); if (waiting()) drawTalk(false); }, 2000);
+setInterval(() => { if (tab === 'log') drawLanes(); if (waiting()) drawChat(false); }, 2000);
 try { showTab(localStorage.getItem('robomap.tab')); } catch { showTab('fleet'); }
 loadVenue();
 connect();
