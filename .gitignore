@@ -14,3 +14,8 @@ m1/out/map/
 *.db
 *.db-shm
 *.db-wal
+
+# MuJoCo playground: downloaded release assets and the uv environment
+sim/assets/
+sim/.venv/
+__pycache__/
