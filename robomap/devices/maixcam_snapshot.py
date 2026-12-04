@@ -102,7 +102,8 @@ class Sender(threading.Thread):
         self.host, self.port = url.hostname, url.port or 80
         self.path = url.path + ("?" + url.query if url.query else "")
         self.token = token
-        self.connection, self.failed, self.sent = None, False, 0
+        self.connection, self.sent = None, 0
+        self.problem: str | None = None     # why the last post failed; None after a post that the station took
         self.ready = threading.Condition()
         self.waiting = None                 # (jpeg, monotonic time of the frame, gravity header)
 
@@ -133,16 +134,17 @@ class Sender(threading.Thread):
             if response.status >= 400:
                 raise OSError(f"the station answered {response.status}: {body[:200].decode(errors='replace')}")
         except (OSError, http.client.HTTPException) as error:
-            if not self.failed:             # one line per outage, not one per snapshot
-                log(f"cannot send a snapshot to {self.host}:{self.port}: {error}")
-            self.failed = True
+            problem = f"cannot send a snapshot to {self.host}:{self.port}: {error}"
+            if problem != self.problem:     # one line per reason, not one per snapshot
+                log(problem)
+            self.problem = problem
             if self.connection is not None:
                 self.connection.close()
             self.connection = None
             return False
-        if self.failed:
+        if self.problem:
             log("the station takes snapshots again")
-        self.failed = False
+        self.problem = None
         self.sent += 1
         return True
 
