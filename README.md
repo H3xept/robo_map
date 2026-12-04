@@ -2,7 +2,7 @@
 
 OpenClaw hackathon project. Each person or robot carries a camera. robo_map finds the position of each camera
 on the floor plan, about once per second, and shows all of them on one dashboard. An OpenClaw chat agent reads
-the same positions ("where is everyone?") and commands the robots ("wave").
+the same positions ("where is everyone?") and commands the robots ("wave"), by chat or by voice.
 
 The position comes from the picture alone. A walk through the venue with a camera gives a map (COLMAP, SIFT
 features). Each new picture is matched against that map, which gives the camera pose. A fit to the floor plan
@@ -51,6 +51,7 @@ build a map.
 | MaixCAM2 on a power bank | The board sends pictures to the station over WiFi | Built; not yet tested on the board |
 | Shoulder robot (Orange Pi, camera on a gimbal) | Pictures over WiFi; the station reads its tracking state | Position and state only; no commands |
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave |
+| Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); a spoken "stop" stops the robots at once |
 
 ## Where things are
 
@@ -58,6 +59,7 @@ build a map.
 |---|---|
 | `robomap/station/` | The station: one process on the Mac. Pictures in, positions out, dashboard, agent tools, robots. |
 | `robomap/locator/` | The locate service that runs on the Halo, one per camera |
+| `robomap/voice/` | The speech service for voice commands (Parakeet), a child process of the station |
 | `robomap/mapping/` | Tools that build the map and the 3D view |
 | `robomap/devices/` | Programs that run on the MaixCAM2, on the Orange Pi and on the arm computer |
 | `agent/` | The OpenClaw Gateway (Docker) and the instructions of the agent |

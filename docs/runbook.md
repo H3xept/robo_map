@@ -11,6 +11,7 @@ How to run each part. [architecture.md](architecture.md) explains what the parts
 | The map on the Halo (`~/venue-loc/m1/out/model`, `out/floor.json`) | Live positions and replay |
 | Docker Desktop and `OPENROUTER_API_KEY` | The agent |
 | `uv` | The map tools on the Mac (`splat_clean.py`, `fal_*.py`), and `uvx ruff` |
+| `uv` and `ffmpeg` (`brew install ffmpeg`) | Voice commands: the speech service on the Mac |
 
 ## Settings
 
@@ -133,6 +134,35 @@ follower, on `can0` of the Halo. The follower has the same motors and the same z
 The tool only listens to `can0`. Every take also goes to `data/motions/`. The sidecar refuses a wave that turns a
 joint faster than `TOP_DEG_S` in `arm_sidecar.py`, and it keeps each joint inside `LIMITS_DEG`.
 
+## Voice commands
+
+A person holds **Hold to talk** on the dashboard (or the T key), speaks, and lets go. The station turns the
+speech into text with Parakeet on the Mac, and gives the text to the agent. The agent answers in the chat.
+
+1. Add `[voice]` to `station.toml` (see `station.example.toml`). The defaults run Parakeet with `uv`.
+2. Start with `agent/start.sh`. It gives the station the hook token (`CLAW_HOOK_TOKEN`) for the Gateway.
+3. Wait for the station log line `voice commands: ready`. The first start downloads the model (2.4 GB). Later
+   starts take about 5 s.
+4. Press Talk once. The browser asks for the microphone. Allow it.
+
+What the station does with the text:
+
+- A text with the word "stop", "halt" or "freeze" stops every robot at once, before the agent reads the text. This
+  stop is the same as the agent tool `stop`: it does not press the STOP button of the dashboard.
+- The station gives the text to the agent as the message `Voice: <text>`, through the wake hook of the Gateway.
+  The answer of the agent is in the chat at http://127.0.0.1:18789/.
+- The dashboard shows the text that the station heard, and whether the agent got it.
+
+Without a microphone, send a recording:
+
+```
+say -o /tmp/where.aiff "Where is everyone?"
+curl -s -H 'Content-Type: audio/aiff' --data-binary @/tmp/where.aiff http://127.0.0.1:8780/api/speech
+```
+
+The answer is `{"text": "Where is everyone?", "stopped": false, "sent": true}`. Any format of ffmpeg works: WAV,
+WebM, Ogg, MP4, AIFF.
+
 ## Record and play back
 
 ```
@@ -217,4 +247,7 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | The dot is grey | The newest position is older than 5 s | The same causes as the two rows above. |
 | Inbox answers 401 | Missing or wrong token | Use the token of `[inbox]` in `station.toml`. |
 | The agent says that it has no tools | The Gateway has the old tools address | Start with `agent/start.sh`: it sets the address at each start. |
+| No Talk button on the dashboard | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
+| "The agent did not get it: The station has no CLAW_HOOK_TOKEN" | The station did not start through `agent/start.sh` | Start with `agent/start.sh`. A stop word still stops the robots without the agent. |
+| "the speech service did not start" | `uv` or `ffmpeg` is missing, or the model download failed | Read the `[voice]` lines of the station log. |
 | `/venue3d` says that the files are missing | `data/venue3d/` does not exist | See "The 3D view". |

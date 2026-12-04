@@ -48,3 +48,9 @@ fps = 2.0
 # camera = "shoulder-camera"          # the [[camera]] that this robot carries: its position is the robot position
 # dashboard_port = 8765               # port of the robot dashboard on the Orange Pi loopback
 # local_port = 8765                   # the Mac end of the ssh tunnel
+
+# Voice commands: hold Talk on the dashboard and speak. Parakeet turns the speech into text on this Mac, and the
+# text goes to the agent. A text with "stop", "halt" or "freeze" stops every robot at once. Needs ffmpeg and uv.
+# [voice]
+# python = "uv run --no-project --python 3.12 --with parakeet-mlx==0.8.0 python"   # a Python with parakeet-mlx
+# model = "mlx-community/parakeet-tdt-0.6b-v3"   # 25 European languages; parakeet-tdt-0.6b-v2 is English only
