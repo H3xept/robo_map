@@ -223,6 +223,33 @@ class ServerTest(unittest.TestCase):
         self.assertIn("agent/start.sh", answer["error"])
         self.assertEqual(self.fleet.journal.events(), [])
 
+    def test_dashboard_adds_a_simulated_robot_and_sends_it_to_a_point(self):
+        json_post = {"Content-Type": "application/json"}
+        self.assertEqual(call(self.port, "/api/sim/add", b"{}", json_post)[0], 409)     # no floor plan yet
+        room = {**VENUE, "walls": [[0, 0, 6, 0], [6, 0, 6, 4], [6, 4, 0, 4], [0, 4, 0, 0]], "bounds": [0, 0, 6, 4]}
+        self.tracker.set_venue(room)
+        status, state = call(self.port, "/api/sim/add", b"{}", json_post)
+        self.assertEqual(status, 200)
+        self.assertEqual([(robot["robot"], robot["kind"]) for robot in state["robots"]], [("sim-1", "sim")])
+
+        goto = {"tool": "goto", "arguments": {"robot": "sim-1", "x": 3.0, "y": 2.0}}
+        status, state = call(self.port, "/api/command", json.dumps(goto).encode(), json_post)
+        self.assertEqual(status, 200)
+        self.assertEqual(state["robots"][0]["task"]["state"], "running")
+        self.assertEqual(state["robots"][0]["task"]["id"], state["answer"]["task"])
+        sent = [event for event in self.fleet.journal.events() if event["kind"] == "tool"]
+        self.assertEqual([(event["tool"], event["by"]) for event in sent], [("goto", "dashboard")])
+
+        wave = {"tool": "wave", "arguments": {"robot": "sim-1"}}
+        self.assertEqual(call(self.port, "/api/command", json.dumps(wave).encode(), json_post)[0], 400)
+        outside = {"tool": "goto", "arguments": {"robot": "sim-1", "x": 30.0, "y": 2.0}}
+        status, answer = call(self.port, "/api/command", json.dumps(outside).encode(), json_post)
+        self.assertEqual(status, 409)
+        self.assertIn("outside the floor plan", answer["error"])
+
+        status, state = call(self.port, "/api/sim/remove", b'{"robot": "sim-1"}', json_post)
+        self.assertEqual((status, state["robots"]), (200, []))
+
 
 class FakeGateway(BaseHTTPRequestHandler):
     """The chat completions endpoint of the OpenClaw Gateway, as the station uses it."""

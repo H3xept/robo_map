@@ -114,6 +114,20 @@ details li + li{margin-top:4px}
 .keylist svg{flex:none}
 .badge.ok{background:var(--lamp-ok);color:#0B1F13}
 
+/* ---- simulated robots: add, remove, and commands from the map ---- */
+.tool-btn{background:none;border:1px solid var(--enamel-line);border-radius:5px;padding:6px 9px 5px;font:12px/1 var(--mono);color:var(--paint);white-space:nowrap}
+.tool-btn:hover:not(:disabled){border-color:var(--tape);color:var(--tape)}
+.tool-btn:disabled{opacity:.4;cursor:default}
+.tool-btn[aria-pressed=true]{background:var(--tape);border-color:var(--tape);color:var(--floor-ink)}
+.tool-btn.danger:hover:not(:disabled){border-color:var(--lamp-lost);color:#FFB4AC}
+.panel h2 .tool-btn{margin-left:auto;letter-spacing:0;text-transform:none;align-self:center}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.acts .danger{margin-left:auto}
+.pickbar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 24px);background:var(--floor-ink);color:var(--paint);border-left:5px solid var(--tape);border-radius:4px;padding:7px 8px 7px 12px;box-shadow:0 4px 14px #0004;font-size:13px}
+.pickbar span{margin-right:4px}
+.floor.picking #over{cursor:crosshair}
+.pick-num{font:600 11px/1 var(--mono);fill:var(--floor-ink)}
+
 /* ---- the panel tabs: fleet, chat, log ---- */
 .tabs{flex:none;display:flex;padding:8px 16px 0;border-bottom:1px solid var(--enamel-line)}
 .tabs button{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;background:none;border:0;border-bottom:3px solid transparent;padding:9px 6px 6px;font:17px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted)}
@@ -203,13 +217,15 @@ details li + li{margin-top:4px}
 <main class=app>
   <section class=floor id=floor aria-label="Floor plan">
     <canvas id=plan aria-hidden=true></canvas>
-    <svg id=over role=img aria-label="Floor plan with the positions of the cameras"><g id=marks></g><g id=cams></g></svg>
+    <svg id=over role=img aria-label="Floor plan with the positions of the cameras"><g id=marks></g><g id=routes></g><g id=cams></g><g id=pick></g></svg>
     <div class=scale id=scale hidden><span></span><i></i></div>
     <div class=map-wait id=wait>
       <div><div class=tapeline></div><h1>Waiting for the map</h1>
       <p id=wait-text>The first locator is loading the floor plan. It appears here when it is ready.</p></div>
     </div>
     <div class=alerts id=alerts aria-live=polite></div>
+    <div class=pickbar id=pickbar role=status hidden><span id=pick-text></span>
+      <button type=button class=tool-btn id=pick-undo hidden>Undo</button><button type=button class=tool-btn id=pick-send hidden>Send path</button><button type=button class=tool-btn id=pick-cancel>Cancel</button></div>
   </section>
   <aside class=panel id=panel aria-label="Station">
     <nav class=tabs role=tablist aria-label="Panel">
@@ -219,7 +235,7 @@ details li + li{margin-top:4px}
     </nav>
     <div class=pane id=pane-fleet role=tabpanel aria-labelledby=tab-fleet>
       <section><h2>People <small id=people-n></small></h2><ul class=rows id=people></ul></section>
-      <section><h2>Robots <small id=robots-n></small></h2><div id=robots></div></section>
+      <section><h2>Robots <small id=robots-n></small><button type=button class=tool-btn id=sim-add disabled title="Add a simulated robot on a random point of the floor. It walks at random until it gets a command.">+ Sim robot</button></h2><div id=robots></div></section>
       <section><h2>Cameras <small id=cameras-n></small></h2><ul class=rows id=cameras></ul></section>
       <details id=notes-box hidden><summary>Map notes</summary><ul id=notes></ul></details>
       <details><summary>Key</summary><ul class=keylist>
@@ -227,6 +243,8 @@ details li + li{margin-top:4px}
         <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><path d="M0 0L10 -6A12 12 0 0 1 10 6Z" fill="#1D4FD8" opacity=.3 /><circle r=5 fill="#1D4FD8" stroke="#fff" stroke-width=2 /></svg>A camera and the way it looks; each camera has its own colour</li>
         <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><circle r=5 fill="#858B87" stroke="#fff" stroke-width=2 /></svg>Grey: the newest position comes from a picture older than 5 s</li>
         <li><svg width=22 height=22 viewBox="0 0 22 22" aria-hidden=true><path d="M2 18L9 9L14 13L20 4" fill=none stroke="#1D4FD8" stroke-width=2.5 /></svg>Line: the path of the last 60 s; it fades with age</li>
+        <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><rect x=-7 y=-7 width=14 height=14 rx=3 fill="#7340DB" stroke="#fff" stroke-width=2 /></svg>Square: a simulated robot; it walks at random until it gets a command</li>
+        <li><svg width=22 height=22 viewBox="0 0 22 22" aria-hidden=true><path d="M2 19L11 12L17 6" fill=none stroke="#7340DB" stroke-width=2.5 stroke-dasharray="4 3" /><circle cx=17 cy=6 r=3.5 fill="#fff" stroke="#7340DB" stroke-width=2 /></svg>Dashed line: the way of a simulated robot to the end of its task</li>
       </ul></details>
     </div>
     <div class="pane chat" id=pane-chat role=tabpanel aria-labelledby=tab-chat hidden>
@@ -464,6 +482,7 @@ async function loadVenue() {
     }
     if (!response.ok) throw new Error(`the station answered ${response.status}`);
     venue = await response.json();
+    $('sim-add').disabled = false;
     $('wait').hidden = true;
     $('scale').hidden = false;
     const notes = venue.notes || [];
@@ -562,6 +581,7 @@ function apply(a) {
   const c = camera(a.camera);
   if (a.seq <= c.seq) return;
   c.seq = a.seq;
+  c.sim = a.source === 'sim';
   c.last = a;
   c.answers.push({done: a.done, fix: !!a.fix});
   if (a.fix && Number.isFinite(a.x) && Number.isFinite(a.y)) {
@@ -596,7 +616,8 @@ function drawCams() {
       c.g = svg('g', {}, layer);
       c.trailG = svg('g', {stroke: colour, 'stroke-width': 3, 'stroke-linecap': 'round'}, c.g);
       c.cone = svg('path', {}, c.g);
-      c.dot = svg('circle', {r: DOT_PX, stroke: '#fff', 'stroke-width': 2.5}, c.g);
+      c.dot = c.sim ? svg('rect', {width: 2 * DOT_PX + 2, height: 2 * DOT_PX + 2, rx: 3, stroke: '#fff', 'stroke-width': 2.5}, c.g)
+                    : svg('circle', {r: DOT_PX, stroke: '#fff', 'stroke-width': 2.5}, c.g);
       c.tag = svg('g', {}, c.g);
       c.tagBox = svg('rect', {rx: 3, height: 20}, c.tag);
       c.tagText = svg('text', {class: 'tag-text', x: 7, y: 14}, c.tag);
@@ -623,8 +644,13 @@ function drawCams() {
     } else {
       c.cone.removeAttribute('d');
     }
-    c.dot.setAttribute('cx', x.toFixed(1));
-    c.dot.setAttribute('cy', y.toFixed(1));
+    if (c.sim) {
+      c.dot.setAttribute('x', (x - DOT_PX - 1).toFixed(1));
+      c.dot.setAttribute('y', (y - DOT_PX - 1).toFixed(1));
+    } else {
+      c.dot.setAttribute('cx', x.toFixed(1));
+      c.dot.setAttribute('cy', y.toFixed(1));
+    }
     c.dot.setAttribute('fill', tint);
 
     c.tagText.textContent = old ? `${shownName(name)} · ${ageText(age)} old` : shownName(name);
@@ -640,6 +666,8 @@ function drawCams() {
     placed.push(spot);
     c.tag.setAttribute('transform', `translate(${spot.x.toFixed(1)} ${spot.y.toFixed(1)})`);
   }
+  drawRoutes();
+  drawPick();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -682,7 +710,7 @@ function showPeople(people) {
 function showRobots(robots) {
   $('robots-n').textContent = robots.length || '';
   if (!robots.length) {
-    $('robots').replaceChildren(element('p', 'empty', 'This station has no robots. Add an [arm] or [shoulder] section to station.toml to connect one.'));
+    $('robots').replaceChildren(element('p', 'empty', 'This station has no robots. Press + Sim robot for a simulated one, or add an [arm] or [shoulder] section to station.toml to connect a real one.'));
     return;
   }
   $('robots').replaceChildren(...robots.map(robot => {
@@ -711,15 +739,20 @@ function showRobots(robots) {
       const t = robot.tracking;
       row('tracking', t ? `${t.enabled ? 'on' : 'off'}${t.error ? `, error: ${t.error}` : ''}` : 'unknown');
     }
-    if (robot.camera) {
+    if (robot.kind === 'sim') row('motion', simMotion(robot));
+    if (robot.kind === 'sim' && robot.pose) {
+      row('position', `${nearText(robot.nearest_place)}; x ${robot.pose.x.toFixed(1)}, y ${robot.pose.y.toFixed(1)}`);
+    } else if (robot.camera) {
       row('position', robot.pose ? `${nearText(robot.nearest_place)}, ${ageText(robot.pose.age_s * 1000)} old` : 'none yet');
     }
     const can = row('commands', null);
     can.className = 'chips';
     if (robot.can && robot.can.length) for (const name of robot.can) element('span', 'chip', name, can);
     else can.textContent = 'none: the station only reads it';
+    if (robot.kind === 'sim') card.append(simButtons(robot.robot));
     return card;
   }));
+  for (const name of simActs.keys()) if (!robots.some(r => r.robot === name)) simActs.delete(name);
 }
 
 function showCameras(list) {
@@ -728,7 +761,7 @@ function showCameras(list) {
 }
 
 function drawCameraRows() {
-  const names = [...new Set([...cameraStates.keys(), ...cams.keys()])].sort();
+  const names = [...new Set([...cameraStates.keys(), ...cams.keys()])].filter(name => !cams.get(name)?.sim).sort();
   $('cameras-n').textContent = names.length || '';
   if (!names.length) {
     $('cameras').replaceChildren(element('li', 'empty', 'This station has no cameras. Add a [[camera]] to station.toml.'));
@@ -767,7 +800,8 @@ function drawCameraRows() {
 }
 
 function onState(state) {
-  showStop(!!state.stop_pressed);
+  stopPressed = !!state.stop_pressed;
+  showStop(stopPressed);
   if (state.voice !== undefined) $('talk').hidden = !state.voice;
   if (state.mode) showMode(state.mode);
   carriers.clear();
@@ -780,7 +814,148 @@ function onState(state) {
   const lost = (state.cameras || []).filter(c => c.state === 'lost');
   alertSet('cameras', lost.length ? `${lost.map(c => c.name).join(', ')}: ${lost[0].message || 'the camera is lost'}` : '', 'warn');
   if (state.robots) robotNames = state.robots.map(r => r.robot);
+  if (state.robots) {
+    simRobots = state.robots.filter(r => r.kind === 'sim');
+    if (pick.robot && !simRobots.some(r => r.robot === pick.robot)) endPick();
+    drawRoutes();
+  }
   if (typeof state.chat === 'boolean' && (state.chat !== chatOn || !chatKnown)) { chatOn = state.chat; chatKnown = true; drawChat(false); }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Simulated robots (station/sim.py): add and remove them, and send them goto and follow with clicks on the map.
+const MAX_POINTS = 20;                                // points of one path (sim.MAX_POINTS)
+let simRobots = [], stopPressed = false;
+const pick = {robot: null, mode: '', points: []};   // mode: goto (one click) or path (clicks in order, then Send path)
+const simActs = new Map();                            // robot -> its buttons, kept across redraws so that no click gets lost
+
+function simMotion(robot) {
+  if (robot.motion === 'task') return 'on its task';
+  if (robot.motion === 'random walk') return 'on a random path';
+  if (stopPressed) return 'stands still: STOP is pressed';
+  return `stands still; walks at random again in ${robot.walks_again_s ?? 0} s`;
+}
+
+async function simPost(path, body, verb) {
+  try {
+    const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(answer.error || `the station answered ${response.status}`);
+    alertSet('sim', '');
+    onState(answer);
+    return true;
+  } catch (error) {
+    alertSet('sim', `${verb} did not work: ${error.message}.`);
+    return false;
+  }
+}
+
+function simButtons(name) {
+  let acts = simActs.get(name);
+  if (!acts) {
+    acts = element('div', 'acts');
+    const button = (label, title, onclick) => {
+      const node = element('button', 'tool-btn', label, acts);
+      node.type = 'button';
+      node.title = title;
+      node.onclick = onclick;
+      return node;
+    };
+    acts.goto = button('Go to', `Then click the floor: ${name} goes there`, () => startPick(name, 'goto'));
+    acts.path = button('Draw path', `Then click points on the floor in order: ${name} follows them`, () => startPick(name, 'path'));
+    button('Remove', `Remove ${name} from the station`, () => {
+      if (pick.robot === name) endPick();
+      simPost('/api/sim/remove', {robot: name}, `Removing ${name}`);
+    }).classList.add('danger');
+    simActs.set(name, acts);
+  }
+  acts.goto.setAttribute('aria-pressed', String(pick.robot === name && pick.mode === 'goto'));
+  acts.path.setAttribute('aria-pressed', String(pick.robot === name && pick.mode === 'path'));
+  return acts;
+}
+
+function startPick(name, mode) {
+  const again = pick.robot === name && pick.mode === mode;      // a second press on the same button ends it
+  pick.robot = again ? null : name;
+  pick.mode = again ? '' : mode;
+  pick.points = [];
+  showPick();
+}
+
+function endPick() {
+  pick.robot = null;
+  pick.mode = '';
+  pick.points = [];
+  showPick();
+}
+
+function showPick() {
+  const on = !!pick.robot, n = pick.points.length;
+  $('pickbar').hidden = !on;
+  $('floor').classList.toggle('picking', on);
+  if (on) {
+    $('pick-text').textContent = pick.mode === 'goto' ? `Click the floor where ${pick.robot} goes.`
+      : n ? `${n} point${n === 1 ? '' : 's'} for ${pick.robot}. Click the next one, or send the path.`
+      : `Click the points of the path of ${pick.robot}, in order.`;
+  }
+  $('pick-send').hidden = $('pick-undo').hidden = pick.mode !== 'path';
+  $('pick-send').disabled = $('pick-undo').disabled = !n;
+  for (const name of simActs.keys()) simButtons(name);           // the pressed state of the buttons
+  drawPick();
+}
+
+$('sim-add').onclick = () => simPost('/api/sim/add', {}, 'Adding a simulated robot');
+$('pick-cancel').onclick = endPick;
+$('pick-undo').onclick = () => { pick.points.pop(); showPick(); };
+$('pick-send').onclick = async () => {
+  const robot = pick.robot, points = pick.points.slice();
+  if (await simPost('/api/command', {tool: 'follow', arguments: {robot, points}}, `The path of ${robot}`) && pick.robot === robot) endPick();
+};
+$('over').addEventListener('click', async event => {
+  if (!pick.robot || !view) return;
+  const box = $('over').getBoundingClientRect();
+  const round = v => Math.round(v * 100) / 100;
+  const point = {x: round((event.clientX - box.left - view.ox) / view.s), y: round((view.oy - (event.clientY - box.top)) / view.s)};
+  if (pick.mode === 'path') {
+    if (pick.points.length < MAX_POINTS) pick.points.push(point);
+    showPick();
+    return;
+  }
+  const robot = pick.robot;
+  if (await simPost('/api/command', {tool: 'goto', arguments: {robot, ...point}}, `Go to for ${robot}`) && pick.robot === robot) endPick();
+});
+
+const pointsText = points => points.map(([x, y]) => `${px(x).toFixed(1)},${py(y).toFixed(1)}`).join(' ');
+
+// The way of each simulated robot to the end of its task: a dashed line from the robot, a ring at the end.
+function drawRoutes() {
+  if (!view) return;
+  const parts = [];
+  for (const robot of simRobots) {
+    const c = cams.get(robot.camera), route = robot.route || [];
+    if (!c || !c.lastFix || !route.length) continue;
+    const colour = colourOf(robot.camera), [ex, ey] = route[route.length - 1];
+    parts.push(svg('polyline', {points: pointsText([[c.lastFix.x, c.lastFix.y], ...route]), fill: 'none', stroke: colour,
+                                'stroke-width': 2.5, 'stroke-dasharray': '7 5', 'stroke-linejoin': 'round', 'stroke-opacity': .85}));
+    parts.push(svg('circle', {cx: px(ex).toFixed(1), cy: py(ey).toFixed(1), r: 7, fill: '#fff', 'fill-opacity': .7,
+                              stroke: colour, 'stroke-width': 2.5}));
+  }
+  $('routes').replaceChildren(...parts);
+}
+
+// The points of a path that the person clicks, numbered in order, before Send path.
+function drawPick() {
+  if (!view || pick.mode !== 'path' || !pick.points.length) { $('pick').replaceChildren(); return; }
+  const c = cams.get(pick.robot);
+  const points = [...(c && c.lastFix ? [[c.lastFix.x, c.lastFix.y]] : []), ...pick.points.map(p => [p.x, p.y])];
+  const parts = [svg('polyline', {points: pointsText(points), fill: 'none', stroke: '#222B29', 'stroke-width': 2, 'stroke-dasharray': '4 4'})];
+  pick.points.forEach((p, i) => {
+    parts.push(svg('circle', {cx: px(p.x).toFixed(1), cy: py(p.y).toFixed(1), r: 9, fill: '#F2C100', stroke: '#222B29', 'stroke-width': 1.5}));
+    const label = svg('text', {x: px(p.x).toFixed(1), y: (py(p.y) + 4).toFixed(1), 'text-anchor': 'middle', class: 'pick-num'});
+    label.textContent = String(i + 1);
+    parts.push(label);
+  });
+  $('pick').replaceChildren(...parts);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -826,6 +1001,11 @@ function toolText(tool, a) {
   if (tool === 'wave') return `wave ${a.robot}${a.times ? `, ${a.times} time${a.times === 1 ? '' : 's'}` : ''}`;
   if (tool === 'wait') return `wait for task ${(a.tasks || []).join(', ')}, ${a.seconds} s at most`;
   if (tool === 'stop') return `stop ${a.robot}`;
+  if (tool === 'goto') return `goto ${a.robot} → ${a.place || `x ${a.x}, y ${a.y}`}`;
+  if (tool === 'follow') {
+    const points = (a.points || []).map(p => p.place || `x ${p.x}, y ${p.y}`);
+    return `follow ${a.robot} → ${points.length > 3 ? `${points.length} points, to ${points.at(-1)}` : points.join(' → ')}`;
+  }
   return `${tool} ${JSON.stringify(a)}`;
 }
 
@@ -837,9 +1017,12 @@ function describe(e) {
       if (e.who === 'agent') return {route: 'agent → person', text: e.text || 'answered without text'};
       return {route: 'station → person', text: e.text, badge: ['error', 'bad']};
     case 'tool':
-      return {route: 'agent → station', text: toolText(e.tool, e.arguments || {}), dir: 'in', read: e.tool === 'get_state'};
+      return {route: `${e.by || 'agent'} → station`, text: toolText(e.tool, e.arguments || {}), dir: 'in', read: e.tool === 'get_state'};
     case 'refused':
-      return {route: 'station → agent', text: `refused ${e.tool}: ${e.reason}`, badge: ['refused', 'bad']};
+      return {route: `station → ${e.by || 'agent'}`, text: `refused ${e.tool}: ${e.reason}`, badge: ['refused', 'bad']};
+    case 'sim':
+      return {route: 'dashboard → station', dir: 'in', text: e.action === 'add'
+        ? `added the simulated robot ${e.robot} at x ${e.x}, y ${e.y}` : `removed the simulated robot ${e.robot}`};
     case 'button':
       return {route: 'dashboard → station', text: e.button === 'stop' ? 'STOP pressed' : 'STOP released', dir: 'in',
               badge: e.button === 'stop' ? ['stop', 'bad'] : null};
@@ -900,7 +1083,7 @@ function drawChat(jump) {
       items.push(msg);
       steps = e.who === 'person' ? element('li', 'steps') : null;      // what the agent did for this message
       if (steps) items.push(steps);
-    } else if (steps && (e.kind === 'tool' || e.kind === 'refused')) {
+    } else if (steps && (e.kind === 'tool' || e.kind === 'refused') && e.by !== 'dashboard') {
       element('div', e.kind === 'refused' ? 'bad' : '', describe(e).text, steps).title = clockText(e.t);
     }
   }
@@ -982,11 +1165,11 @@ $('say-text').addEventListener('keydown', event => {
 let logFilter = 'all', laneWindow = 600000;
 const FILTERS = {
   all: () => true,
-  received: e => ['tool', 'refused', 'button', 'voice'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
+  received: e => ['tool', 'refused', 'button', 'voice', 'sim'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
   robots: e => e.kind === 'command' || e.kind === 'task',
 };
 const LANES = {said: 'chat', voice: 'voice', tool: 'agent', refused: 'agent', wake: 'agent', button: 'dashboard'};
-const laneOf = e => e.robot || LANES[e.kind];
+const laneOf = e => e.robot || (e.by === 'dashboard' ? 'dashboard' : LANES[e.kind]);
 
 function segment(attribute, apply) {
   const buttons = [...document.querySelectorAll(`[${attribute}]`)];
