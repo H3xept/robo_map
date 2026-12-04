@@ -53,6 +53,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 .alerts{position:absolute;top:12px;right:12px;left:360px;display:flex;flex-direction:column;align-items:flex-end;gap:8px;z-index:3;pointer-events:none}
 .alert{max-width:560px;background:var(--floor-ink);color:var(--paint);border-left:5px solid var(--lamp-lost);padding:9px 14px;border-radius:4px;box-shadow:0 4px 14px #0003;font-weight:500}
 .alert.warn{border-left-color:var(--tape)}
+.alert.info{border-left-color:var(--lamp-ok)}
+.talk{background:transparent;border:2px solid var(--paint-muted);color:var(--paint);border-radius:6px;font:17px/1 var(--display);letter-spacing:.06em;text-transform:uppercase;padding:9px 12px 5px;white-space:nowrap;user-select:none;-webkit-user-select:none}
+.talk:hover{border-color:var(--paint)}
+.talk.on{background:var(--lamp-lost);border-color:var(--lamp-lost);color:#fff}
+.talk:disabled{opacity:.6;cursor:wait}
 
 /* ---- the stage ---- */
 .stage{flex:1;min-height:0;position:relative;background:#14191A;overflow:hidden}
@@ -102,6 +107,7 @@ button{font:inherit;color:inherit;cursor:pointer}
   <nav class=views aria-label="View"><a href="/">Map</a><a href="/venue3d" aria-current=page>3D</a></nav>
   <span class=mode id=mode title=""><b>…</b><i></i></span>
   <span class=feed id=feed><span class=lamp></span><span>Connecting…</span></span>
+  <button class=talk id=talk type=button hidden aria-keyshortcuts=T title="Hold, speak, let go: the agent gets what you say (or hold the T key)">Hold to talk</button>
   <div class=estop>
     <button class=release id=release type=button hidden>Release STOP</button>
     <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop every robot now (Esc)"><span class=dome>STOP</span><span class=key>Esc</span></button>
@@ -136,7 +142,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 <script>
 'use strict';
 // ---------------------------------------------------------------------------------------------------------------
-// Shared with index.html: colours, clock, top bar (mode, STOP, Release).
+// Shared with index.html: colours, clock, top bar (mode, Talk, STOP, Release).
 const PALETTE = ['#1D4FD8', '#C0157A', '#127A3A', '#7340DB', '#00839A', '#8B4A1C'];
 const OLD_COLOUR = '#858B87';
 const OLD_MS = 5000;           // a position from a picture older than this is old (tracker.OLD_MS)
@@ -229,6 +235,73 @@ addEventListener('keydown', event => {
   }
 });
 
+// Voice commands: hold Talk (or the T key), speak, let go. The station turns the speech into text (Parakeet) and
+// gives the text to the agent; a text with a stop word stops every robot at once (station/voice.py).
+const MIN_TALK_MS = 300;
+const talk = {held: false, stream: null, recorder: null, timer: 0};
+function showTalk(phase) {
+  $('talk').classList.toggle('on', phase === 'on');
+  $('talk').disabled = phase === 'busy';
+  $('talk').textContent = {on: 'Listening…', busy: 'Sending…'}[phase] || 'Hold to talk';
+}
+async function talkDown() {
+  if (talk.held || $('talk').disabled || $('talk').hidden) return;
+  talk.held = true;
+  try {
+    talk.stream ||= await navigator.mediaDevices.getUserMedia({audio: true});    // kept: the next press starts at once
+  } catch (error) {
+    talk.held = false;
+    alertSet('voice', `The page cannot use the microphone (${error.message}). Allow the microphone for this page.`);
+    return;
+  }
+  if (!talk.held) return;              // let go before the microphone was ready, for example at the permission prompt
+  const chunks = [], recorder = new MediaRecorder(talk.stream), started = Date.now();
+  recorder.ondataavailable = event => chunks.push(event.data);
+  recorder.onstop = () => sendSpeech(new Blob(chunks, {type: recorder.mimeType}), Date.now() - started);
+  recorder.start();
+  talk.recorder = recorder;
+  showTalk('on');
+}
+function talkUp() {
+  talk.held = false;
+  if (talk.recorder) talk.recorder.stop();
+  talk.recorder = null;
+}
+async function sendSpeech(audio, ms) {
+  clearTimeout(talk.timer);
+  if (ms < MIN_TALK_MS) {
+    showTalk('');
+    alertSet('voice', 'Hold Talk while you speak, then let go.', 'warn');
+    return;
+  }
+  showTalk('busy');
+  try {
+    const response = await fetch('/api/speech', {method: 'POST', headers: {'Content-Type': audio.type || 'audio/webm'}, body: audio});
+    const heard = await response.json().catch(() => ({}));
+    if (!heard.text && !response.ok) throw new Error(heard.error || `the station answered ${response.status}`);
+    if (!heard.text) {
+      alertSet('voice', 'The station heard no words. Speak again.', 'warn');
+    } else {
+      const said = [`Heard: “${heard.text}”.`, heard.stopped ? 'The station stopped every robot.' : '',
+                    heard.sent ? 'The agent has it; its answer is in the chat.' : `The agent did not get it: ${heard.error}`];
+      alertSet('voice', said.filter(Boolean).join(' '), heard.sent ? 'info' : 'err');
+      if (heard.sent) talk.timer = setTimeout(() => alertSet('voice', ''), 10000);
+    }
+  } catch (error) {
+    alertSet('voice', `The voice command did not reach the agent (${error.message}). Speak again.`);
+  } finally {
+    showTalk('');
+  }
+}
+$('talk').addEventListener('pointerdown', event => { $('talk').setPointerCapture(event.pointerId); talkDown(); });
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) $('talk').addEventListener(type, talkUp);
+const isTalkKey = event => event.key === 't' || event.key === 'T';
+addEventListener('keydown', event => {
+  if (isTalkKey(event) && !event.repeat && !event.target.closest('input, select, textarea')) talkDown();
+});
+addEventListener('keyup', event => { if (isTalkKey(event)) talkUp(); });
+addEventListener('blur', talkUp);
+
 let polledAt = 0;
 async function poll() {
   try {
@@ -249,6 +322,7 @@ async function poll() {
 
 function onState(state) {
   showStop(!!state.stop_pressed);
+  if (state.voice !== undefined) $('talk').hidden = !state.voice;
   if (state.mode) showMode(state.mode);
   learnNames((state.cameras || []).map(c => c.name));
   carriers.clear();

@@ -9,6 +9,8 @@ dependencies = []
 [project.optional-dependencies]
 # The locator and the map tools, on the Halo. The Halo has them in ~/venue-loc/.venv.
 halo = ["numpy", "pycolmap>=4.2"]
+# The speech service for voice commands (robomap/voice), on the Mac. The station runs it with uv by default.
+voice = ["parakeet-mlx==0.8.0"]
 
 [tool.ruff]
 line-length = 140
@@ -21,3 +23,4 @@ select = ["E", "F", "W", "I"]
 # These two programs must redirect standard output before a library that prints to it is imported.
 "robomap/locator/service.py" = ["E402"]
 "robomap/devices/maixcam_stream.py" = ["E402"]
+"robomap/voice/transcriber.py" = ["E402"]
