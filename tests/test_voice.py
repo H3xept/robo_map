@@ -141,14 +141,24 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(told, ["Voice: Where is everyone?"])
         self.assertTrue(call(self.port, "/api/state")[1]["voice"])
 
-    def test_speech_is_refused_from_a_form_a_foreign_host_and_the_network_inbox(self):
+    def test_speech_is_refused_from_a_form_and_a_foreign_host(self):
         told = []
         self.start(Voice(Heard("wave"), Fleet(Tracker(), []), told.append))
         self.assertEqual(call(self.port, "/api/speech", b"wave", {"Content-Type": "text/plain"})[0], 415)
         self.assertEqual(call(self.port, "/api/speech", b"wave", {"Content-Type": "audio/wav", "Host": "evil.example"})[0], 403)
-        inbox = {"Content-Type": "audio/wav", "Authorization": f"Bearer {self.TOKEN}"}
-        self.assertEqual(call(self.inbox, "/api/speech", b"wave", inbox)[0], 404)
         self.assertEqual(told, [])
+
+    def test_network_inbox_takes_speech_of_a_voice_device_with_the_token_only(self):
+        told = []
+        self.start(Voice(Heard("Wave with the arm."), Fleet(Tracker(), []), told.append))
+        wrong = {"Content-Type": "audio/wav", "Authorization": "Bearer guess"}
+        self.assertEqual(call(self.inbox, "/api/speech", b"wav", wrong)[0], 401)
+        self.assertEqual(told, [])
+        right = {"Content-Type": "audio/wav", "Authorization": f"Bearer {self.TOKEN}"}
+        status, heard = call(self.inbox, "/api/speech", b"wav", right)
+        self.assertEqual((status, heard), (200, {"text": "Wave with the arm.", "stopped": False, "sent": True}))
+        self.assertEqual(told, ["Voice: Wave with the arm."])
+        self.assertEqual(call(self.inbox, "/api/speech", b"wav", {**right, "Content-Type": "text/plain"})[0], 415)
 
     def test_gateway_down_answers_502_with_the_text(self):
         def gateway_down(text: str) -> None:
