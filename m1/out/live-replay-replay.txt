@@ -1,4 +1,0 @@
-Test 1 PASS: live fix for 471 of 512 pictures (92.0%, need 85 %); batch fix for 472. Of 471 pictures with a fix in both, 447 (94.9%, need 90 %) differ by less than 0.3 m. Median difference 0.019 m, 90 % 0.178 m, largest 0.92 m.
-Test 2 PASS: Halo time per picture median 0.88 s, 90 % 1.79 s (need median <= 2 s). Picture-to-dot median 0.90 s, 90 % 1.84 s (need median <= 3 s).
-Time between two answers: median 0.90 s, 90 % 1.84 s.
-Every answer: m1/out/live-replay-replay.csv

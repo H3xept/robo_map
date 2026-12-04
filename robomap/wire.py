@@ -1,0 +1,41 @@
+"""The messages between the station (Mac) and the locator (Halo), on the standard input and output of one ssh session.
+
+A frame is a 4-byte big-endian length, then that many bytes. A message is one frame of JSON. A request for a
+position is a message {"camera": name, "jpeg": byte count}, then the JPEG bytes without a frame of their own.
+A MaixCAM2 sends its pictures to the station as frames too: one frame is one JPEG.
+
+Python standard library only: this module runs on the Mac and on the Halo.
+"""
+import json
+import struct
+
+
+def read_exact(stream, count: int) -> bytes | None:
+    """`count` bytes, or None when the stream ended before that."""
+    data = stream.read(count)
+    return data if len(data) == count else None
+
+
+def read_frame(stream) -> bytes | None:
+    head = read_exact(stream, 4)
+    return None if head is None else read_exact(stream, struct.unpack(">I", head)[0])
+
+
+def write_message(stream, message: dict, payload: bytes = b"") -> None:
+    body = json.dumps(message).encode()
+    stream.write(struct.pack(">I", len(body)) + body + payload)
+    stream.flush()
+
+
+def read_message(stream) -> dict | None:
+    body = read_frame(stream)
+    return None if body is None else json.loads(body)
+
+
+def read_request(stream) -> tuple[dict, bytes] | None:
+    """The next request for a position and its JPEG, or None when the stream ended."""
+    header = read_message(stream)
+    if header is None:
+        return None
+    jpeg = read_exact(stream, header["jpeg"])
+    return None if jpeg is None else (header, jpeg)

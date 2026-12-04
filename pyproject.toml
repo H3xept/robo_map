@@ -1,0 +1,23 @@
+[project]
+name = "robomap"
+version = "0.1.0"
+description = "Live venue map: where each camera and each robot is, for a dashboard and an OpenClaw agent"
+requires-python = ">=3.11"
+# The station (robomap/station) and the device programs use the Python standard library only.
+dependencies = []
+
+[project.optional-dependencies]
+# The locator and the map tools, on the Halo. The Halo has them in ~/venue-loc/.venv.
+halo = ["numpy", "pycolmap>=4.2"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# These two programs must redirect standard output before a library that prints to it is imported.
+"robomap/locator/service.py" = ["E402"]
+"robomap/devices/maixcam_stream.py" = ["E402"]

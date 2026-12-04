@@ -1,1 +1,0 @@
-"""SwarmClaw robot fleet controller."""
