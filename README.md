@@ -74,6 +74,10 @@ m1/                       milestone 1 data
   c2-outline.json         outline of Hall C2 (OCT-LOFT, Shenzhen) in metres, from OpenStreetMap way 532810255
   walk-a/                 map-walk videos (not in git)
   walk-b/                 test-walk videos, one per camera (not in git)
+sim/                      MuJoCo playground: the Gorino M3 robot and its walk policies (see sim/README.md)
+  run.py                  starts a walk policy in the MuJoCo viewer
+  m3.py                   the robot world and the ONNX policy wrapper
+  assets/                 robot model and policies, downloaded on first run (not in git)
 ```
 
 Videos, extracted frames and COLMAP databases are large. `.gitignore` keeps them out of git. Share them outside the repository, and keep the folder names from the layout above.
