@@ -16,14 +16,14 @@ import sys
 import threading
 import time
 import webbrowser
-from functools import partial
 from pathlib import Path
 
 from robomap.station import acceptance, arm, recording, shoulder
 from robomap.station import settings as config
-from robomap.station.agent_tools import Fleet, wake, wake_sender
+from robomap.station.agent_tools import Fleet
 from robomap.station.cameras import MaixcamUsb
 from robomap.station.chat import Chat
+from robomap.station.journal import Journal
 from robomap.station.locator import Link, deploy
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
@@ -114,11 +114,11 @@ def main() -> int:
 
     mode = "playback" if args.playback else "replay" if args.replay else "live"
     tracker = Tracker()
-    token = os.environ.get("CLAW_HOOK_TOKEN")
-    fleet = Fleet(tracker, robots, wake_sender(settings.gateway, token) if token else None)
-    chat = Chat(settings.gateway, os.environ.get("OPENCLAW_GATEWAY_TOKEN"), fleet.journal)
+    journal = Journal(tracker.clock)
+    chat = Chat(settings.gateway, os.environ.get("OPENCLAW_GATEWAY_TOKEN"), journal)
+    fleet = Fleet(tracker, robots, chat.report if chat.available else None, journal)
     transcriber = Transcriber(settings.voice) if settings.voice else None
-    voice = transcriber and Voice(transcriber, fleet, partial(wake, settings.gateway, token) if token else None)
+    voice = transcriber and Voice(transcriber, fleet, chat.voice)
     recorder = recording.Recorder(config.DATA / "sessions" / time.strftime("%Y%m%d-%H%M%S")) if args.record else None
 
     if mode == "replay":
@@ -148,9 +148,8 @@ def main() -> int:
         if inbox:
             say(f"inbox for the push cameras: http://{inbox.bind}:{inbox.port}/api/picture  (0.0.0.0 = every address of this Mac)")
         if transcriber:
-            if not token:
-                say("voice commands: no CLAW_HOOK_TOKEN, so the agent gets no text. A stop word still stops the robots. "
-                    "agent/start.sh sets the token.")
+            if not chat.available:
+                say("voice commands: the agent is off, so it gets no text. A stop word still stops the robots.")
             threading.Thread(target=start_voice, args=(transcriber, settings.voice.model), daemon=True).start()
         threading.Thread(target=fleet.run, daemon=True).start()
         if settings.arm:

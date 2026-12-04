@@ -4,12 +4,9 @@ The agent reaches the tools at POST /mcp (server.py). The dashboard reads the sa
 STOP on the dashboard goes to the fleet directly, not to the agent. The fleet writes each tool call, each button
 press, each command to a robot and each end of a task to the journal (journal.py).
 """
-import json
 import math
-import queue
 import threading
 import time
-import urllib.request
 from dataclasses import dataclass
 
 from robomap.station.arm import MAX_WAVES, Arm
@@ -52,11 +49,11 @@ class Task:
 
 
 class Fleet:
-    def __init__(self, tracker: Tracker, robots: list, wake=None, journal: Journal | None = None):
+    def __init__(self, tracker: Tracker, robots: list, report=None, journal: Journal | None = None):
         self.changed = threading.Condition()      # guards everything below; notified when a task ends
         self.tracker = tracker
         self.robots = {robot.name: robot for robot in robots}
-        self.wake = wake                          # function(text) that tells the agent, or None
+        self.report = report                      # function(text) that tells the agent (Chat.report), or None
         self.tasks: dict[int, Task] = {}          # every task of this run
         self.latest: dict[str, Task] = {}         # robot name -> its newest task
         self.stop_pressed = False
@@ -227,11 +224,9 @@ class Fleet:
             self.robots[robot].halt()             # the task is over already: the station only makes sure
         self.journal.add("task", robot=robot, task=task.id, command=task.kind, target=task.target, state=state, note=note)
         self.changed.notify_all()
-        if state == "failed" and not task.awaited and self.wake:
-            text = (f"Station: {robot} did not finish task {task.id} ({task.kind} {task.target}): {note} "
-                    "Tell the person in one short sentence.")
-            self.journal.add("wake", text=text)
-            self.wake(text)
+        if state == "failed" and not task.awaited and self.report:
+            self.report(f"Station: {robot} did not finish task {task.id} ({task.kind} {task.target}): {note} "
+                        "Tell the person in one short sentence.")
 
     def halt(self, robot: str, detail: str) -> None:
         """Send stop to a robot. The journal shows it only for a robot that takes commands: a read-only robot gets nothing."""
@@ -271,27 +266,3 @@ def near(places: list, position: dict) -> dict | None:
     place = min(places, key=lambda place: math.dist((place["x"], place["y"]), (position["x"], position["y"])))
     return {"name": place["name"],
             "distance_m": round(math.dist((place["x"], place["y"]), (position["x"], position["y"])), 1)}
-
-
-def wake(gateway: str, token: str, text: str) -> None:
-    """Give the agent one message through the wake hook of the OpenClaw Gateway. Raises OSError when the Gateway
-    does not take it. The agent reads the message in its main session: the session of the web chat."""
-    body = json.dumps({"text": text, "mode": "now", "agentId": "main"}).encode()
-    request = urllib.request.Request(f"{gateway}/hooks/wake", body, {
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    urllib.request.urlopen(request, timeout=20).close()
-
-
-def wake_sender(gateway: str, token: str):
-    """Returns a function that gives the agent one message later, from a thread, so that the caller does not wait."""
-    texts: queue.Queue = queue.Queue()
-
-    def send() -> None:
-        while True:
-            try:
-                wake(gateway, token, texts.get())
-            except OSError as error:
-                print(f"[station] the Gateway did not take the report for the agent: {error}", flush=True)
-
-    threading.Thread(target=send, daemon=True).start()
-    return texts.put

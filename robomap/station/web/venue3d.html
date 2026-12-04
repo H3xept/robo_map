@@ -283,7 +283,7 @@ async function sendSpeech(audio, ms) {
       alertSet('voice', 'The station heard no words. Speak again.', 'warn');
     } else {
       const said = [`Heard: “${heard.text}”.`, heard.stopped ? 'The station stopped every robot.' : '',
-                    heard.sent ? 'The agent has it; its answer is in the chat.' : `The agent did not get it: ${heard.error}`];
+                    heard.sent ? 'The agent has it; its answer comes in the Chat tab of the map page.' : `The agent did not get it: ${heard.error}`];
       alertSet('voice', said.filter(Boolean).join(' '), heard.sent ? 'info' : 'err');
       if (heard.sent) talk.timer = setTimeout(() => alertSet('voice', ''), 10000);
     }

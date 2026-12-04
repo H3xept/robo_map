@@ -39,7 +39,8 @@ flowchart LR
   http <-- "MCP tools" --> agent["OpenClaw agent<br/>Docker"]
   browser -- "speech" --> http
   http <-- "audio / text" --> speech
-  http -. "Voice: text, wake hook" .-> agent
+  browser -- "chat" --> http
+  http <-- "chat, Voice: text, reports / answers<br/>main session" --> agent
 ```
 
 | Part | Runs on | Code | Job |
@@ -112,35 +113,45 @@ text:
 
 1. A text with the word "stop", "halt" or "freeze" stops every robot at once. This stop does not wait for the
    language model, and it works when the agent is down.
-2. The station gives the text to the agent as `Voice: <text>`, through the wake hook of the Gateway
-   (`/hooks/wake`). The agent reads it in its main session, the session of the web chat, as a chat message of
-   the person. The agent answers in the chat.
+2. The station gives the text to the agent as `Voice: <text>`, through the same path as a chat message of the
+   dashboard (see below). The agent handles it as a chat message of the person, and its answer shows in the Chat
+   tab.
 
 The speech service is a child process because Parakeet needs MLX and ffmpeg, and the station uses the standard
 library only. It talks in the frames of `wire.py`, like a locate service. It loads the model once, at the start
 of the station (about 5 s). Then a 2 s command takes about 0.1 s on the M5 Max.
 
-The station uses the wake hook, not the agent hook (`/hooks/agent`). The agent hook starts a turn without the
-chat history, marks the text as untrusted outside content, and never returns the answer of the agent.
+The station does not use the hooks of the Gateway (`/hooks/wake`, `/hooks/agent`). The station gets no answer
+back from a hook, so the dashboard could not show what the agent said.
 
 ## The chat and the event log
 
-The dashboard has a chat with the agent. The page sends each message to the station (`POST /api/chat`). The
-station (`station/chat.py`) passes it to the chat completions endpoint of the Gateway (`/v1/chat/completions`)
-with the Gateway token, and returns the answer of the agent. So the token never reaches the page. `agent/start.sh`
-switches that endpoint on and gives the station the token. A station without the token shows the chat as off.
+The station has one conversation with the agent: the main session of the agent (`agent:main:main`). The Home chat
+of the OpenClaw Control UI shows the same session. Three kinds of message go into it, one at a time, in the order
+in which they come:
+
+- a message that the person types in the Chat tab (`POST /api/chat`);
+- a voice command, as `Voice: <text>`;
+- a report of the station, `Station: ...`, when a task fails and the agent does not wait for it.
+
+`station/chat.py` passes each message to the chat completions endpoint of the Gateway (`/v1/chat/completions`)
+with the Gateway token and the header `x-openclaw-session-key: agent:main:main`. It writes the message and the
+answer to the event log, and the Chat tab shows them from there. So `POST /api/chat` returns at once (202), and the
+token never reaches the page. `agent/start.sh` switches that endpoint on and gives the station the token. A station
+without the token shows the chat as off.
+
+A message that a person types in the Control UI goes to the same session, but the station does not see it. The
+agent then knows that message, and the Chat tab does not show it.
 
 The station keeps an event log of the run in memory (`station/journal.py`, the newest 2000 events):
 
 | Event | From → to | Written by |
 |---|---|---|
-| A chat message and its answer | person → agent, agent → person | `chat.py` |
-| A voice command, and its text to the agent | person → station, station → agent | `voice.py` |
+| A chat message, a voice command or a report, and the answer | person → agent, station → agent, agent → person | `chat.py` |
 | A tool call of the agent, and a refusal with its reason | agent → station, station → agent | `Fleet.call` |
 | STOP and Release | dashboard → station | `Fleet.press_stop`, `Fleet.release` |
 | A wave or a stop | station → robot | `Fleet.wave`, `Fleet.halt` |
 | The end of a task: done, stopped, replaced or failed | robot → station | `Fleet.end` |
-| The report of a failed task to the agent | station → agent | `Fleet.end` |
 
 The map page reads the log from its event stream (`GET /api/events?log=1`). The Log tab draws one timeline lane
 per sender and per robot, and lists the events. The Chat tab shows the tool calls that the agent made for each

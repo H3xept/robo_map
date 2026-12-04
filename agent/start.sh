@@ -34,7 +34,7 @@ fi
 mkdir -p state/openclaw state/secrets
 if [ ! -f state/tokens.env ]; then
   (umask 077
-   printf 'OPENCLAW_GATEWAY_TOKEN=%s\nCLAW_HOOK_TOKEN=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > state/tokens.env)
+   printf 'OPENCLAW_GATEWAY_TOKEN=%s\n' "$(openssl rand -hex 24)" > state/tokens.env)
 fi
 set -a
 . state/tokens.env
@@ -62,20 +62,21 @@ if [ ! -f state/openclaw/openclaw.json ]; then
     --gateway-auth token --gateway-token-ref-env OPENCLAW_GATEWAY_TOKEN --gateway-bind lan \
     --skip-channels --no-install-daemon
   openclaw_once models set "$MODEL"
-  # The agent gets the station tools only. The station may wake the agent. The web chat accepts this Mac only.
+  # The agent gets the station tools only. The web chat accepts this Mac only.
   openclaw_once config set --batch-json '[
     {"path": "tools.profile", "value": "minimal"},
     {"path": "tools.alsoAllow", "value": ["bundle-mcp"]},
-    {"path": "hooks.enabled", "value": true},
-    {"path": "hooks.token", "value": "${CLAW_HOOK_TOKEN}"},
-    {"path": "hooks.path", "value": "/hooks"},
-    {"path": "hooks.allowedAgentIds", "value": ["main"]},
     {"path": "gateway.controlUi.allowedOrigins", "value": ["http://localhost:18789", "http://127.0.0.1:18789"]}
   ]'
   rm -f state/openclaw/workspace/BOOTSTRAP.md      # the first-chat ritual of OpenClaw; the demo does not need it
 fi
-# At every start: the address of the station tools (the port can change), the chat endpoint that the chat of the
-# dashboard uses (the station passes each message to it with OPENCLAW_GATEWAY_TOKEN), and the instructions of the agent.
+# The station used the wake hook of the Gateway before it used the chat endpoint. A setup of that time keeps the
+# hook and its token; the Gateway does not need them any more.
+if grep -q '"hooks"' state/openclaw/openclaw.json; then
+  openclaw_once config unset hooks
+fi
+# At every start: the address of the station tools (the port can change), the chat endpoint (the station passes
+# each chat message and voice command to it with OPENCLAW_GATEWAY_TOKEN), and the instructions of the agent.
 openclaw_once config set --batch-json '[
   {"path": "mcp.servers.fleet", "value": {"url": "http://host.docker.internal:'"$PORT"'/mcp", "transport": "streamable-http"}},
   {"path": "gateway.http.endpoints.chatCompletions.enabled", "value": true}

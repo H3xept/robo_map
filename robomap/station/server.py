@@ -11,7 +11,8 @@ On the loopback of the Mac (port 8780 by default):
   GET  /api/venue3d/<file>  scene.json, lower.splat, upper.splat (built by robomap/mapping/splat_clean.py)
   POST /api/picture?camera=<name>[&wait=1]   one JPEG; with wait=1 the response is the answer of the locator
   POST /api/stop, /api/release               the STOP button
-  POST /api/chat            {"text": "..."}: one message to the OpenClaw agent; the response is {"answer": "..."} (chat.py)
+  POST /api/chat            {"text": "..."}: one message to the OpenClaw agent, 202 when queued; the answer comes in the
+                            event log (chat.py)
   POST /api/speech          audio of a person (Content-Type audio/...); only with [voice] in station.toml (voice.py)
   POST /mcp                 the tools of the agent (Model Context Protocol, streamable HTTP)
 
@@ -176,11 +177,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             message = None
         try:
-            answer = self.chat.ask(message.get("text") if isinstance(message, dict) else None)
+            self.chat.ask(message.get("text") if isinstance(message, dict) else None)
         except ChatRefused as refusal:
             self.reply(refusal.status, {"error": str(refusal)})
             return
-        self.reply(200, {"answer": answer})
+        self.reply(202, {"queued": True})
 
     def picture(self, query: dict, jpeg: bytes, kind: str) -> None:
         camera = query.get("camera", [""])[0]

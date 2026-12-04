@@ -217,7 +217,7 @@ class FakeGateway(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        self.requests.append((self.path, self.headers["Authorization"], body))
+        self.requests.append((self.path, self.headers["Authorization"], self.headers["x-openclaw-session-key"], body))
         self.release.wait(5)
         if self.status == 200:
             text = json.dumps({"choices": [{"message": {"role": "assistant",
@@ -254,39 +254,62 @@ class ChatTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    def said(self) -> list:
-        return [(e["who"], e["text"]) for e in self.fleet.journal.events() if e["kind"] == "said"]
-
-    def test_messages_go_to_one_agent_session_and_both_sides_are_logged(self):
-        self.assertTrue(call(self.port, "/api/state")[1]["chat"])
-        for text in ("where is everyone?", "wave"):
-            self.assertEqual(call(self.port, "/api/chat", json.dumps({"text": text}).encode(), self.JSON),
-                             (200, {"answer": f"you said: {text}"}))
-        (path, auth, first), (_, _, second) = self.handler.requests
-        self.assertEqual((path, auth, first["model"]), ("/v1/chat/completions", "Bearer gateway-token", "openclaw/main"))
-        self.assertEqual(first["user"], second["user"])
-        self.assertEqual(self.said(), [("person", "where is everyone?"), ("agent", "you said: where is everyone?"),
-                                       ("person", "wave"), ("agent", "you said: wave")])
-
-    def test_a_refusal_of_the_gateway_reaches_the_page_and_the_log(self):
-        self.handler.status = 405
-        status, answer = call(self.port, "/api/chat", b'{"text": "wave"}', self.JSON)
-        self.assertEqual(status, 502)
-        self.assertIn("405: Method Not Allowed", answer["error"])
-        self.assertIn("agent/start.sh", answer["error"])
-        self.assertEqual(self.said(), [("person", "wave"), ("station", answer["error"])])
-
-    def test_a_second_message_is_refused_while_the_agent_answers_the_first(self):
-        self.release.clear()
-        first = threading.Thread(target=call, args=(self.port, "/api/chat", b'{"text": "wave"}', self.JSON), daemon=True)
-        first.start()
+    def said(self, count: int = 0) -> list:
+        """The messages and answers of the journal, after waiting until it has `count` of them."""
         deadline = time.monotonic() + 5
-        while not self.handler.requests and time.monotonic() < deadline:
+        while True:
+            said = [(e["who"], e.get("via"), e["text"]) for e in self.fleet.journal.events() if e["kind"] == "said"]
+            if len(said) >= count or time.monotonic() > deadline:
+                return said
             time.sleep(0.01)
+
+    def handler_requests(self, count: int) -> list:
+        """The requests that reached the Gateway, after waiting until there are `count` of them and 0.1 s more."""
+        deadline = time.monotonic() + 5
+        while len(self.handler.requests) < count and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.1)
+        return self.handler.requests
+
+    def test_messages_go_to_the_main_session_and_both_sides_are_logged(self):
+        self.assertTrue(call(self.port, "/api/state")[1]["chat"])
+        for k, text in enumerate(("where is everyone?", "wave")):
+            self.assertEqual(call(self.port, "/api/chat", json.dumps({"text": text}).encode(), self.JSON),
+                             (202, {"queued": True}))
+            self.said(2 * k + 2)
+        self.assertEqual([request[:3] for request in self.handler.requests],
+                         [("/v1/chat/completions", "Bearer gateway-token", "agent:main:main")] * 2)
+        self.assertEqual({request[3]["model"] for request in self.handler.requests}, {"openclaw/main"})
+        self.assertEqual(self.said(), [("person", None, "where is everyone?"), ("agent", None, "you said: where is everyone?"),
+                                       ("person", None, "wave"), ("agent", None, "you said: wave")])
+
+    def test_voice_commands_and_reports_wait_for_the_answer_before_them(self):
+        self.release.clear()
+        call(self.port, "/api/chat", b'{"text": "wave"}', self.JSON)
+        self.chat.voice("stop the arm")
+        self.chat.report("Station: arm did not finish task 1.")
+        self.assertEqual(len(self.handler_requests(1)), 1)
+        self.release.set()
+        self.assertEqual(self.said(6), [
+            ("person", None, "wave"), ("person", "voice", "stop the arm"), ("station", "report", "Station: arm did not finish task 1."),
+            ("agent", None, "you said: wave"), ("agent", None, "you said: Voice: stop the arm"),
+            ("agent", None, "you said: Station: arm did not finish task 1.")])
+
+    def test_a_refusal_of_the_gateway_reaches_the_log(self):
+        self.handler.status = 405
+        self.assertEqual(call(self.port, "/api/chat", b'{"text": "wave"}', self.JSON)[0], 202)
+        (_, _, wave), (who, via, error) = self.said(2)
+        self.assertEqual((wave, who, via), ("wave", "station", None))
+        self.assertIn("405: Method Not Allowed", error)
+        self.assertIn("agent/start.sh", error)
+
+    def test_a_second_typed_message_is_refused_while_the_agent_answers_the_first(self):
+        self.release.clear()
+        self.assertEqual(call(self.port, "/api/chat", b'{"text": "wave"}', self.JSON)[0], 202)
         self.assertEqual(call(self.port, "/api/chat", b'{"text": "stop"}', self.JSON)[0], 409)
         self.release.set()
-        first.join(5)
-        self.assertEqual(self.said(), [("person", "wave"), ("agent", "you said: wave")])
+        self.assertEqual(self.said(2), [("person", None, "wave"), ("agent", None, "you said: wave")])
+        self.assertEqual(call(self.port, "/api/chat", b'{"text": "stop"}', self.JSON)[0], 202)
 
     def test_an_empty_message_is_refused_and_not_logged(self):
         for body in (b'{"text": "  "}', b'{"words": "wave"}', b"not json", b'["wave"]'):

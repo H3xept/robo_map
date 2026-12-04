@@ -5,8 +5,9 @@ The dashboard records the speech and sends it to POST /api/speech (server.py). T
      Parakeet needs packages that the station does not have. It loads the model once, at the start of the station.
   2. When the text has the word "stop", "halt" or "freeze", the station stops every robot itself. A stop does not
      wait for the agent, and works when the agent is down.
-  3. The text goes to the agent as the message "Voice: <text>", through the wake hook of the OpenClaw Gateway. The
-     agent handles it as a chat message of the person (agent/AGENTS.md), and answers in the chat.
+  3. The text goes to the agent as the message "Voice: <text>", in the main session of the agent, like a message of
+     the Chat tab (chat.py). The agent handles it as a chat message of the person (agent/AGENTS.md). Its answer
+     shows in the Chat tab.
 """
 import re
 import shlex
@@ -16,11 +17,10 @@ from collections import deque
 
 from robomap import wire
 from robomap.station import settings as config
+from robomap.station.chat import ChatRefused
 from robomap.station.ssh import finish, show_lines
 
 STOP_WORD = re.compile(r"\b(stop|halt|freeze)\b", re.IGNORECASE)    # the same words as the stop rule of agent/AGENTS.md
-NO_TOKEN = ("The station has no CLAW_HOOK_TOKEN, so it cannot give the text to the agent. "
-            "Start the station with agent/start.sh.")
 
 
 class SpeechError(Exception):
@@ -103,26 +103,18 @@ class Voice:
     def __init__(self, transcriber, fleet, tell):
         self.transcriber = transcriber      # transcribe(audio) -> text
         self.fleet = fleet
-        self.tell = tell                    # tell(text) gives the agent one message; raises OSError. None: no Gateway
+        self.tell = tell                    # tell(text) queues the text for the agent (Chat.voice); raises ChatRefused
 
     def command(self, audio: bytes) -> dict:
-        """What the station heard and did. With "error", the agent did not get the text. Raises SpeechError."""
+        """What the station heard and did. With "error", the agent does not get the text. Raises SpeechError."""
         text = " ".join(self.transcriber.transcribe(audio).split())
         if not text:
             return {"text": "", "stopped": False, "sent": False}
-        self.fleet.journal.add("voice", text=text)
         stopped = bool(STOP_WORD.search(text))
         if stopped:
             self.fleet.stop("all")
-        heard, message, failure = {"text": text, "stopped": stopped}, f"Voice: {text}", NO_TOKEN
-        if self.tell is not None:
-            try:
-                self.tell(message)
-                failure = None
-            except OSError as error:
-                failure = f"the OpenClaw Gateway did not take the text: {error}"
-        if failure:
-            self.fleet.journal.add("wake", text=message, error=failure)
-            return {**heard, "sent": False, "error": failure}
-        self.fleet.journal.add("wake", text=message)
-        return {**heard, "sent": True}
+        try:
+            self.tell(text)
+        except ChatRefused as refusal:
+            return {"text": text, "stopped": stopped, "sent": False, "error": str(refusal)}
+        return {"text": text, "stopped": stopped, "sent": True}

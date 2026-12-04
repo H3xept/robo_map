@@ -131,6 +131,7 @@ details li + li{margin-top:4px}
 .msg.agent{align-self:flex-start;background:var(--enamel-2);border-bottom-left-radius:2px}
 .msg.agent.quiet{color:var(--paint-muted);font-style:italic}
 .msg.station{align-self:stretch;max-width:none;border-radius:3px;background:#3A2B29;border-left:4px solid var(--lamp-lost);color:#FFD2CC;font-size:13px}
+.msg.report{align-self:center;max-width:94%;border-radius:3px;background:transparent;border:1px dashed var(--enamel-line);color:var(--paint-muted);font-size:13px}
 .steps{align-self:flex-end;max-width:88%;list-style:none;margin:-4px 0 0;padding:2px 0 2px 10px;border-left:2px solid var(--enamel-line);font:12px/1.55 var(--mono);color:var(--paint-muted)}
 .steps li::before{content:"› ";color:var(--tape)}
 .steps .bad{color:#FFB4AC}
@@ -392,7 +393,7 @@ async function sendSpeech(audio, ms) {
       alertSet('voice', 'The station heard no words. Speak again.', 'warn');
     } else {
       const said = [`Heard: “${heard.text}”.`, heard.stopped ? 'The station stopped every robot.' : '',
-                    heard.sent ? 'The agent has it; its answer is in the chat.' : `The agent did not get it: ${heard.error}`];
+                    heard.sent ? 'The agent has it; its answer comes in the Chat tab.' : `The agent did not get it: ${heard.error}`];
       alertSet('voice', said.filter(Boolean).join(' '), heard.sent ? 'info' : 'err');
       if (heard.sent) talk.timer = setTimeout(() => alertSet('voice', ''), 10000);
     }
@@ -832,6 +833,8 @@ function toolText(tool, a) {
 function describe(e) {
   switch (e.kind) {
     case 'said':
+      if (e.via === 'voice') return {route: 'person → agent', text: e.text, dir: 'in', badge: ['voice', '']};
+      if (e.via === 'report') return {route: 'station → agent', text: e.text};
       if (e.who === 'person') return {route: 'person → agent', text: e.text, dir: 'in'};
       if (e.who === 'agent') return {route: 'agent → person', text: e.text || 'answered without text'};
       return {route: 'station → person', text: e.text, badge: ['error', 'bad']};
@@ -847,11 +850,6 @@ function describe(e) {
     case 'task':
       return {route: `${e.robot} → station`, text: `task ${e.task} (${e.command} ${e.target}) ${e.state}${e.note ? `: ${e.note}` : ''}`,
               badge: [e.state, e.state === 'failed' ? 'bad' : e.state === 'done' ? 'ok' : '']};
-    case 'voice':
-      return {route: 'person → station', text: `voice: “${e.text}”`, dir: 'in'};
-    case 'wake':
-      return {route: 'station → agent', text: e.error ? `${e.text} · not sent: ${e.error}` : e.text,
-              badge: e.error ? ['not sent', 'bad'] : null};
     default:
       return {route: e.kind, text: JSON.stringify(e)};
   }
@@ -876,11 +874,12 @@ function onLogged(event) {
 let chatOn = false, chatKnown = false, sending = false;
 const ASKS = ['Where is everyone?', 'Wave the arm', 'What can the robots do?'];
 
-// The person message that waits for its answer, or null. It comes from the log, so every open page shows it.
+// The message that waits for the answer of the agent, or null. It comes from the log, so every open page shows it.
+const asksAgent = e => e.who === 'person' || e.via === 'report';
 function waiting() {
   for (let i = logEvents.length - 1; i >= 0; i--) {
     const e = logEvents[i];
-    if (e.kind === 'said') return e.who === 'person' ? e : null;
+    if (e.kind === 'said') return asksAgent(e) ? e : null;
   }
   return null;
 }
@@ -893,11 +892,12 @@ function drawChat(jump) {
   for (const e of logEvents) {
     if (e.kind === 'said') {
       const quiet = e.who === 'agent' && !e.text;
-      const msg = element('li', `msg ${e.who}${quiet ? ' quiet' : ''}`, quiet ? 'The agent answered without text.' : null);
+      const msg = element('li', `msg ${e.via === 'report' ? 'report' : e.who}${quiet ? ' quiet' : ''}`,
+                          quiet ? 'The agent answered without text.' : null);
       if (!quiet) richText(e.text, msg);
-      element('time', '', clockText(e.t), msg);
+      element('time', '', clockText(e.t) + (e.via === 'voice' ? ' · spoken' : ''), msg);
       items.push(msg);
-      steps = e.who === 'person' ? element('li', 'steps') : null;      // what the agent did for this message
+      steps = asksAgent(e) ? element('li', 'steps') : null;      // what the agent did for this message
       if (steps) items.push(steps);
     } else if (steps && (e.kind === 'tool' || e.kind === 'refused')) {
       element('div', e.kind === 'refused' ? 'bad' : '', describe(e).text, steps).title = clockText(e.t);
@@ -954,8 +954,7 @@ async function send(text) {
     const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                                 body: JSON.stringify({text})});
     const body = await response.json().catch(() => ({}));
-    // 502: the log already has the message and the reason from the station. Other errors: the station kept nothing.
-    if (!response.ok && response.status !== 502) {
+    if (!response.ok) {          // the station kept nothing: the message stays in the field
       if (!$('say-text').value) $('say-text').value = text;
       chatNote(body.error || `The station answered ${response.status}.`);
     }
@@ -981,11 +980,11 @@ $('say-text').addEventListener('keydown', event => {
 let logFilter = 'all', laneWindow = 600000;
 const FILTERS = {
   all: () => true,
-  received: e => ['tool', 'refused', 'button', 'voice'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
+  received: e => ['tool', 'refused', 'button'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
   robots: e => e.kind === 'command' || e.kind === 'task',
 };
-const LANES = {said: 'chat', voice: 'voice', tool: 'agent', refused: 'agent', wake: 'agent', button: 'dashboard'};
-const laneOf = e => e.robot || LANES[e.kind];
+const LANES = {said: 'chat', tool: 'agent', refused: 'agent', button: 'dashboard'};
+const laneOf = e => e.robot || (e.via === 'voice' ? 'voice' : LANES[e.kind]);
 
 function segment(attribute, apply) {
   const buttons = [...document.querySelectorAll(`[${attribute}]`)];
@@ -1012,7 +1011,7 @@ function markColour(info) {
 function drawLanes() {
   const lanes = $('lanes');
   const W = Math.max(200, lanes.clientWidth || lanes.parentElement.clientWidth);
-  const voice = !$('talk').hidden || logEvents.some(e => e.kind === 'voice');       // a lane only when the station hears
+  const voice = !$('talk').hidden || logEvents.some(e => e.via === 'voice');       // a lane only when the station hears
   const names = ['chat', ...(voice ? ['voice'] : []), 'agent', 'dashboard',
                  ...new Set([...robotNames, ...logEvents.map(e => e.robot).filter(Boolean)])];
   const LABEL = 76, ROW = 22, TOP = 4, x1 = W - 6;

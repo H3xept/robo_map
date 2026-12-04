@@ -47,9 +47,11 @@ The dashboard has two views. `/` is the map from above. `/venue3d` is the 3D vie
 The panel of the map view has three tabs:
 
 - **Fleet**: the people, the robots and the cameras.
-- **Chat**: a chat with the OpenClaw agent. Under each message, the chat lists the tool calls of the agent. The chat
-  works only when `agent/start.sh` started the station. The OpenClaw Control UI at http://127.0.0.1:18789/ is a
-  second way to chat; the dashboard chat keeps its own conversation.
+- **Chat**: the conversation with the OpenClaw agent: the typed messages, the voice commands and the reports of the
+  station, with the answers. Under each message, the chat lists the tool calls of the agent. The chat works only
+  when `agent/start.sh` started the station. The chat is the main session of the agent, the Home chat of the
+  OpenClaw Control UI at http://127.0.0.1:18789/. A message typed in the Control UI reaches the agent, but the
+  dashboard does not show it.
 - **Log**: the events of this run, newest first. The log shows the messages to the agent, its tool calls, STOP and
   Release, the commands to the robots and the ends of the tasks. The timeline above the list has one lane per
   sender and one per robot. The log restarts with the station.
@@ -147,10 +149,10 @@ joint faster than `TOP_DEG_S` in `arm_sidecar.py`, and it keeps each joint insid
 ## Voice commands
 
 A person holds **Hold to talk** on the dashboard (or the T key), speaks, and lets go. The station turns the
-speech into text with Parakeet on the Mac, and gives the text to the agent. The agent answers in the chat.
+speech into text with Parakeet on the Mac, and gives the text to the agent. The answer shows in the Chat tab.
 
 1. Add `[voice]` to `station.toml` (see `station.example.toml`). The defaults run Parakeet with `uv`.
-2. Start with `agent/start.sh`. It gives the station the hook token (`CLAW_HOOK_TOKEN`) for the Gateway.
+2. Start with `agent/start.sh`. It gives the station the Gateway token (`OPENCLAW_GATEWAY_TOKEN`).
 3. Wait for the station log line `voice commands: ready`. The first start downloads the model (2.4 GB). Later
    starts take about 5 s.
 4. Press Talk once. The browser asks for the microphone. Allow it.
@@ -159,8 +161,8 @@ What the station does with the text:
 
 - A text with the word "stop", "halt" or "freeze" stops every robot at once, before the agent reads the text. This
   stop is the same as the agent tool `stop`: it does not press the STOP button of the dashboard.
-- The station gives the text to the agent as the message `Voice: <text>`, through the wake hook of the Gateway.
-  The answer of the agent is in the chat at http://127.0.0.1:18789/.
+- The station gives the text to the agent as the message `Voice: <text>`, in the same conversation as the Chat tab.
+  The Chat tab shows the text with the mark "spoken", and the answer of the agent.
 - The dashboard shows the text that the station heard, and whether the agent got it.
 
 Without a microphone, send a recording:
@@ -258,6 +260,6 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | Inbox answers 401 | Missing or wrong token | Use the token of `[inbox]` in `station.toml`. |
 | The agent says that it has no tools | The Gateway has the old tools address | Start with `agent/start.sh`: it sets the address at each start. |
 | No Talk button on the dashboard | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
-| "The agent did not get it: The station has no CLAW_HOOK_TOKEN" | The station did not start through `agent/start.sh` | Start with `agent/start.sh`. A stop word still stops the robots without the agent. |
+| "The agent did not get it: The chat needs the OpenClaw agent" | The station did not start through `agent/start.sh` | Start with `agent/start.sh`. A stop word still stops the robots without the agent. |
 | "the speech service did not start" | `uv` or `ffmpeg` is missing, or the model download failed | Read the `[voice]` lines of the station log. |
 | `/venue3d` says that the files are missing | `data/venue3d/` does not exist | See "The 3D view". |

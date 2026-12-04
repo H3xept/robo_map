@@ -10,7 +10,7 @@ from robomap.station.arm import Arm
 from robomap.station.chat import Chat
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
-from robomap.station.voice import NO_TOKEN, SpeechError, Transcriber, Voice
+from robomap.station.voice import SpeechError, Transcriber, Voice
 from tests.test_station import call, free_port
 
 # A speech service that speaks the protocol of robomap/voice/transcriber.py without Parakeet: the text is the
@@ -53,23 +53,12 @@ class VoiceTest(unittest.TestCase):
     def test_stop_word_stops_the_robots_before_the_agent_reads_the_text(self):
         heard = Voice(Heard("  Halt   the arm. "), self.fleet, self.tell).command(b"audio")
         self.assertEqual(heard, {"text": "Halt the arm.", "stopped": True, "sent": True})
-        self.assertEqual(self.told, [("Voice: Halt the arm.", "stopped")])
+        self.assertEqual(self.told, [("Halt the arm.", "stopped")])
 
     def test_command_goes_to_the_agent_and_moves_no_robot(self):
         heard = Voice(Heard("Wave with the arm three times."), self.fleet, self.tell).command(b"audio")
         self.assertEqual(heard, {"text": "Wave with the arm three times.", "stopped": False, "sent": True})
-        self.assertEqual(self.told, [("Voice: Wave with the arm three times.", "running")])
-
-    def test_journal_shows_the_voice_command_the_stop_and_the_text_the_agent_did_not_get(self):
-        def gateway_down(text: str) -> None:
-            raise ConnectionRefusedError("connection refused")
-
-        Voice(Heard("Stop!"), self.fleet, gateway_down).command(b"audio")
-        events = self.fleet.journal.events()
-        heard = next(k for k, e in enumerate(events) if e["kind"] == "voice")
-        self.assertEqual([(e["kind"], e.get("text") or e.get("state") or e.get("command")) for e in events[heard:]],
-                         [("voice", "Stop!"), ("command", "stop"), ("task", "stopped"), ("wake", "Voice: Stop!")])
-        self.assertIn("connection refused", events[-1]["error"])
+        self.assertEqual(self.told, [("Wave with the arm three times.", "running")])
 
     def test_a_word_that_contains_stop_is_not_a_stop(self):
         heard = Voice(Heard("Show the nonstop tour"), self.fleet, self.tell).command(b"audio")
@@ -80,17 +69,14 @@ class VoiceTest(unittest.TestCase):
         heard = Voice(Heard(""), self.fleet, self.tell).command(b"audio")
         self.assertEqual((heard, self.told), ({"text": "", "stopped": False, "sent": False}, []))
 
-    def test_stop_word_works_without_the_agent(self):
-        def gateway_down(text: str) -> None:
-            raise ConnectionRefusedError("connection refused")
-
-        for tell, reason in ((gateway_down, "did not take the text: connection refused"), (None, NO_TOKEN)):
-            with self.subTest(reason=reason):
-                self.setUp()
-                heard = Voice(Heard("Freeze!"), self.fleet, tell).command(b"audio")
-                self.assertEqual((heard["stopped"], heard["sent"]), (True, False))
-                self.assertIn(reason, heard["error"])
-                self.assertEqual(self.fleet.tasks[self.task].state, "stopped")
+    def test_stop_word_works_without_the_agent_and_the_chat_shows_why_the_agent_did_not_get_it(self):
+        chat = Chat("http://127.0.0.1:9", None, self.fleet.journal)
+        heard = Voice(Heard("Freeze!"), self.fleet, chat.voice).command(b"audio")
+        self.assertEqual((heard["stopped"], heard["sent"]), (True, False))
+        self.assertIn("agent/start.sh", heard["error"])
+        self.assertEqual(self.fleet.tasks[self.task].state, "stopped")
+        said = [(e["who"], e.get("via"), e["text"]) for e in self.fleet.journal.events() if e["kind"] == "said"]
+        self.assertEqual(said, [("person", "voice", "Freeze!"), ("station", None, heard["error"])])
 
 
 class TranscriberTest(unittest.TestCase):
@@ -138,7 +124,7 @@ class SpeechServerTest(unittest.TestCase):
         self.start(Voice(Heard("Where is everyone?"), Fleet(Tracker(), []), told.append))
         status, heard = call(self.port, "/api/speech", b"webm", {"Content-Type": "audio/webm;codecs=opus"})
         self.assertEqual((status, heard), (200, {"text": "Where is everyone?", "stopped": False, "sent": True}))
-        self.assertEqual(told, ["Voice: Where is everyone?"])
+        self.assertEqual(told, ["Where is everyone?"])
         self.assertTrue(call(self.port, "/api/state")[1]["voice"])
 
     def test_speech_is_refused_from_a_form_a_foreign_host_and_the_network_inbox(self):
@@ -150,11 +136,9 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(call(self.inbox, "/api/speech", b"wave", inbox)[0], 404)
         self.assertEqual(told, [])
 
-    def test_gateway_down_answers_502_with_the_text(self):
-        def gateway_down(text: str) -> None:
-            raise ConnectionRefusedError("connection refused")
-
-        self.start(Voice(Heard("wave"), Fleet(Tracker(), []), gateway_down))
+    def test_without_the_agent_the_answer_is_502_with_the_text(self):
+        fleet = Fleet(Tracker(), [])
+        self.start(Voice(Heard("wave"), fleet, Chat("http://127.0.0.1:9", None, fleet.journal).voice))
         status, heard = call(self.port, "/api/speech", b"wav", {"Content-Type": "audio/wav"})
         self.assertEqual((status, heard["text"], heard["sent"]), (502, "wave", False))
 
