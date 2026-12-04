@@ -1,0 +1,220 @@
+# Runbook
+
+How to run each part. [architecture.md](architecture.md) explains what the parts do.
+
+## What you need
+
+| Thing | Needed for |
+|---|---|
+| Mac with Python 3.11 or newer | The station. It uses the standard library only: no install step. |
+| ssh key of the Mac on the Halo | Live positions and replay. Check: `ssh pablo@192.168.117.117 true` |
+| The map on the Halo (`~/venue-loc/m1/out/model`, `out/floor.json`) | Live positions and replay |
+| Docker Desktop and `OPENROUTER_API_KEY` | The agent |
+| `uv` | The map tools on the Mac (`splat_clean.py`, `fal_*.py`), and `uvx ruff` |
+
+## Settings
+
+Copy `station.example.toml` to `station.toml` and change it. Git ignores `station.toml`. Without the file, the
+station uses one MaixCAM2 on the USB cable and the Halo at `pablo@192.168.117.117`.
+
+Each `[[camera]]` gets its own locate service on the Halo. Camera kinds:
+
+- `maixcam-usb`: the board is on the USB cable of the Mac. The station copies the camera program to the board
+  and starts it.
+- `push`: the device sends its pictures to the inbox of the station. You start the program on the device.
+
+## Start
+
+```
+python3 -m robomap.station                 # the station; opens the dashboard at http://127.0.0.1:8780/
+agent/start.sh                             # the station and the agent; the chat is at http://127.0.0.1:18789/
+```
+
+`agent/start.sh` gives its options to the station. Ctrl-C stops everything: the camera programs, the locate
+services on the Halo and the Gateway.
+
+Without hardware:
+
+```
+python3 -m robomap.station --playback venue/sample-session --loop
+agent/start.sh --playback venue/sample-session --loop
+```
+
+The dashboard has two views. `/` is the map from above. `/venue3d` is the 3D view; it needs the files of
+"The 3D view" below.
+
+## MaixCAM2 on the USB cable
+
+1. Connect the board to the Mac. The board gets the address `10.15.125.1`.
+2. Start the station. It logs "camera maixcam: map loaded on the Halo" when the locate service is ready.
+
+The password of the board is `sipeed`. Set `MAIXCAM_PASSWORD` in the shell when the owner changed it.
+
+## MaixCAM2 on a power bank (WiFi)
+
+The board and the Mac must be on the same network, and the board must reach port 8781 of the Mac.
+
+1. In `station.toml`: add a `[[camera]]` with `kind = "push"` (for example `name = "maixcam-wifi"`) and an
+   `[inbox]` section with a token (`openssl rand -hex 24`).
+2. Start the station. It logs the inbox address.
+3. Copy the camera program to the board and start it. `nohup` keeps the program alive after ssh closes:
+
+   ```
+   scp robomap/devices/maixcam_stream.py root@<board>:/root/
+   ssh root@<board> 'nohup python3 -u /root/maixcam_stream.py \
+     --post "http://<Mac address>:8781/api/picture?camera=maixcam-wifi" --token <token> \
+     > /root/stream.log 2>&1 &'
+   ```
+
+4. To stop it: `ssh root@<board> pkill -f maixcam_stream.py`.
+
+The program drops a picture that the station does not take. It tries again with the next picture, so it
+survives a station restart. This way is not yet tested on the board: the board was not reachable when it was
+written. The inbox side has unit tests.
+
+Any other device can be a push camera. It sends one JPEG per request:
+
+```
+curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: image/jpeg" \
+  --data-binary @picture.jpg "http://<Mac address>:8781/api/picture?camera=<name>"
+```
+
+The inbox answers 202 when it took the picture, 401 for a missing or wrong token, 404 for a camera name
+that `station.toml` does not have, and 415 for another content type. With `&wait=1` the request waits for the
+position and returns it.
+
+## The shoulder robot (Orange Pi)
+
+The shoulder robot is a camera on a gimbal (yaw and pitch) that a person wears. Its program on the Orange Pi
+(`robot-control-gui.service`) serves a dashboard on port 8765 of the Pi loopback.
+
+1. In `station.toml`: add a push `[[camera]]` for its camera and a `[shoulder]` section with the ssh address of
+   the Pi and the name of that camera.
+2. Start the camera sender on the Pi. It needs OpenCV (`sudo apt install python3-opencv`):
+
+   ```
+   scp robomap/devices/camera_push.py orangepi@<Pi>:
+   ssh orangepi@<Pi> 'nohup python3 -u camera_push.py --device 0 \
+     --post "http://<Mac address>:8781/api/picture?camera=shoulder-camera" --token <token> \
+     > camera_push.log 2>&1 &'
+   ```
+
+   Only one program can open a camera. When the tracking program of the robot holds the camera, the sender
+   fails at the start with "cannot open the camera". This is not yet tested on the Pi.
+3. The station opens an ssh tunnel to the Pi and reads `GET /gimbal/tracking/state`. The dashboard shows the
+   robot at the position of its camera, with the tracking state.
+
+The station sends no command to this robot.
+
+## The robot arm
+
+Add the `[arm]` section to `station.toml`. The station then runs `robomap/devices/arm_sidecar.py` on the arm
+computer over ssh. The agent can make the arm wave ("wave" in the chat).
+
+The wave is a motion that a person recorded on the teleoperation rig of the Halo:
+`robomap/station/motions/wave.json`. The arm plays it from its own rest pose. Each joint moves by the change that
+the recording shows. Joints that stand still in the recording stay off, and the gripper never moves.
+
+Stand next to the arm, with its power switch in reach, each time the arm can move. STOP on the dashboard takes the
+arm back to its rest pose, then the motors switch off. The sidecar does the same when the station is silent for 2 s.
+When a motor goes off or a joint does not follow its target, all motors switch off at once. A raised arm then falls.
+
+### Record a new wave
+
+The rig is the reBot Arm 102 leader on `/dev/ttyUSB0` of the Halo. Through Roborun it drives a second B601-DM, the
+follower, on `can0` of the Halo. The follower has the same motors and the same zero as the robot arm.
+
+1. On the Halo, start the leader run: `~/.config/roborun/leader/run.sh`. The follower now follows the leader.
+2. Put the leader in the rest pose.
+3. On the Mac: `python3 -m robomap.station.motion wave --seconds 12`. The Mac counts down aloud.
+4. Raise the arm, wave, and bring it back to the rest pose before the take ends. Ctrl-C ends the take early.
+5. The tool prints the range and the top speed of each joint. Answer `y` to keep the take, then restart the station.
+
+The tool only listens to `can0`. Every take also goes to `data/motions/`. The sidecar refuses a wave that turns a
+joint faster than `TOP_DEG_S` in `arm_sidecar.py`, and it keeps each joint inside `LIMITS_DEG`.
+
+## Record and play back
+
+```
+python3 -m robomap.station --record                     # writes data/sessions/<time>/ with every picture
+python3 -m robomap.station --playback data/sessions/<time> [--speed 2] [--loop]
+```
+
+To put a session in git, copy only `venue.json` and `answers.jsonl`. `venue/sample-session/` is such a copy.
+
+## Acceptance test (replay)
+
+The replay sends recorded pictures through the live path and compares the result with the batch result of the
+same pictures (`pipeline locate`, kept on the Halo as `out/fixes-walk-b_frames_maixcam.csv`).
+
+```
+python3 -m robomap.station --no-browser --replay walk-b/frames/maixcam
+python3 -m robomap.station --no-browser --replay walk-b/frames/maixcam --replay-cameras 3 --step 8
+```
+
+The pictures are in `data/walk-b/frames/maixcam` on the Mac. The report goes to `data/out/replay-<camera>.txt`.
+
+- Test 1 passes when at least 85% of the pictures get a live fix, and at least 90% of the live positions are
+  within 0.3 m of the batch position.
+- Test 2 passes when the median time of the locate service is at most 2 s per picture, and the median time from
+  picture to position is at most 3 s.
+
+`--replay-cameras 3` runs three cameras at once, each with its own locate service. It shows the rate with
+several cameras.
+
+## Unit tests and lint
+
+```
+python3 -m unittest discover -s tests -t .
+uvx ruff check robomap tests
+```
+
+The tests need no hardware and no network.
+
+## The Halo
+
+- Data root: `~/venue-loc/m1`. The map is `out/model` (COLMAP) with `out/floor.json`. Never write `out/model` by
+  hand: the map tools make it.
+- Python environment: `~/venue-loc/.venv` (pycolmap, numpy, OpenCV).
+- Code: the station copies `robomap/` to `~/venue-loc/app` at each start. Do not edit there.
+- State of each locate service: `~/venue-loc/live/<camera>.json` (the focal lengths that it learned) and
+  `<camera>.pid`. A service that finds a live process in its pid file ends that process first.
+- Focal lengths of the old live map are in `~/venue-loc/live/cameras.json`. A new service learns its focal
+  length again in the first pictures. To keep the old value, copy the entry of the camera to
+  `~/venue-loc/live/<camera>.json`.
+
+## Build a map
+
+Run these by hand, in this order. Each tool explains its options at the top of its file.
+
+1. Record walk A (the map walk) as video. Extract frames on the Mac: `robomap/mapping/frames.sh walk-a 2`.
+   Copy `data/walk-a/frames` to `~/venue-loc/m1/walk-a/frames` on the Halo.
+2. On the Halo, in `~/venue-loc/app` with the environment active:
+   `python -m robomap.mapping.pipeline map --root ~/venue-loc/m1 --frames walk-a/frames/<loop>`.
+   For a large venue, `robomap/mapping/fal_remap.py` builds the map on a rented GPU instead.
+3. When the walk has breaks (the camera pans along a blank wall): `python -m robomap.mapping.stitch --root ~/venue-loc/m1`.
+4. Fit the map to the floor plan and the taped points:
+   `python -m robomap.mapping.pipeline floor --root ~/venue-loc/m1 --fps 2 ...`. This writes `out/floor.json`.
+   Keep a copy in `venue/floor.json`.
+5. Check with a second walk: `pipeline locate` then `pipeline report`.
+6. A walk with the MaixCAM2: `robomap/devices/maixcam_record.sh walk-b`.
+
+## The 3D view
+
+1. Train the splat on fal.ai: `uv run --python 3.10 robomap/mapping/fal_splat.py` (needs `FAL_KEY` in `.env`).
+   The result goes to `data/splat/<run>/`.
+2. Build the files of the view: `uv run robomap/mapping/splat_clean.py`. They go to `data/venue3d/` (62 MB).
+3. Open `http://127.0.0.1:8780/venue3d`. The page loads three.js and Spark from a CDN, so the browser needs the
+   internet.
+
+## When something fails
+
+| You see | Cause | Do this |
+|---|---|---|
+| Camera state `loading` for more than 20 s | The locate service did not start on the Halo | Read the `[halo <camera>]` lines of the station log. Check ssh to the Halo. |
+| Camera state `lost` | The link to the Halo or to the camera broke | The station tries again by itself. Check the cable or the WiFi. |
+| Camera `ready`, no dot | No picture has a fix: the camera sees a place that the map does not have | Point the camera at the room, not at a wall or the floor. |
+| The dot is grey | The newest position is older than 5 s | The same causes as the two rows above. |
+| Inbox answers 401 | Missing or wrong token | Use the token of `[inbox]` in `station.toml`. |
+| The agent says that it has no tools | The Gateway has the old tools address | Start with `agent/start.sh`: it sets the address at each start. |
+| `/venue3d` says that the files are missing | `data/venue3d/` does not exist | See "The 3D view". |

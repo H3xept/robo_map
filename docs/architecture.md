@@ -1,0 +1,137 @@
+# Architecture
+
+robo_map answers one question: where is each camera, and so each person or robot that carries it, on the floor
+plan of the venue? A dashboard shows the answer, and an OpenClaw agent reads it and commands the robots.
+
+## The parts
+
+```mermaid
+flowchart LR
+  subgraph Devices
+    usb["MaixCAM2 on USB<br/>maixcam_stream.py"]
+    wifi["MaixCAM2 on WiFi<br/>maixcam_stream.py --post"]
+    pi["Shoulder robot<br/>Orange Pi, camera on a gimbal"]
+    arm["Robot arm<br/>arm_sidecar.py"]
+  end
+  subgraph Mac["Mac: the station (python3 -m robomap.station)"]
+    inbox["inbox :8781<br/>POST /api/picture + token"]
+    tracker["tracker<br/>newest picture, 60 s of answers"]
+    fleet["fleet<br/>robots, tasks, STOP"]
+    http["server :8780, loopback<br/>dashboard, /api, /mcp"]
+  end
+  subgraph Halo["Halo (AMD, Linux)"]
+    loc1["locate service<br/>camera 1"]
+    loc2["locate service<br/>camera 2"]
+    map[("map: COLMAP model<br/>+ floor.json")]
+  end
+  usb -- "pictures, ssh" --> tracker
+  wifi -- "pictures, HTTP" --> inbox --> tracker
+  pi -- "pictures, HTTP" --> inbox
+  tracker <-- "picture / answer, ssh" --> loc1
+  tracker <-- "picture / answer, ssh" --> loc2
+  map --- loc1
+  map --- loc2
+  tracker --> fleet --> http
+  pi -. "tracking state, ssh tunnel" .-> fleet
+  fleet <-- "commands / reports, ssh" --> arm
+  http --> browser["Dashboard<br/>2D map and 3D view"]
+  http <-- "MCP tools" --> agent["OpenClaw agent<br/>Docker"]
+```
+
+| Part | Runs on | Code | Job |
+|---|---|---|---|
+| Station | Mac | `robomap/station/` | One process. Takes pictures, asks the locate services, keeps the positions, serves the dashboard and the agent tools, talks to the robots. Python standard library only. |
+| Locate service | Halo | `robomap/locator/` | Finds the position of one picture in the map. One process per camera. |
+| Map tools | Halo, Mac, fal.ai | `robomap/mapping/` | Build the map from a walk video, fit it to the floor plan, train the splat for the 3D view. Run by hand. |
+| Device programs | MaixCAM2, Orange Pi, arm computer | `robomap/devices/` | Send pictures; move the arm. Each program is one file. |
+| Agent | Docker on the Mac | `agent/` | OpenClaw Gateway with one chat agent. The agent calls the station tools. |
+
+## From a picture to a dot
+
+1. A camera takes a picture (1280 x 720 JPEG, 2 per second).
+2. The picture reaches the station. A MaixCAM2 on the USB cable writes it to the ssh session that the station
+   opened. Every other device sends it to the inbox with HTTP POST and the inbox token.
+3. The tracker keeps only the newest picture of each camera. A picture that still waits when the next one comes
+   is dropped. So a slow locator makes the position less frequent, and never late.
+4. The link of that camera (`station/locator.py`) sends the picture to its locate service over ssh. The message
+   format is in `robomap/wire.py`: a 4-byte length, a JSON header, then the JPEG bytes.
+5. The locate service extracts SIFT features, matches them against the map frames near the last fix of that
+   camera, and solves the camera pose (`locator/localize.py`). `floor.json` turns the pose into plan metres and a
+   heading. The answer has `fix` = true when the pose has at least 30 inliers.
+6. The tracker keeps the answers of the last 60 s and the newest fix of each camera. It sends each answer to the
+   dashboard pages as a server-sent event.
+
+A position is "old" when its picture is more than 5 s old. The dashboard then draws the dot grey, and the agent
+says the age.
+
+### Why one locate service per camera
+
+A locate service handles one picture at a time. With one service for all cameras, each camera would wait for
+the pictures of the others. With one service each, the cameras do not wait for each other. A service also keeps
+state per camera: the last fix (to search near it) and the focal length that it learned.
+
+The services share the processor of the Halo, so they slow each other down. Measured with the replay of walk B
+(1280 x 720 pictures, median time of the locate service per picture):
+
+| Cameras at the same time | Time per picture | A position per camera every |
+|---|---|---|
+| 1 | 0.98 s | 1.0 s |
+| 3 | 1.6 s | 1.7 s |
+
+One shared service would give 3 cameras a position every 2.9 s (3 x 0.98 s).
+
+Each service has a name (`--instance`, the camera name). Its memory copy of the map (`/dev/shm/venue-live-<name>`),
+its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry that name.
+
+## People and robots
+
+- A camera that no robot carries shows as a **person** with the camera name.
+- The **shoulder robot** names its camera in `station.toml` (`[shoulder] camera`). The position of that camera
+  is the position of the robot. The station also reads the tracking state of the robot from its own dashboard,
+  through an ssh tunnel (`station/shoulder.py`). The station sends no command to this robot.
+- The **robot arm** stands in one place and has no position. The station runs `devices/arm_sidecar.py` on the
+  arm computer over ssh. The sidecar holds the safety rules of the motors and ends a wave when the station is
+  silent for 2 s.
+
+`station/agent_tools.py` holds this state (the fleet). The dashboard reads it at `GET /api/state`. The agent
+reads the same state with the tool `get_state`, and commands with `wave`, `wait` and `stop`.
+
+STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
+refuses every command.
+
+## Network rules
+
+- The server on port 8780 binds the loopback of the Mac only. It checks the `Host` header, and takes a command
+  only as `application/json`. So a web page of another site cannot reach it.
+- The inbox on port 8781 starts only when `station.toml` has a camera of the kind `push`. It takes one thing:
+  `POST /api/picture` with the inbox token, for a camera name of `station.toml`.
+- The locate services open no network port. They talk over the ssh session and end with it.
+- The agent container reaches the station tools at `host.docker.internal:8780/mcp`.
+
+## Sessions and playback
+
+`--record` writes a session to `data/sessions/<time>/`: `venue.json`, `answers.jsonl` and the pictures.
+`--playback <session>` gives the recorded answers to the tracker with the recorded timing. The dashboard and the
+agent then work without the Halo and without a camera. `venue/sample-session/` is one session in git (without
+pictures): walk B of the MaixCAM2, located by the Halo.
+
+## Folders
+
+```
+robomap/
+  wire.py            message format between the station and the locate services
+  station/           the station (Mac): __main__, settings, tracker, locator, cameras, recording,
+                     acceptance, agent_tools, arm, motion (records the wave), motions/ (the recorded wave),
+                     shoulder, server, ssh, web/ (the two dashboard pages)
+  locator/           the locate service (Halo): service.py, localize.py
+  mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_splat, splat_clean, frames.sh
+  devices/           programs for the MaixCAM2, the Orange Pi and the arm computer
+agent/               OpenClaw Gateway: start.sh, compose.yml, AGENTS.md; state/ is not in git
+venue/               floor.json (map to plan metres, taped points), plan.json (walls), sample-session/
+data/                walks, frames, map builds, splats, sessions; not in git
+tests/               unit tests; they need no hardware
+docs/                this file, runbook.md, archive/ (old plans), research/ (notes with sources)
+```
+
+The data root on the Halo is `~/venue-loc/m1`. It keeps the name of the first milestone, because the map and the
+image names in its database refer to it.
