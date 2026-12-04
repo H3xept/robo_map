@@ -97,6 +97,7 @@ flowchart LR
 - With several cameras, the camera whose picture waited longest goes next.
 - The page server listens on 127.0.0.1 only, because the Mac sits on the shared venue WiFi.
 - The page gets answers pushed through Server-Sent Events (one long HTTP response), so no polling delay is added.
+- `--record` (added 2026-12-05, after a live walk lost its fix often): the relay also writes every picture that went to the Halo and its answer to `m1/out/live-<camera>-<time>/` (`live-00001.jpg`, … and `answers.csv`). At Ctrl-C it prints the share of pictures with a fix and the longest time without a fix. A recording is about 10 MB per minute, so it is off by default.
 
 **Page** (`m1/tools/live_page.html`). One self-contained HTML file with SVG. It draws the walls and the taped points like `view3d.py`, but flat.
 
