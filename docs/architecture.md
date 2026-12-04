@@ -9,7 +9,7 @@ plan of the venue? A dashboard shows the answer, and an OpenClaw agent reads it 
 flowchart LR
   subgraph Devices
     usb["MaixCAM2 on USB<br/>maixcam_stream.py"]
-    wifi["MaixCAM2 on WiFi<br/>maixcam_stream.py --post"]
+    wifi["MaixCAM2 on the body, WiFi<br/>maixcam_snapshot.py"]
     pi["Shoulder robot<br/>Orange Pi, camera on a gimbal"]
     arm["Robot arm<br/>arm_sidecar.py"]
   end
@@ -26,7 +26,7 @@ flowchart LR
     map[("map: COLMAP model<br/>+ floor.json")]
   end
   usb -- "pictures, ssh" --> tracker
-  wifi -- "pictures, HTTP" --> inbox --> tracker
+  wifi -- "snapshots + gravity, HTTP" --> inbox --> tracker
   pi -- "pictures, HTTP" --> inbox
   tracker <-- "picture / answer, ssh" --> loc1
   tracker <-- "picture / answer, ssh" --> loc2
@@ -53,16 +53,21 @@ flowchart LR
 
 ## From a picture to a dot
 
-1. A camera takes a picture (1280 x 720 JPEG, 2 per second).
+1. A camera takes a picture (1280 x 720 JPEG, 2 per second). A MaixCAM2 on the body sends a snapshot instead: the
+   frame of each interval that its motion sensor found steadiest, with the direction of gravity.
 2. The picture reaches the station. A MaixCAM2 on the USB cable writes it to the ssh session that the station
-   opened. Every other device sends it to the inbox with HTTP POST and the inbox token.
+   opened. Every other device sends it to the inbox with HTTP POST and the inbox token. The header
+   `X-Snapshot-Age-Ms` dates the picture at its capture, and `X-Gravity` carries the gravity.
 3. The tracker keeps only the newest picture of each camera. A picture that still waits when the next one comes
    is dropped. So a slow locator makes the position less frequent, and never late.
-4. The link of that camera (`station/locator.py`) sends the picture to its locate service over ssh. The message
-   format is in `robomap/wire.py`: a 4-byte length, a JSON header, then the JPEG bytes.
+4. The link of that camera (`station/locator.py`) sends the picture to its locate service over ssh, with the
+   gravity and the body mount of the camera (`[camera.mount]`). The message format is in `robomap/wire.py`: a
+   4-byte length, a JSON header, then the JPEG bytes.
 5. The locate service extracts SIFT features, matches them against the map frames near the last fix of that
    camera, and solves the camera pose (`locator/localize.py`). `floor.json` turns the pose into plan metres and a
-   heading. The answer has `fix` = true when the pose has at least 30 inliers.
+   heading. The answer has `fix` = true when the pose has at least 30 inliers. With gravity, the pose must also
+   tilt the camera at most 25° away from it: a false match gives a pose that tilts the camera away. With a mount,
+   `locator/mount.py` moves the position and the heading from the camera to the wearer.
 6. The tracker keeps the answers of the last 60 s and the newest fix of each camera. It sends each answer to the
    dashboard pages as a server-sent event.
 
@@ -171,10 +176,10 @@ robomap/
   wire.py            message format between the station and the locate services
   station/           the station (Mac): __main__, settings, tracker, locator, cameras, recording,
                      acceptance, agent_tools, journal (the event log), chat (to the agent), arm, motion (records
-                     the wave), motions/ (the recorded wave), shoulder, voice, server, ssh, web/ (the two
-                     dashboard pages)
+                     the wave), motions/ (the recorded wave), shoulder, voice, server, ssh, board (installs the
+                     snapshot app), web/ (the two dashboard pages)
   voice/             the speech service (Mac): transcriber.py (Parakeet)
-  locator/           the locate service (Halo): service.py, localize.py
+  locator/           the locate service (Halo): service.py, localize.py, mount.py
   mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_splat, splat_clean, frames.sh
   devices/           programs for the MaixCAM2, the Orange Pi and the arm computer
 agent/               OpenClaw Gateway: start.sh, compose.yml, AGENTS.md; state/ is not in git
