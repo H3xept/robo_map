@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang=en>
+<meta charset=utf-8>
+<title>robo_map · 3D</title>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<style>
+/* robo_map: the venue floor seen from the control console. Same tokens as the Map view (index.html). */
+:root{
+  --enamel:#2C3833; --enamel-2:#35433D; --enamel-line:#46564F;
+  --paint:#E9EDE6; --paint-muted:#A5B3AC;
+  --floor:#C6CBC3; --floor-ink:#222B29;
+  --tape:#F2C100; --estop:#D3261C; --estop-deep:#8E150F;
+  --lamp-ok:#45C27A; --lamp-wait:#F2C100; --lamp-lost:#FF5A4E; --lamp-off:#6E7C76;
+  --old:#858B87;
+  --display:"DIN Condensed","Bahnschrift SemiCondensed","Roboto Condensed","Arial Narrow",sans-serif;
+  --body:"Avenir Next","Avenir","Segoe UI",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --bar:58px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--enamel);color:var(--paint);font:14px/1.45 var(--body);display:flex;flex-direction:column;overflow:hidden}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--tape);outline-offset:3px}
+button{font:inherit;color:inherit;cursor:pointer}
+
+/* ---- top bar: shared with / ---- */
+.bar{height:var(--bar);flex:none;display:flex;align-items:center;gap:18px;padding:0 10px 0 18px;background:var(--enamel);border-bottom:1px solid var(--enamel-line);position:relative;z-index:5}
+.mark{font:28px/1 var(--display);letter-spacing:.01em;color:var(--paint);text-decoration:none;padding-top:5px;white-space:nowrap}
+.mark b{color:var(--tape);font-weight:inherit}
+.views{display:flex;border:1px solid var(--enamel-line);border-radius:6px;overflow:hidden}
+.views a{font:17px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted);text-decoration:none;padding:9px 14px 6px}
+.views a:hover{color:var(--paint);background:var(--enamel-2)}
+.views a[aria-current=page]{background:var(--paint);color:var(--enamel)}
+.mode{font:12px/1.2 var(--mono);color:var(--paint-muted);white-space:nowrap}
+.mode b{font:17px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint);margin-right:6px;position:relative;top:2px}
+.feed{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--paint-muted);white-space:nowrap;margin-left:auto}
+.lamp{width:10px;height:10px;border-radius:50%;flex:none;background:var(--lamp-off);box-shadow:inset 0 -2px 2px #0004}
+.lamp.ok{background:var(--lamp-ok);box-shadow:0 0 8px #45C27A88,inset 0 -2px 2px #0003}
+.lamp.wait{background:var(--lamp-wait);box-shadow:0 0 8px #F2C10077,inset 0 -2px 2px #0003}
+.lamp.lost{background:var(--lamp-lost);box-shadow:0 0 8px #FF5A4E88,inset 0 -2px 2px #0003}
+.estop{display:flex;align-items:center;gap:10px}
+.release{background:transparent;border:2px solid var(--tape);color:var(--tape);border-radius:6px;font:17px/1 var(--display);letter-spacing:.06em;text-transform:uppercase;padding:9px 12px 5px;white-space:nowrap}
+.release:hover{background:var(--tape);color:var(--floor-ink)}
+.stop{display:flex;align-items:center;gap:8px;background:var(--tape);border:0;border-radius:7px;padding:4px 12px 4px 4px;box-shadow:inset 0 -3px 0 #0003}
+.stop .dome{display:grid;place-items:center;height:40px;min-width:92px;padding:5px 14px 0;border-radius:999px;color:#fff;font:25px/1 var(--display);letter-spacing:.12em;
+  background:radial-gradient(ellipse at 50% 28%,#F2594C 0%,var(--estop) 55%,var(--estop-deep) 100%);box-shadow:0 3px 0 var(--estop-deep),0 4px 6px #0005;transition:transform .08s,box-shadow .08s}
+.stop .key{font:11px/1 var(--mono);color:var(--floor-ink)}
+.stop:hover .dome{filter:brightness(1.08)}
+.stop:active .dome,.stop.pressed .dome{transform:translateY(3px);box-shadow:0 0 0 var(--estop-deep),inset 0 3px 6px #0006;background:radial-gradient(ellipse at 50% 70%,var(--estop) 0%,var(--estop-deep) 100%)}
+.hazard{flex:none;display:flex;justify-content:center;align-items:center;padding:7px 12px;background:repeating-linear-gradient(-45deg,var(--tape) 0 18px,var(--floor-ink) 18px 36px);border-bottom:1px solid var(--floor-ink)}
+.hazard span{background:var(--tape);color:var(--floor-ink);font:19px/1 var(--display);letter-spacing:.04em;padding:7px 14px 4px;border-radius:3px;text-align:center}
+.alerts{position:absolute;top:12px;right:12px;left:360px;display:flex;flex-direction:column;align-items:flex-end;gap:8px;z-index:3;pointer-events:none}
+.alert{max-width:560px;background:var(--floor-ink);color:var(--paint);border-left:5px solid var(--lamp-lost);padding:9px 14px;border-radius:4px;box-shadow:0 4px 14px #0003;font-weight:500}
+.alert.warn{border-left-color:var(--tape)}
+
+/* ---- the stage ---- */
+.stage{flex:1;min-height:0;position:relative;background:#14191A;overflow:hidden}
+.stage canvas{position:absolute;inset:0;display:block}
+.notice{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center}
+.notice p{max-width:520px;margin:0;font-size:16px}
+.notice code{font:14px var(--mono);background:var(--enamel-2);padding:2px 6px;border-radius:3px;color:var(--tape);white-space:nowrap}
+.console{position:absolute;left:12px;top:12px;width:320px;max-height:calc(100% - 24px);overflow:auto;background:#2C3833EE;border:1px solid var(--enamel-line);border-radius:8px;padding:12px 14px;z-index:2;display:flex;flex-direction:column;gap:12px}
+.console h1{margin:0;font:22px/1 var(--display);letter-spacing:.06em;text-transform:uppercase}
+.console .meta{font:11px/1.4 var(--mono);color:var(--paint-muted);margin-top:4px}
+.console h2{margin:0 0 6px;font:15px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted)}
+.checks{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;border:0;margin:0;padding:0}
+.checks legend{padding:0;margin-bottom:6px;font:15px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted)}
+.checks label{display:flex;gap:7px;align-items:center;font-size:13px;cursor:pointer}
+.checks input{accent-color:var(--tape);width:15px;height:15px;margin:0}
+.seg{display:flex;border:1px solid var(--enamel-line);border-radius:6px;overflow:hidden}
+.seg button{flex:1;background:transparent;border:0;padding:7px 0 6px;font-size:13px;font-weight:600;color:var(--paint-muted)}
+.seg button[aria-pressed=true]{background:var(--paint);color:var(--enamel)}
+.walkbar{display:flex;flex-direction:column;gap:6px}
+.walkbar input{width:100%;accent-color:var(--tape);margin:0}
+.walkbar div{display:flex;gap:10px;align-items:center}
+.play{background:var(--enamel-2);border:1px solid var(--enamel-line);border-radius:5px;padding:4px 12px;font-size:13px;font-weight:600;min-width:64px}
+.where{font:11px/1.3 var(--mono);color:var(--paint-muted)}
+.status{font-size:13px;color:var(--paint-muted)}
+.status.err{color:#FFB4AC}
+.live{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.live li{display:flex;align-items:center;gap:8px}
+.live .sw{width:11px;height:11px;border-radius:50%;border:1.5px solid #E9EDE6;flex:none}
+.live .num{margin-left:auto;font:12px var(--mono);color:var(--paint-muted)}
+.live .empty{color:var(--paint-muted)}
+.hint{font-size:12px;color:var(--paint-muted);margin:0}
+
+@media (max-width:1000px){.feed span:last-child{display:none}.mode i{display:none}}
+@media (max-width:760px){
+  .bar{gap:10px;padding-left:12px}
+  .mode{display:none}
+  .stop .key{display:none}
+  .console{width:auto;right:12px;max-height:46%}
+  .alerts{left:12px;top:auto;bottom:12px}
+}
+@media (max-width:460px){.views a{padding:9px 9px 6px}.stop .dome{min-width:72px}.release{padding:9px 8px 5px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+
+<header class=bar>
+  <a class=mark href="/" aria-label="robo_map, map view">robo<b>_</b>map</a>
+  <nav class=views aria-label="View"><a href="/">Map</a><a href="/venue3d" aria-current=page>3D</a></nav>
+  <span class=mode id=mode title=""><b>…</b><i></i></span>
+  <span class=feed id=feed><span class=lamp></span><span>Connecting…</span></span>
+  <div class=estop>
+    <button class=release id=release type=button hidden>Release STOP</button>
+    <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop every robot now (Esc)"><span class=dome>STOP</span><span class=key>Esc</span></button>
+  </div>
+</header>
+<div class=hazard id=hazard role=status hidden><span>STOP is pressed. No robot moves until you press Release STOP.</span></div>
+
+<main class=stage id=stage aria-label="3D view of the venue">
+  <div class=console id=console hidden>
+    <div><h1>Venue splat</h1><div class=meta id=meta></div></div>
+    <fieldset class=checks><legend>Show</legend>
+      <label><input id=walls type=checkbox checked> Plan walls</label>
+      <label><input id=points type=checkbox checked> Taped points</label>
+      <label><input id=splat type=checkbox checked> Splat</label>
+      <label><input id=ceiling type=checkbox> Ceiling</label>
+    </fieldset>
+    <div><h2>View</h2><div class=seg role=group aria-label="View">
+      <button id=walk type=button aria-pressed=true>Walk view</button><button id=top type=button aria-pressed=false>From above</button>
+    </div></div>
+    <div class=walkbar id=walkbar>
+      <input id=step type=range min=0 value=0 aria-label="Frame of the recorded walk">
+      <div><button class=play id=play type=button>Play</button><span class=where id=where></span></div>
+    </div>
+    <div class=status id=loading role=status></div>
+    <div><h2>Live positions</h2><ul class=live id=live><li class=empty>Connecting…</li></ul></div>
+    <p class=hint>Drag: turn · right-drag: move · wheel: zoom</p>
+  </div>
+  <div class=notice id=notice hidden><p></p></div>
+  <div class=alerts id=alerts aria-live=polite></div>
+</main>
+
+<script>
+'use strict';
+// ---------------------------------------------------------------------------------------------------------------
+// Shared with index.html: colours, clock, top bar (mode, STOP, Release).
+const PALETTE = ['#1D4FD8', '#C0157A', '#127A3A', '#7340DB', '#00839A', '#8B4A1C'];
+const OLD_COLOUR = '#858B87';
+const OLD_MS = 5000;           // a position from a picture older than this is old (tracker.OLD_MS)
+const TRAIL_MS = 60000;        // the trail (tracker.TRAIL_MS)
+const POLL_MS = 1000;
+const MODES = {live: 'cameras now', replay: 'recorded pictures', playback: 'recorded session'};
+const $ = id => document.getElementById(id);
+
+// Each camera name gets its own colour: the sorted names claim their preferred slot (a hash of the name), so the
+// same cameras get the same colours after a reload, and up to 6 cameras never share one.
+const colourBook = {names: new Set(), map: new Map()};
+function learnNames(names) {
+  let grew = false;
+  for (const name of names) if (name && !colourBook.names.has(name)) { colourBook.names.add(name); grew = true; }
+  if (!grew) return;
+  const used = new Set();
+  colourBook.map.clear();
+  for (const name of [...colourBook.names].sort()) {
+    let hash = 2166136261;
+    for (const ch of name) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
+    let slot = (hash >>> 0) % PALETTE.length;
+    for (let k = 0; k < PALETTE.length && used.has(slot); k++) slot = (slot + 1) % PALETTE.length;
+    used.add(slot);
+    colourBook.map.set(name, PALETTE[slot]);
+  }
+}
+const colourOf = name => colourBook.map.get(name) || OLD_COLOUR;
+
+let clockOffset = 0;           // station clock minus page clock, ms
+const serverNow = () => Date.now() + clockOffset;
+const syncClock = now => { if (typeof now === 'number') clockOffset = now - Date.now(); };
+const ageText = ms => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h`;
+};
+
+function element(tag, className, text, parent) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+const alertsShown = new Map();     // key -> [kind, text]
+function alertSet(key, text, kind = 'err') {
+  if (text) alertsShown.set(key, [kind, text]); else alertsShown.delete(key);
+  $('alerts').replaceChildren(...[...alertsShown.values()].map(([k, t]) => element('div', `alert ${k}`, t)));
+}
+
+function feedShow(kind, text) {
+  const [lamp, label] = $('feed').children;
+  lamp.className = `lamp ${kind}`;
+  label.textContent = text;
+  $('feed').title = text;
+}
+
+function showStop(pressed) {
+  $('hazard').hidden = !pressed;
+  $('release').hidden = !pressed;
+  $('stop').classList.toggle('pressed', pressed);
+  $('stop').firstElementChild.textContent = pressed ? 'STOPPED' : 'STOP';
+  $('stop').setAttribute('aria-pressed', String(pressed));
+}
+
+function showMode(mode) {
+  if (!mode) return;
+  $('mode').firstElementChild.textContent = mode;
+  $('mode').lastElementChild.textContent = MODES[mode] || '';
+  $('mode').title = `Mode: ${mode}${MODES[mode] ? `, ${MODES[mode]}` : ''}`;
+}
+
+async function command(path, verb) {
+  try {
+    const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || `the station answered ${response.status}`);
+    alertSet('command', '');
+    onState(body);
+  } catch (error) {
+    alertSet('command', `${verb} did not reach the station (${error.message}). Press ${verb} again.`);
+  }
+}
+$('stop').onclick = () => command('/api/stop', 'STOP');
+$('release').onclick = () => command('/api/release', 'Release STOP');
+addEventListener('keydown', event => {
+  if (event.key === 'Escape' || (event.key === ' ' && !event.target.closest('button, a, input, summary, select, textarea'))) {
+    event.preventDefault();
+    command('/api/stop', 'STOP');
+  }
+});
+
+let polledAt = 0;
+async function poll() {
+  try {
+    const response = await fetch('/api/state', {cache: 'no-store'});
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    const state = await response.json();
+    polledAt = Date.now();
+    syncClock(state.now);
+    alertSet('poll', '');
+    onState(state);
+  } catch (error) {
+    alertSet('poll', polledAt
+      ? `The station does not answer. The STOP state is from ${ageText(Date.now() - polledAt)} ago.`
+      : 'The station does not answer. Start it with python3 -m robomap.station.');
+  }
+  setTimeout(poll, POLL_MS);
+}
+
+function onState(state) {
+  showStop(!!state.stop_pressed);
+  if (state.mode) showMode(state.mode);
+  learnNames((state.cameras || []).map(c => c.name));
+  carriers.clear();
+  for (const robot of state.robots || []) if (robot.camera) carriers.set(robot.camera, robot.robot);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Live positions from the event stream. The 3D scene (module below) draws `cams` through draw3d.
+const GAP_MS = 5000;          // fixes further apart in time are not joined by the trail: no line through walls
+const cams = new Map();       // camera -> {trail: [{x, y, taken}], lastFix, seq}
+const carriers = new Map();   // camera -> the robot that carries it; its marker shows the name of the robot
+const shownName = camera => carriers.get(camera) || camera;
+let draw3d = null;            // set by the scene once it is built
+
+function apply(a) {
+  if (!a || !a.camera) return;
+  learnNames([a.camera]);
+  let c = cams.get(a.camera);
+  if (!c) cams.set(a.camera, c = {trail: [], lastFix: null, seq: -Infinity});
+  if (a.seq <= c.seq) return;
+  c.seq = a.seq;
+  if (a.fix && Number.isFinite(a.x) && Number.isFinite(a.y)) {
+    c.lastFix = a;
+    c.trail.push({x: a.x, y: a.y, taken: a.taken});
+  }
+}
+
+function drawLive() {
+  const now = serverNow();
+  for (const c of cams.values()) c.trail = c.trail.filter(p => now - p.taken <= TRAIL_MS);
+  const rows = [...cams.entries()].filter(([, c]) => c.lastFix).sort(([a], [b]) => a.localeCompare(b)).map(([name, c]) => {
+    const age = now - c.lastFix.taken, old = age > OLD_MS;
+    const row = element('li');
+    element('span', 'sw', null, row).style.background = old ? OLD_COLOUR : colourOf(name);
+    element('span', '', shownName(name), row);
+    element('span', 'num', old ? `old · ${ageText(age)}` : ageText(age), row);
+    return row;
+  });
+  $('live').replaceChildren(...(rows.length ? rows : [element('li', 'empty', 'No camera has a position yet.')]));
+  if (draw3d) draw3d(now);
+}
+
+let stream = null;
+function connect() {
+  stream = new EventSource('/api/events');
+  stream.onopen = () => { feedShow('ok', 'Positions live'); alertSet('stream', ''); };
+  stream.onmessage = event => {
+    let m;
+    try { m = JSON.parse(event.data); } catch { return; }
+    if (m.type === 'snapshot') {
+      syncClock(m.now);
+      cams.clear();
+      learnNames(Object.keys(m.cameras || {}));
+      for (const a of m.answers || []) apply(a);
+    } else if (m.type === 'answer') {
+      apply(m);
+    } else {
+      return;
+    }
+    drawLive();
+  };
+  stream.onerror = () => {
+    feedShow('lost', 'Positions: reconnecting…');
+    alertSet('stream', 'The live positions stopped: the event stream of the station broke. Reconnecting…');
+    if (stream.readyState === EventSource.CLOSED) setTimeout(connect, 2000);
+  };
+}
+
+setInterval(drawLive, 500);
+connect();
+poll();
+</script>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+"@sparkjsdev/spark":"https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"}}</script>
+<script type="module">
+const notice = text => {
+  $('notice').firstElementChild.innerHTML = text;
+  $('notice').hidden = false;
+};
+
+const response = await fetch('/api/venue3d/scene.json').catch(() => null);
+if (!response) {
+  notice('The station does not answer. Start it, then reload this page.');
+} else if (response.status === 404) {
+  notice('The 3D view is not built yet: run <code>uv run robomap/mapping/splat_clean.py</code> in the repository, then reload this page.');
+} else if (!response.ok) {
+  notice(`The scene did not load: the station answered ${response.status}. Reload this page to try again.`);
+} else {
+  const data = await response.json();
+  let libs;
+  try {
+    libs = await Promise.all([import('three'), import('three/addons/controls/OrbitControls.js'), import('@sparkjsdev/spark')]);
+  } catch (error) {
+    notice('three.js and Spark did not load from the internet (cdn.jsdelivr.net, sparkjs.dev). ' +
+           'The 3D view needs them; the Map view works without them.');
+  }
+  if (libs) build(data, ...libs);
+}
+
+function build(data, THREE, {OrbitControls}, {SparkRenderer, SplatMesh}) {
+  $('console').hidden = false;
+  $('meta').textContent = `${(data.gaussians / 1e6).toFixed(2)} M Gaussians · ${data.megabytes} MB · run ${data.run}`;
+  $('loading').textContent = `Loading the splat (${data.megabytes} MB)…`;
+
+  THREE.Object3D.DEFAULT_UP.set(0, 0, 1);         // plan metres, z up, floor at z = 0
+  const stage = $('stage');
+  const renderer = new THREE.WebGLRenderer({antialias: false});
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  stage.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.add(new SparkRenderer({renderer}));
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 500);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  const [cx, cy] = data.centre;
+
+  const meshes = ['lower', 'upper'].map(part => {
+    const mesh = new SplatMesh({url: `/api/venue3d/${part}.splat`,
+                                onLoad: () => { if (part === 'lower') $('loading').hidden = true; }});
+    mesh.initialized.catch(error => {
+      $('loading').hidden = false;
+      $('loading').className = 'status err';
+      $('loading').textContent = `The ${part} layer of the splat did not load (${error.message || error}).`;
+    });
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.set(...data.matrix);              // COLMAP map -> plan metres
+    scene.add(mesh);
+    return mesh;
+  });
+  const showSplat = () => {
+    meshes[0].visible = $('splat').checked;
+    meshes[1].visible = $('splat').checked && $('ceiling').checked;
+  };
+  $('splat').onchange = $('ceiling').onchange = showSplat;
+
+  let playing = null;
+  const stop = () => { clearInterval(playing); playing = null; $('play').textContent = 'Play'; };
+  const pressed = view => { $('walk').setAttribute('aria-pressed', view === 'walk'); $('top').setAttribute('aria-pressed', view === 'top'); };
+  const fromAbove = () => {
+    stop();
+    pressed('top');
+    $('walkbar').hidden = true;
+    $('ceiling').checked = false;
+    taped.visible = $('points').checked = true;
+    showSplat();
+    camera.fov = 60;
+    camera.updateProjectionMatrix();
+    camera.position.set(cx, cy - 1, 55);
+    controls.target.set(cx, cy, 0);
+  };
+  // walk view: the camera stands where a walk frame was taken and looks where that frame looked
+  const walkCount = data.walk.p.length / 3;
+  const pose = i => {
+    const p = data.walk.p.slice(3 * i, 3 * i + 3), f = data.walk.f.slice(3 * i, 3 * i + 3);
+    camera.position.set(...p);
+    controls.target.set(p[0] + 0.3 * f[0], p[1] + 0.3 * f[1], p[2] + 0.3 * f[2]);
+    $('where').textContent = `frame ${i + 1} of ${walkCount} (${data.walk.folder[i]})`;
+  };
+  $('step').max = walkCount - 1;
+  $('step').oninput = event => { stop(); pose(+event.target.value); };
+  $('play').onclick = () => {
+    if (playing) return stop();
+    $('play').textContent = 'Pause';
+    playing = setInterval(() => {
+      const i = (+$('step').value + 1) % walkCount;
+      $('step').value = i;
+      pose(i);
+    }, 150);
+  };
+  // The walk filmed from 1.2 m, so the view from above shows the tops of things no frame saw: the walk view is the
+  // useful one and opens first. Its taped-point markers would block the picture, so it hides them.
+  const walkView = () => {
+    pressed('walk');
+    $('walkbar').hidden = false;
+    $('ceiling').checked = true;
+    taped.visible = $('points').checked = false;
+    showSplat();
+    camera.fov = data.walk.fov;
+    camera.updateProjectionMatrix();
+    pose(+$('step').value);
+  };
+  $('top').onclick = fromAbove;
+  $('walk').onclick = walkView;
+
+  const walls = new THREE.BufferGeometry();
+  walls.setAttribute('position', new THREE.BufferAttribute(
+    new Float32Array(data.walls.flatMap(([x1, y1, x2, y2]) => [x1, y1, 0.02, x2, y2, 0.02])), 3));
+  const wallLines = new THREE.LineSegments(walls, new THREE.LineBasicMaterial({color: 0xF2C100, transparent: true, opacity: 0.7}));
+  scene.add(wallLines);
+  $('walls').onchange = event => { wallLines.visible = event.target.checked; };
+
+  // a label on a sprite: text on a rounded tag, `px` screen pixels tall at any distance (scaled in the frame loop)
+  const sized = new Set();
+  const label = (text, fill, ink, px) => {
+    const pen = document.createElement('canvas').getContext('2d');
+    const font = '600 64px "Avenir Next", "Segoe UI", system-ui, sans-serif';
+    pen.font = font;
+    const w = Math.ceil(pen.measureText(text).width) + 48, h = 96;
+    pen.canvas.width = w; pen.canvas.height = h;
+    pen.font = font;
+    pen.fillStyle = fill;
+    pen.beginPath(); pen.roundRect(0, 0, w, h, 14); pen.fill();
+    pen.fillStyle = ink; pen.textBaseline = 'middle';
+    pen.fillText(text, 24, h / 2 + 4);
+    const texture = new THREE.CanvasTexture(pen.canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: texture, depthTest: false, sizeAttenuation: false}));
+    sprite.center.set(0.5, 0);                    // the tag stands on its point
+    sprite.userData = {px, aspect: w / h};
+    sprite.renderOrder = 11;
+    sized.add(sprite);
+    return sprite;
+  };
+  const unsize = sprite => { sized.delete(sprite); sprite.material.map.dispose(); sprite.material.dispose(); };
+
+  // taped points: a yellow ball on the floor and its number
+  const taped = new THREE.Group();
+  const ballGeometry = new THREE.SphereGeometry(0.2, 16, 10), tapeMaterial = new THREE.MeshBasicMaterial({color: 0xF2C100});
+  for (const point of data.stops) {
+    const ball = new THREE.Mesh(ballGeometry, tapeMaterial);
+    ball.position.set(point.xy[0], point.xy[1], 0.1);
+    taped.add(ball);
+    const tag = label(String(point.point), '#F2C100', '#222B29', 20);
+    tag.position.set(point.xy[0], point.xy[1], 0.35);
+    taped.add(tag);
+  }
+  scene.add(taped);
+  $('points').onchange = event => { taped.visible = event.target.checked; };
+  $('step').value = Math.min(300, walkCount - 1);     // the first frames of loop 1 look down at the floor by the Mac
+  walkView();
+
+  // live markers: one per camera, at eye height on a stem, its heading, a ring on the floor, the trail of 60 s.
+  // Grey when the picture of the newest position is older than 5 s, as in the Map view.
+  const eye = data.eye;
+  const markers = new Map();
+  const onTop = thing => { thing.renderOrder = 10; thing.material.depthTest = false; thing.material.transparent = true; return thing; };
+  const marker = name => {
+    let m = markers.get(name);
+    if (m) return m;
+    const material = () => new THREE.MeshBasicMaterial({color: 0xffffff});
+    const group = new THREE.Group();
+    const dot = onTop(new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 12), material()));
+    const stem = onTop(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, eye, 8), material()));
+    stem.rotation.x = Math.PI / 2;
+    stem.position.z = eye / 2;
+    dot.position.z = eye;
+    const nose = onTop(new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.5, 16), material()));
+    nose.position.z = eye;
+    const ring = onTop(new THREE.Mesh(new THREE.RingGeometry(0.32, 0.45, 32), material()));
+    ring.position.z = 0.03;
+    const body = new THREE.Group();               // hidden when the view stands inside it (walk view on the same path)
+    body.add(dot, stem, nose);
+    group.add(body, ring);
+    const trail = onTop(new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color: 0xffffff, opacity: 0.85})));
+    scene.add(group, trail);
+    m = {group, body, dot, stem, nose, ring, trail, tag: null, tagText: ''};
+    markers.set(name, m);
+    return m;
+  };
+
+  draw3d = now => {
+    for (const [name, m] of markers) if (!cams.get(name)?.lastFix) { m.group.visible = m.trail.visible = false; }
+    for (const [name, c] of cams) {
+      if (!c.lastFix) continue;
+      const m = marker(name), f = c.lastFix;
+      const age = now - f.taken, old = age > OLD_MS;
+      const tint = old ? OLD_COLOUR : colourOf(name);
+      m.group.visible = m.trail.visible = true;
+      m.group.position.set(f.x, f.y, 0);
+      for (const part of [m.dot, m.stem, m.nose]) part.material.color.set(tint);
+      m.ring.material.color.set(tint);
+      m.nose.visible = Number.isFinite(f.heading_deg);
+      if (m.nose.visible) m.nose.rotation.set(0, 0, f.heading_deg * Math.PI / 180 - Math.PI / 2);   // the cone points along +y
+      m.trail.material.color.set(colourOf(name));
+      const points = [];
+      for (let i = 1; i < c.trail.length; i++) {
+        const p = c.trail[i - 1], q = c.trail[i];
+        if (q.taken - p.taken <= GAP_MS) points.push(new THREE.Vector3(p.x, p.y, 0.05), new THREE.Vector3(q.x, q.y, 0.05));
+      }
+      m.trail.geometry.dispose();
+      m.trail.geometry = new THREE.BufferGeometry().setFromPoints(points);
+      const text = old ? `${shownName(name)} · ${ageText(age)} old` : shownName(name);
+      const key = `${text}|${tint}`;
+      if (m.tagText !== key) {
+        if (m.tag) { m.group.remove(m.tag); unsize(m.tag); }
+        m.tag = label(text, tint, '#ffffff', 22);
+        m.tag.center.set(-0.12, 0.5);                // beside the dot, so the view from above still shows the dot
+        m.group.add(m.tag);
+        m.tagText = key;
+      }
+    }
+  };
+  drawLive();
+
+  // From far away the markers grow, so a person stays visible from above; near, they keep their size in metres.
+  const eyePoint = new THREE.Vector3();
+  const NEAR_M = 2;                               // metres: closer markers would fill the walk view
+  const scaleMarkers = () => {
+    const unit = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, renderer.domElement.clientHeight);
+    for (const sprite of sized) sprite.scale.set(sprite.userData.px * unit * sprite.userData.aspect, sprite.userData.px * unit, 1);
+    for (const m of markers.values()) {
+      const distance = camera.position.distanceTo(eyePoint.set(m.group.position.x, m.group.position.y, eye));
+      const k = Math.min(6, Math.max(1, distance / 14));
+      m.body.visible = distance > NEAR_M;
+      for (const part of [m.dot, m.nose, m.ring]) part.scale.setScalar(k);
+      const h = m.nose.rotation.z + Math.PI / 2;
+      m.nose.position.set(0.42 * k * Math.cos(h), 0.42 * k * Math.sin(h), eye);
+      if (m.tag) { m.tag.position.z = eye + 0.3 * k; m.tag.visible = m.body.visible; }
+    }
+  };
+
+  const resize = () => {
+    const {width, height} = stage.getBoundingClientRect();
+    renderer.setSize(width, height);
+    camera.aspect = width / Math.max(1, height);
+    camera.updateProjectionMatrix();
+  };
+  new ResizeObserver(resize).observe(stage);
+  resize();
+  renderer.setAnimationLoop(() => { controls.update(); scaleMarkers(); renderer.render(scene, camera); });
+}
+</script>
+</html>
