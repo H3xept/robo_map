@@ -42,7 +42,7 @@ The policy input follows `docs/walk-model.md` in the same repository. Each 78-va
 
 ## Differences from the Onboard simulation
 
-- **Servos.** Onboard simulates each servo with an identified model: the `actuator-model` 1.3.1 package and the scene file `actuator/parameters.json`. Neither is published. `m3.Servo` replaces that model with a PD position actuator: kp 1.2 N·m/rad, kd 0.12 N·m·s/rad, 0.5 N·m torque limit. Override the values with `--kp`, `--kd`, `--max-torque`, `--armature` and `--frictionloss`.
+- **Servos.** Onboard simulates each servo with an identified model: the `actuator-model` package (1.3.0 at the release tag) and the scene file `actuator/parameters.json`. Neither is published. The ONNX metadata lists `joint_stiffness` 1 and `joint_damping` 0 for every joint, but both policies fall within 2.2 s with those PD gains. `m3.Servo` replaces the identified model with a PD position actuator: kp 1.2 N·m/rad, kd 0.12 N·m·s/rad, 0.5 N·m torque limit. Override the values with `--kp`, `--kd`, `--max-torque`, `--armature` and `--frictionloss`.
 - **Heading drift.** The policies receive a yaw rate, not a heading, so nothing corrects the heading. With the servo stand-in, the bipedal walk at 0.1 m/s stays within 10° of its start heading for 9 s. The quadrupedal walk at 0.2 m/s curves left by about 14° per second. Steer with Left/Right.
 - **Transitions.** `bipedal_to_quadrupedal` and `quadrupedal_to_bipedal` are not wired yet. They take a phase, pitch and height command from `transitions/reference.json` instead of a velocity.
 - **Control stack.** Onboard runs the policies inside its Rust Robot Control, Skill Runtime and Web Console on Linux x86-64. That stack also needs the unpublished servo files. This playground calls ONNX Runtime directly.
