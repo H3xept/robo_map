@@ -1,0 +1,219 @@
+"""The HTTP server of the station: the dashboard, the tools of the agent, and the inbox for pictures.
+
+On the loopback of the Mac (port 8780 by default):
+  GET  /                    the dashboard, 2D view                 GET /venue3d    the dashboard, 3D view
+  GET  /api/venue           walls, taped points, places; 503 while the first locator loads the map
+  GET  /api/state           robots, people, cameras, places, STOP (the same as the agent tool get_state, plus `now` and `mode`)
+  GET  /api/events          server-sent events: one snapshot, then answer, status and venue events (tracker.py)
+  GET  /api/venue3d/<file>  scene.json, lower.splat, upper.splat (built by robomap/mapping/splat_clean.py)
+  POST /api/picture?camera=<name>[&wait=1]   one JPEG; with wait=1 the response is the answer of the locator
+  POST /api/stop, /api/release               the STOP button
+  POST /mcp                 the tools of the agent (Model Context Protocol, streamable HTTP)
+
+On the network (port 8781, only when station.toml has a camera of the kind push):
+  POST /api/picture?camera=<name>   with the header "Authorization: Bearer <inbox token>"
+"""
+import hmac
+import json
+import queue
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from robomap.station.agent_tools import Fleet, Refused
+from robomap.station.settings import DATA
+from robomap.station.tracker import Reply, Tracker, UnknownCamera
+
+WEB = Path(__file__).resolve().parent / "web"
+VENUE3D = DATA / "venue3d"
+VENUE3D_FILES = {"scene.json": "application/json", "lower.splat": "application/octet-stream",
+                 "upper.splat": "application/octet-stream"}
+PAGES = {"/": "index.html", "/venue3d": "venue3d.html"}
+MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+MAX_PICTURE = 8_000_000      # bytes; a 1280 x 720 JPEG of the MaixCAM2 has about 300 000
+ANSWER_WAIT_S = 120
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    tracker: Tracker
+    fleet: Fleet
+    mode: str
+    hosts: set          # the Host values of the loopback server
+    token: str | None   # None: the loopback server. A text: the inbox on the network, which takes pictures only
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def reply(self, status: int, body=b"", kind: str = "application/json") -> None:
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def foreign(self) -> bool:
+        """A web page of another site must not reach the station through a host name that points to this Mac."""
+        if self.headers.get("Host") in self.hosts:
+            return False
+        self.reply(403, {"error": "open the station by its own address"})
+        return True
+
+    # ---- GET ----------------------------------------------------------------------------------------------------
+
+    def do_GET(self) -> None:
+        if self.token is not None:
+            self.reply(404, {"error": "this port takes pictures only"})
+            return
+        if self.foreign():
+            return
+        path = urlparse(self.path).path
+        if path in PAGES:
+            self.reply(200, (WEB / PAGES[path]).read_bytes(), "text/html; charset=utf-8")
+        elif path == "/api/venue":
+            venue = self.tracker.venue
+            self.reply(*((200, venue) if venue else (503, {"error": "the map is still loading"})))
+        elif path == "/api/state":
+            self.reply(200, {"now": self.tracker.clock(), "mode": self.mode, **self.fleet.get_state()})
+        elif path == "/api/events":
+            self.events()
+        elif path.startswith("/api/venue3d/") and path.rsplit("/", 1)[1] in VENUE3D_FILES:
+            name = path.rsplit("/", 1)[1]
+            if (VENUE3D / name).exists():
+                self.reply(200, (VENUE3D / name).read_bytes(), VENUE3D_FILES[name])
+            else:
+                self.reply(404, {"error": "the 3D view is not built: run robomap/mapping/splat_clean.py"})
+        else:
+            self.reply(405 if path == "/mcp" else 404, {"error": "not here"})
+
+    def events(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        inbox = self.tracker.listen()
+        try:
+            while True:
+                try:
+                    event = inbox.get(timeout=15)
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")
+                else:
+                    if event is None:
+                        return
+                    self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            self.tracker.unlisten(inbox)
+
+    # ---- POST ---------------------------------------------------------------------------------------------------
+
+    def do_POST(self) -> None:
+        url = urlparse(self.path)
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_PICTURE:
+            self.close_connection = True
+            self.reply(413, {"error": f"more than {MAX_PICTURE} bytes"})
+            return
+        body = self.rfile.read(length)
+        kind = self.headers.get_content_type()
+        if self.token is not None:
+            sent = self.headers.get("Authorization", "")
+            if url.path != "/api/picture":
+                self.reply(404, {"error": "this port takes pictures only"})
+            elif not hmac.compare_digest(sent.encode(), f"Bearer {self.token}".encode()):
+                self.reply(401, {"error": "send the inbox token: Authorization: Bearer <token>"})
+            else:
+                self.picture(parse_qs(url.query), body, kind)
+            return
+        if self.foreign():
+            return
+        if url.path == "/api/picture":
+            self.picture(parse_qs(url.query), body, kind)
+        elif kind != "application/json":      # a form of another site cannot send this type
+            self.reply(415, {"error": "send application/json"})
+        elif url.path == "/api/stop":
+            self.fleet.press_stop()
+            self.reply(200, self.fleet.get_state())
+        elif url.path == "/api/release":
+            self.fleet.release()
+            self.reply(200, self.fleet.get_state())
+        elif url.path == "/mcp":
+            self.rpc(json.loads(body))
+        else:
+            self.reply(404, {"error": "not here"})
+
+    def picture(self, query: dict, jpeg: bytes, kind: str) -> None:
+        camera = query.get("camera", [""])[0]
+        if kind != "image/jpeg" or not jpeg:      # a page of another site cannot send this type without asking first
+            self.reply(415, {"error": "send the JPEG bytes with Content-Type: image/jpeg"})
+            return
+        reply = Reply() if query.get("wait", ["0"])[0] == "1" else None
+        try:
+            self.tracker.submit(camera, jpeg, reply)
+        except UnknownCamera:
+            self.reply(404, {"error": f"no camera with the name {camera!r} in station.toml"})
+            return
+        if reply is None:
+            self.reply(202, {"queued": True})
+        elif not reply.done.wait(ANSWER_WAIT_S):
+            self.reply(504, {"error": f"no answer from the locator within {ANSWER_WAIT_S} s"})
+        else:
+            self.reply(502 if "error" in reply.answer else 200, reply.answer)
+
+    def rpc(self, message: dict) -> None:
+        """Model Context Protocol, streamable HTTP: one JSON-RPC request in, one JSON answer out."""
+        method, ident = message.get("method"), message.get("id")
+        if ident is None:                 # a notification needs no answer
+            self.reply(202)
+            return
+        if method == "initialize":
+            asked = message["params"].get("protocolVersion")
+            result = {"protocolVersion": asked if asked in MCP_VERSIONS else MCP_VERSIONS[0],
+                      "capabilities": {"tools": {}}, "serverInfo": {"name": "fleet", "version": "1"}}
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            result = {"tools": self.fleet.specs()}
+        elif method == "tools/call":
+            params = message["params"]
+            try:
+                answer, refused = self.fleet.call(params["name"], params.get("arguments") or {}), False
+            except Refused as refusal:
+                answer, refused = {"error": str(refusal)}, True
+            result = {"content": [{"type": "text", "text": json.dumps(answer)}], "isError": refused}
+        else:
+            self.reply(200, {"jsonrpc": "2.0", "id": ident,
+                             "error": {"code": -32601, "message": f"unknown method {method}"}})
+            return
+        self.reply(200, {"jsonrpc": "2.0", "id": ident, "result": result})
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+
+def serve(tracker: Tracker, fleet: Fleet, mode: str, port: int, inbox: tuple[str, int, str] | None = None) -> list[Server]:
+    """Start the loopback server and, with inbox = (address, port, token), the inbox on the network."""
+    shared = {"tracker": tracker, "fleet": fleet, "mode": mode,
+              "hosts": {f"{host}:{port}" for host in ("127.0.0.1", "localhost", "host.docker.internal")}}
+    servers = []
+    for address, number, token in [("127.0.0.1", port, None), *([inbox] if inbox else [])]:
+        handler = type("StationHandler", (Handler,), {**shared, "token": token})
+        try:
+            server = Server((address, number), handler)
+        except OSError as error:
+            for started in servers:
+                started.server_close()
+            raise OSError(f"port {number} on this Mac is busy ({error}); set another port in station.toml") from error
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+    return servers

@@ -1,0 +1,191 @@
+"""The station: one program on the Mac for the live map, the robots and the agent tools.
+
+  python3 -m robomap.station                               the cameras and robots of station.toml
+  python3 -m robomap.station --record                      the same, and keep every picture and answer
+  python3 -m robomap.station --replay walk-b/frames/maixcam   recorded pictures through the Halo (acceptance tests)
+  python3 -m robomap.station --playback venue/sample-session  a recorded session; needs no Halo and no camera
+
+The dashboard is http://127.0.0.1:8780/. Ctrl-C stops the camera programs and the locate services on the Halo,
+then checks both. docs/runbook.md has the steps for each device. Python standard library only.
+"""
+import argparse
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+from robomap.station import acceptance, arm, recording, shoulder
+from robomap.station import settings as config
+from robomap.station.agent_tools import Fleet, wake_sender
+from robomap.station.cameras import MaixcamUsb
+from robomap.station.locator import Link, deploy
+from robomap.station.server import serve
+from robomap.station.tracker import Tracker
+
+
+def say(text: str) -> None:
+    print(f"[station] {text}", flush=True)
+
+
+def arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python3 -m robomap.station", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", type=Path, help="settings file (default: station.toml in the repository)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open the dashboard in the browser")
+    parser.add_argument("--record", action="store_true", help="keep every picture and answer in data/sessions/<time>/")
+    parser.add_argument("--replay", metavar="FOLDER", help="folder of pictures (a path, or relative to data/) "
+                                                           "instead of the cameras")
+    parser.add_argument("--step", type=int, default=2, help="replay every n-th picture")
+    parser.add_argument("--replay-cameras", type=int, default=1, metavar="N",
+                        help="replay the folder as N cameras at the same time, to measure the rate with N cameras")
+    parser.add_argument("--compare", default="out/fixes-walk-b_frames_maixcam.csv",
+                        help="batch fixes on the Halo, relative to its data root, that the replay is checked against")
+    parser.add_argument("--playback", metavar="SESSION", type=Path, help="folder of a recorded session")
+    parser.add_argument("--speed", type=float, default=1.0, help="playback speed, 2 = twice as fast")
+    parser.add_argument("--loop", action="store_true", help="start the playback again when it ends")
+    args = parser.parse_args()
+    if args.replay and args.playback:
+        parser.error("use --replay or --playback, not both")
+    if args.playback and args.record:
+        parser.error("--record cannot record a playback")
+    if args.speed <= 0 or args.step < 1 or args.replay_cameras < 1:
+        parser.error("--speed, --step and --replay-cameras must be positive")
+    return args
+
+
+def run_replay(tracker: Tracker, settings: config.Settings, args, names: list[str], failures: list[str]) -> None:
+    """Replay the folder as each camera of `names` at the same time, then judge each camera."""
+    results: dict[str, list] = {}
+
+    def one(name: str) -> None:
+        try:
+            results[name] = acceptance.replay(tracker, name, pictures, settings.port)
+        except (ConnectionError, OSError) as error:
+            failures.append(f"replay of camera {name}: {error}")
+            tracker.stop()
+
+    try:
+        pictures = acceptance.pictures_of(args.replay, args.step)
+        threads = [threading.Thread(target=one, args=(name,), daemon=True) for name in names]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        if tracker.stopping:
+            return
+        batch = acceptance.batch_fixes(settings.halo, args.compare, tracker.venue["floor"])
+        for name in names:
+            acceptance.report(name, results[name], batch)
+        say("replay done. The dashboard stays open; press Ctrl-C to stop.")
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        failures.append(f"replay: {error}")
+        tracker.stop()
+
+
+def main() -> int:
+    args = arguments()
+    try:
+        settings = config.load(args.config)
+        robots = []
+        if settings.arm:
+            robots.append(arm.Arm(settings.arm))             # loads the recorded wave
+        if settings.shoulder:
+            robots.append(shoulder.Shoulder(settings.shoulder))
+    except config.SettingsError as error:
+        print(f"[station] {error}", file=sys.stderr)
+        return 2
+
+    mode = "playback" if args.playback else "replay" if args.replay else "live"
+    tracker = Tracker()
+    token = os.environ.get("CLAW_HOOK_TOKEN")
+    fleet = Fleet(tracker, robots, wake_sender(settings.gateway, token) if token else None)
+    recorder = recording.Recorder(config.DATA / "sessions" / time.strftime("%Y%m%d-%H%M%S")) if args.record else None
+
+    if mode == "replay":
+        names = ["replay"] if args.replay_cameras == 1 else [f"replay-{k}" for k in range(1, args.replay_cameras + 1)]
+    elif mode == "live":
+        names = [camera.name for camera in settings.cameras]
+    else:
+        names = []
+    for name in names:
+        tracker.add_camera(name, "loading", "Loading the map on the Halo")
+
+    links, boards, servers, failures = [], [], [], []
+    signal.signal(signal.SIGTERM, lambda *_: tracker.stop())
+    try:
+        if mode == "playback":
+            venue, answers = recording.load(args.playback)
+            tracker.set_venue(venue)
+            for name in dict.fromkeys(answer["camera"] for answer in answers):
+                tracker.add_camera(name, "ready", f"Playback of {args.playback}")
+        inbox = settings.inbox if mode == "live" and settings.push_cameras else None
+        servers = serve(tracker, fleet, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token))
+        address = f"http://127.0.0.1:{settings.port}/"
+        say(f"dashboard: {address}   (Ctrl-C stops everything)")
+        if inbox:
+            say(f"inbox for the push cameras: http://{inbox.bind}:{inbox.port}/api/picture  (0.0.0.0 = every address of this Mac)")
+        threading.Thread(target=fleet.run, daemon=True).start()
+        if settings.arm:
+            threading.Thread(target=arm.watch, args=(robots[0], fleet.changed, fleet.hear), daemon=True).start()
+        if settings.shoulder:
+            threading.Thread(target=shoulder.watch, args=(robots[-1], fleet.changed), daemon=True).start()
+
+        if mode == "playback":
+            say(f"playback of {len(answers)} answers from {args.playback}")
+            threading.Thread(target=recording.play, args=(tracker, answers, args.speed, args.loop), daemon=True).start()
+        elif names:
+            say(f"copying the locator to the Halo ({settings.halo.host})")
+            deploy(settings.halo)
+            for name in names:                              # the replay measures a camera that the Halo has never seen
+                links.append(Link(tracker, settings.halo, name, forget_focal=mode == "replay", recorder=recorder))
+                links[-1].start()
+        else:
+            say("station.toml has no camera: the dashboard shows the robots only")
+        if mode == "live":
+            for camera in settings.cameras:
+                if camera.kind == "maixcam-usb":
+                    say(f"starting camera {camera.name} on its board ({camera.host})")
+                    board = MaixcamUsb(camera)
+                    boards.append(board)
+                    board.start(lambda jpeg, name=camera.name: tracker.submit(name, jpeg),
+                                lambda reason, name=camera.name: tracker.set_camera(name, "lost", reason.splitlines()[0]))
+                else:
+                    say(f"camera {camera.name} sends its pictures to the inbox")
+        if mode == "replay":
+            threading.Thread(target=run_replay, args=(tracker, settings, args, names, failures), daemon=True).start()
+        if not args.no_browser:
+            webbrowser.open(address)
+        while not tracker.stopping:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    except (ConnectionError, RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        failures.append(str(error))
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)     # a second Ctrl-C must not cut the stop short
+        tracker.stop()
+        print()
+        say("stopping (up to 20 s)")
+        for server in servers:
+            server.shutdown()
+        for robot in robots:
+            robot.halt()
+            robot.close()
+        for part in (*boards, *links):
+            try:
+                say(part.stop_and_check())
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+                say(f"could not check after the stop: {error}")
+        if recorder:
+            say(recorder.close(tracker.venue))
+    for failure in failures:
+        say(f"stopped because {failure}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

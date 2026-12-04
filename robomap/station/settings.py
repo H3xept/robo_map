@@ -1,0 +1,146 @@
+"""The settings of the station, from station.toml. station.example.toml explains every key."""
+import re
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]      # the repository
+DATA = ROOT / "data"                            # recordings and build results; git ignores this folder
+NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")     # camera and robot names: safe in a shell command and in a file name
+CAMERA_KINDS = ("maixcam-usb", "push")
+
+
+class SettingsError(Exception):
+    """station.toml has a mistake. The text names the key."""
+
+
+@dataclass
+class Halo:
+    host: str = "pablo@192.168.117.117"
+    root: str = "~/venue-loc/m1"                    # the data root: walk frames and out/ with the map
+    app: str = "~/venue-loc/app"                    # the station copies robomap/ into this folder
+    python: str = "~/venue-loc/.venv/bin/python"
+    radius: float = 8.0                             # metres around the last fix that a locator searches
+
+
+@dataclass
+class Camera:
+    name: str
+    kind: str                                       # maixcam-usb: the station starts the camera over ssh; push: the device posts
+    host: str = "root@10.15.125.1"                  # maixcam-usb only
+    fps: float = 2.0                                # maixcam-usb only
+
+
+@dataclass
+class Inbox:
+    port: int = 8781
+    bind: str = "0.0.0.0"
+    token: str = ""
+
+
+@dataclass
+class Arm:
+    host: str
+    name: str = "arm"
+    wave: str = "wave"                              # the motion robomap/station/motions/<wave>.json
+
+
+@dataclass
+class Shoulder:
+    host: str
+    name: str = "shoulder"
+    dashboard_port: int = 8765                      # port of the robot dashboard on the loopback of the Orange Pi
+    local_port: int = 8765                          # the Mac end of the ssh tunnel to that port
+    camera: str = ""                                # name of the camera that this robot carries
+
+
+@dataclass
+class Station:
+    port: int = 8780                                # the dashboard and the agent tools, on the loopback of the Mac
+    gateway: str = "http://127.0.0.1:18789"         # the OpenClaw Gateway
+
+
+@dataclass
+class Settings:
+    port: int = 8780
+    gateway: str = "http://127.0.0.1:18789"         # the OpenClaw Gateway
+    halo: Halo = field(default_factory=Halo)
+    cameras: list[Camera] = field(default_factory=list)
+    inbox: Inbox = field(default_factory=Inbox)
+    arm: Arm | None = None
+    shoulder: Shoulder | None = None
+
+    def camera(self, name: str) -> Camera | None:
+        return next((camera for camera in self.cameras if camera.name == name), None)
+
+    @property
+    def push_cameras(self) -> list[Camera]:
+        return [camera for camera in self.cameras if camera.kind == "push"]
+
+
+def build(kind, table: dict, where: str):
+    """One settings object from one TOML table. A key that the object does not have is a mistake."""
+    if not isinstance(table, dict):
+        raise SettingsError(f"[{where}] must be a table")
+    known = {f.name: f for f in fields(kind)}
+    unknown = sorted(set(table) - set(known))
+    if unknown:
+        raise SettingsError(f"[{where}] has unknown keys {unknown}. Known keys: {sorted(known)}")
+    for key, value in table.items():
+        wanted = known[key].type
+        ok = (isinstance(value, (int, float)) and not isinstance(value, bool)) if wanted is float else isinstance(value, wanted)
+        if not ok:
+            raise SettingsError(f"[{where}] {key} must be of type {wanted.__name__}, not {value!r}")
+    try:
+        return kind(**table)
+    except TypeError as error:                  # a key without a default is missing
+        raise SettingsError(f"[{where}] {str(error).split(') ', 1)[-1]}") from None
+
+
+def parse(text: str) -> Settings:
+    try:
+        raw = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise SettingsError(f"not valid TOML: {error}") from None
+    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder"})
+    if unknown:
+        raise SettingsError(f"unknown sections {unknown}")
+    station = build(Station, raw.get("station", {}), "station")
+    settings = Settings(port=station.port, gateway=station.gateway, halo=build(Halo, raw.get("halo", {}), "halo"),
+                        inbox=build(Inbox, raw.get("inbox", {}), "inbox"),
+                        cameras=[build(Camera, table, "camera") for table in raw.get("camera", [])],
+                        arm=build(Arm, raw["arm"], "arm") if "arm" in raw else None,
+                        shoulder=build(Shoulder, raw["shoulder"], "shoulder") if "shoulder" in raw else None)
+    check(settings)
+    return settings
+
+
+def check(settings: Settings) -> None:
+    names = [camera.name for camera in settings.cameras]
+    robots = [robot.name for robot in (settings.arm, settings.shoulder) if robot]
+    for name in names + robots:
+        if not NAME.match(name):
+            raise SettingsError(f"the name {name!r} must be 1 to 40 letters, digits, - or _")
+    if len(set(names + robots)) != len(names + robots):
+        raise SettingsError("every camera and every robot needs its own name")
+    for camera in settings.cameras:
+        if camera.kind not in CAMERA_KINDS:
+            raise SettingsError(f"camera {camera.name}: kind must be one of {', '.join(CAMERA_KINDS)}")
+    if settings.push_cameras and not settings.inbox.token:
+        raise SettingsError("a camera of the kind push needs [inbox] token: the devices send it with each picture")
+    if settings.shoulder and settings.shoulder.camera and settings.shoulder.camera not in names:
+        raise SettingsError(f"[shoulder] camera = {settings.shoulder.camera!r} is not the name of a [[camera]]")
+
+
+def load(path: Path | None) -> Settings:
+    """The settings of `path`. Without a path: station.toml of the repository, or one MaixCAM2 on the USB cable."""
+    if path is None:
+        path = ROOT / "station.toml"
+        if not path.exists():
+            return Settings(cameras=[Camera("maixcam", "maixcam-usb")])
+    try:
+        return parse(path.read_text())
+    except OSError as error:
+        raise SettingsError(f"cannot read {path}: {error}") from None
+    except SettingsError as error:
+        raise SettingsError(f"{path}: {error}") from None
