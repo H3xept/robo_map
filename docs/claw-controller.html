@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claw controller: one agent commands the robot swarm</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1b; --muted: #66645e; --border: #d9d6cc; --surface: #f1efe8;
+    --accent: #0b6e6e; --use: #1a7f37; --stretch: #9a6700; --stop: #b42318; --note: #fff6d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --fg: #e9e7df; --muted: #a09d93; --border: #3a3832; --surface: #21201c;
+      --accent: #5cc8c8; --use: #56d364; --stretch: #e3b341; --stop: #ff7b72; --note: #3a3320;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 36px 22px 140px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 21px; margin: 0 0 6px; }
+  h3 { font-size: 16.5px; margin: 0 0 4px; }
+  p { max-width: 72ch; margin: 8px 0; }
+  a { color: var(--accent); }
+  code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; }
+  pre { font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 8px 0; }
+  .lede { color: var(--muted); font-size: 17px; }
+  .small { font-size: 13.5px; color: var(--muted); }
+  .pill { display: inline-block; font-size: 12.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase;
+    color: var(--stretch); border: 1px solid var(--stretch); border-radius: 999px; padding: 2px 10px; margin-bottom: 10px; }
+  section.blk { margin-top: 44px; position: relative; }
+  figure { margin: 14px 0 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 12px; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--muted); font: 12.5px ui-sans-serif, system-ui, sans-serif; }
+  svg text.t { fill: var(--fg); font-weight: 650; font-size: 14px; }
+  svg text.lbl { fill: var(--fg); font-size: 12px; }
+  svg text.red { fill: var(--stop); font-weight: 650; }
+  svg .bx { fill: var(--bg); stroke: var(--border); stroke-width: 1.5; }
+  svg .bx.new { stroke: var(--accent); stroke-width: 2.2; }
+  svg .ln { stroke: var(--muted); stroke-width: 1.8; fill: none; }
+  svg .ln.dash { stroke-dasharray: 6 5; }
+  svg .ln.red { stroke: var(--stop); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 14px; color: var(--muted); padding: 8px 4px 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .legend i { display: inline-block; width: 16px; height: 12px; border: 1.5px solid var(--border); border-radius: 3px; background: var(--bg); }
+  .legend i.n { border: 2.2px solid var(--accent); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin: 14px 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; font-size: 15px; }
+  .card.pick { border-color: var(--use); }
+  .card h3 { margin-bottom: 6px; }
+  .card .n { color: var(--accent); font-weight: 700; font-size: 13px; letter-spacing: 0.05em; display: block; }
+  .card p { margin: 6px 0; }
+  .card ul { margin: 6px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+  td:first-child { font-weight: 650; }
+  .scroll { overflow-x: auto; }
+  ul, ol { padding-left: 22px; margin: 8px 0; } li { max-width: 72ch; margin: 4px 0; }
+  .chip { display: inline-block; font-size: 12px; font-weight: 650; border-radius: 999px; padding: 0 8px; border: 1px solid; white-space: nowrap; }
+  .chip.ok { color: var(--use); } .chip.un { color: var(--stretch); } .chip.no { color: var(--stop); }
+  details { border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px; margin: 12px 0; }
+  details > summary { cursor: pointer; font-weight: 650; }
+  .box { background: var(--note); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin: 14px 0; }
+
+  /* questions */
+  .q { border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; margin: 14px 0; background: var(--surface); position: relative; }
+  .q.answered { border-color: var(--use); }
+  .q .why { color: var(--muted); font-size: 14.5px; margin: 2px 0 8px; }
+  .q label.opt { display: flex; gap: 9px; align-items: baseline; padding: 5px 0; cursor: pointer; max-width: 76ch; }
+  .q label.opt input { flex: none; }
+  .rec { font-size: 12px; font-weight: 650; color: var(--use); border: 1px solid var(--use); border-radius: 999px; padding: 0 7px; margin-left: 6px; white-space: nowrap; }
+  textarea, input[type=text] { width: 100%; font: inherit; font-size: 15px; color: var(--fg); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  textarea { min-height: 64px; resize: vertical; }
+  .q textarea { margin-top: 8px; min-height: 44px; }
+
+  /* comments */
+  .cbar { margin-top: 10px; }
+  button { font: inherit; font-size: 14px; cursor: pointer; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--fg); padding: 5px 12px; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 650; }
+  button.primary:hover { color: var(--bg); opacity: 0.9; }
+  button.link { border: 0; background: none; color: var(--muted); padding: 2px 4px; font-size: 13px; }
+  .cadd { color: var(--muted); border-style: dashed; }
+  .comment { background: var(--note); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 15px; display: flex; gap: 10px; align-items: flex-start; }
+  .comment p { margin: 0; flex: 1; white-space: pre-wrap; max-width: none; }
+  .cform { margin: 8px 0; }
+  .cform .row { display: flex; gap: 8px; margin-top: 6px; }
+
+  /* export bar */
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--border);
+    padding: 10px 22px; display: flex; gap: 14px; align-items: center; justify-content: center; flex-wrap: wrap; font-size: 14.5px; z-index: 5; }
+  .bar .count { color: var(--muted); }
+  dialog { width: min(760px, 94vw); border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--fg); padding: 18px 20px; }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+  dialog textarea { min-height: 320px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  dialog .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  dialog .sp { flex: 1; }
+</style>
+</head>
+<body>
+<main>
+
+<span class="pill">Plan · steps 1 and 2 of 6 are built · no open question</span>
+<h1>Claw controller: one agent commands the robot swarm</h1>
+<p class="lede">You type a command. An OpenClaw agent reads the state of all robots and sends each robot its task. Steps 1 and 2 of 6 are built: the agent commands three simulated robots, and it knows where the person with the camera is. The robot arm is connected too: it waves.</p>
+<p class="small">You wrote <b>go</b> in the chat on 5 December. So the three recommendations of round 3 are accepted: OpenClaw runs in Docker, the model is Claude Haiku 5.5, and you give the robot address before step 3. No question is open now.</p>
+
+<section class="blk" data-id="arm" data-title="Robot arm result">
+<h2>The robot arm waves</h2>
+<p>The arm is the Seeed reBot Arm B601-DM. Its computer is the NXP board at <code>192.168.116.102</code>. The hub now has one more robot with the name <code>arm</code>. The arm has one tool: <code>wave</code>. In a wave, only wrist joint 5 moves, so the gripper swings left and right. The other 6 motors stay off.</p>
+<ol>
+  <li>Connect the Mac to the network of the arm (<code>192.168.116.x</code>). Switch the power of the arm on.</li>
+  <li>Stand next to the arm, with the power switch in reach.</li>
+  <li>Run <code>claw/start.sh --arm root@192.168.116.102</code>.</li>
+  <li>On the chat page, type: <code>wave</code></li>
+</ol>
+<p>One wave is 3 swings of 20 degrees to each side, with a top speed of 30 degrees per second. It takes about 13 s. The options <code>--wave-swing</code> and <code>--wave-speed</code> change the size and the speed. The map page shows a card for the arm with the 7 joint angles and the warmest motor.</p>
+<p><b>How it works.</b> The hub starts a small program (<code>claw/arm_sidecar.py</code>) on the board through ssh. Nothing is installed on the board. The program sends the motor commands with the code of <code>rebotctl</code>, the tool that was already on the board.</p>
+<p><b>What I tested on the real arm,</b> on 5 December. You stood next to the arm. I read the motor states from the hub; I did not see the arm.</p>
+<div class="scroll"><table>
+<tr><th>Test</th><th>Result</th></tr>
+<tr><td>The hub with the arm, no command</td><td>The hub showed the 7 joint angles and "disabled" for all 7 motors. No motor went on.</td></tr>
+<tr><td>Commands that the hub must refuse</td><td>The hub refused all four, and no motor went on: a wave for robot 1, a wave of 9 times, a go-to for the arm, a wave while STOP was pressed.</td></tr>
+<tr><td>Small wave: 5 degrees, 10 degrees per second</td><td>The task ended "done" after 9.6 s. Joint 5 was at -6.6 degrees before and at -6.9 degrees after. All 7 motors were off. You confirmed that the gripper moved left and right.</td></tr>
+<tr><td>STOP after 4 s of a small wave</td><td>The hub answered the STOP in 82 ms. At my next reading, 1.5 s later, the task was "stopped" and the motor of joint 5 was off. The angle did not change in the next second.</td></tr>
+<tr><td>The ssh link cut after 4 s of a small wave</td><td>The program on the board ended in less than 1 s. The task ended "failed" with the note "The hub lost the link to arm." The hub connected again by itself. Then all 7 motors were off.</td></tr>
+<tr><td>Wave of the normal size: 20 degrees, 30 degrees per second</td><td>The task ended "done" after 12.9 s. All 7 motors were off.</td></tr>
+<tr><td>The ssh link cut while the arm rests</td><td>The hub reported "link lost" at my reading 3.5 s later and "link ok" at my reading 8 s later.</td></tr>
+<tr><td>After the tests above</td><td>The watchdog setting of each of the 7 motors was back at its original value (off).</td></tr>
+<tr><td>"Wave with the arm" in the chat, while STOP was pressed</td><td>The agent called the wave tool. The hub refused. The agent answered "I can't wave the arm right now. A person has pressed STOP on the map page". No motor went on.</td></tr>
+<tr><td>A wave that you started in the chat</td><td>You reported that the arm waved. I did not record this wave.</td></tr>
+<tr><td>The joint angles during a wave of the normal size, 28 readings</td><td>The hub showed joint 5 as "enabled" with a new angle at each reading, from -25.1 to 13.6 degrees. The start was -5.8 degrees, so the swing was about 20 degrees to each side. The task ended "done", and all 7 motors were off.</td></tr>
+</table></div>
+<p><b>Not tested.</b></p>
+<ul>
+  <li>The message that the hub sends to the agent when a wave fails.</li>
+</ul>
+<p><b>The safety rules of the arm program.</b></p>
+<ul>
+  <li>It moves wrist joints 4, 5 and 6 only. It cannot move the base, the shoulder, the elbow or the gripper.</li>
+  <li>It allows at most 30 degrees to each side, 60 degrees per second and 5 swings. The joint stays inside 80 degrees.</li>
+  <li>It ends the wave and switches the motor off when the joint does not follow its target (8 degrees), when another joint moves (5 degrees), or when the hub is silent for 2 s.</li>
+  <li>The motor switches itself off after 250 ms without a command. This rule is a setting in the motor, so it does not need the program on the board. I did not test this rule alone: in the link test, the program switched the motor off before it ended.</li>
+</ul>
+<p><b>Limits.</b></p>
+<ul>
+  <li>The joint moves a little after its motor goes off. In the last wave, joint 5 started at -5.8 degrees. It was at -6.1 degrees when the motor went off and at -7.0 degrees 0.5 s later. In an earlier wave the difference was 1.8 degrees. I do not know what moves the joint. Each wave starts from the angle where the joint rests.</li>
+  <li>Joint 4 moved up to 2.4 degrees during the wave of 20 degrees, with its motor off. The arm program ends the wave when another joint moves 5 degrees. So a faster wave can end early with "failed".</li>
+  <li>The hub does not know where the arm stands. The arm is not on the map.</li>
+  <li>Nothing in the program looks for a person near the arm. Stay next to the power switch during each wave.</li>
+</ul>
+</section>
+
+<section class="blk" data-id="step2" data-title="Step 2 result">
+<h2>Step 2 is built: the person with the camera is on the map</h2>
+<p>The hub now reads the live map two times each second. Each camera of the live map becomes one person in the state of the hub. The agent reads the position, the nearest taped point and the age of the position. The hub refuses a command for a person.</p>
+<ol>
+  <li>Connect the Mac to the network of the Halo. Connect the MaixCAM2 with the USB cable.</li>
+  <li>In terminal 1, run <code>python3 m1/tools/live.py</code>. Wait for the line that starts with <code>page:</code>.</li>
+  <li>In terminal 2, run <code>claw/start.sh</code>.</li>
+  <li>On the chat page, type: <code>where is everyone?</code></li>
+</ol>
+<p>The map page shows the person as a ring with the camera name. The ring turns grey when the position is older than 5 s. Start the live map first: I tested this order only.</p>
+<p><b>What I tested.</b> The MaixCAM2 was not on the USB cable. So the live map sent the recorded pictures of a real MaixCAM2 walk (<code>walk-b</code>) to the real Halo. The camera name was <code>replay</code>.</p>
+<div class="scroll"><table>
+<tr><th>Test</th><th>Result</th></tr>
+<tr><td>"Where is everyone?" while the pictures arrive</td><td>The agent answered "Replay (camera) is 0.7 m from point 2, position current." The hub gave 1.7 m before the answer and 0.0 m after it, both at point 2. The person walked during the 9 s of the answer.</td></tr>
+<tr><td>Age of the position, 120 readings in 60 s</td><td>Median 1.95 s. 107 of 120 readings were younger than 3 s. The oldest was 6.1 s.</td></tr>
+<tr><td>Why some positions are older</td><td>8 of 54 pictures gave no position. The hub then keeps the last position, and the age grows. The Halo needed 1.0 s for one picture (median).</td></tr>
+<tr><td>"Where is everyone?" 19 s after the live map stopped</td><td>The agent answered "Replay (camera) was at point 2, 0 m away, but that position is 19 seconds old. The live map is not answering."</td></tr>
+<tr><td>A go-to command with the name of a person (stand-in positions)</td><td>The hub refused: "maixcam is a person with a camera. The hub cannot command a person."</td></tr>
+<tr><td>The map page</td><td>The ring and its card appear. The ring is grey after 5 s without a new position. No sideways scroll at 390 px.</td></tr>
+<tr><td>After the test</td><td>The live map stopped its service on the Halo. I checked: no such process runs there.</td></tr>
+</table></div>
+<p><b>Not tested: the camera itself.</b> No test used a live picture from the MaixCAM2 on the USB cable. The live map handles a live picture and a recorded picture in the same way after it receives them. Run the four steps above one time with the camera to close this gap.</p>
+<p><b>Limits of step 2.</b></p>
+<ul>
+  <li>The name of the person is the camera name of the live map: <code>maixcam</code> for the camera on the USB cable.</li>
+  <li>The hub has no test for "the person walked out of the map". It shows the last position and its age.</li>
+  <li>The agent kept the chat of the day before. In the first test it explained robot positions with old tasks, and the explanation was wrong. A new rule in <code>claw/AGENTS.md</code> forbids that, and the two later answers were clean.</li>
+</ul>
+<p><b>Next: step 3,</b> one real Gorino M3. This step waits until the walking robots are repaired. For that step I need the address of the robot and the ssh user name.</p>
+</section>
+
+<section class="blk" data-id="step1" data-title="Step 1 result">
+<h2>Step 1 is built: try it</h2>
+<ol>
+  <li>Open a terminal in this repository and run <code>claw/start.sh</code>. The script starts Docker Desktop, the fleet hub and the OpenClaw Gateway. It opens two browser pages.</li>
+  <li>On the chat page (<code>http://127.0.0.1:18789/</code>), type: <code>send robot 1 to point 3 and robot 2 to point 7</code></li>
+  <li>On the map page (<code>http://127.0.0.1:8790/</code>), watch the dots. Press <b>STOP</b>, or the Space key. Press <b>Release</b> to let the robots move again.</li>
+  <li>Press Ctrl-C in the terminal. The hub and the Gateway stop.</li>
+</ol>
+<p>The dots walk at 0.2 m/s, my estimate of the speed of the real robot. Robot 1 then needs about 1 minute to point 3. For faster dots, run <code>claw/start.sh --walk-speed 1</code>.</p>
+<div class="scroll"><table>
+<tr><th>Test (dots at 1 m/s)</th><th>Result</th></tr>
+<tr><td>The command of step 2 above, typed in the web chat</td><td>The agent answered "Robot 1 walks to point 3. Robot 2 walks to point 7." Both dots arrived after 25 s, 0.29 m and 0.27 m from the points.</td></tr>
+<tr><td>Arrival report</td><td>The chat then showed "Robot 2 arrived at point 7." and "Robot 1 arrived at point 3." I typed nothing for these two lines: the hub woke the agent.</td></tr>
+<tr><td>STOP while two dots walk</td><td>Both dots stopped. The hub reported the stop 0.1 s after the click (button) and 0.05 s after the Space key. The dots moved 0 m in the next 1.5 s.</td></tr>
+<tr><td>A command while STOP is pressed</td><td>The robot did not move. The agent answered that a person pressed STOP and that somebody must press Release.</td></tr>
+<tr><td>The same command after Release</td><td>The robot walked.</td></tr>
+<tr><td>Link from the container to the hub</td><td>Works. Only this Mac reaches the hub and the web chat. The venue WiFi does not.</td></tr>
+<tr><td>Set-up from nothing</td><td><code>claw/start.sh</code> set OpenClaw up in about 1 minute with an empty <code>claw/state/</code> folder. The image (2.8 GB) is on the Mac already.</td></tr>
+<tr><td>Secrets</td><td>No file in the repository holds the OpenRouter key. <code>claw/state/</code> holds two random tokens for the Gateway, and git ignores that folder.</td></tr>
+<tr><td>Cost</td><td>The first command cost 0.2 US cent (one measurement).</td></tr>
+</table></div>
+<p><b>Limits of step 1.</b></p>
+<ul>
+  <li>A dot walks in a straight line, also through walls. The hub has no route planner.</li>
+  <li>The agent has the fleet tools only. It cannot edit files, run commands or search the web.</li>
+  <li>The places are the 12 taped points. Other names, such as "stage", do not exist yet.</li>
+</ul>
+<p><b>Step 2</b> added the person with the MaixCAM2: see the section above.</p>
+</section>
+
+<section class="blk" data-id="docker" data-title="Docker">
+<h2>Yes: OpenClaw can run in a Docker container</h2>
+<p>The OpenClaw documents describe a Docker set-up, and OpenClaw publishes an official image. The documents recommend Docker for "an isolated, throwaway Gateway environment". That is our case.</p>
+<div class="scroll"><table>
+<tr><th>Part</th><th>Where it runs</th><th>Reason</th></tr>
+<tr><td>OpenClaw Gateway and agent</td><td>In the container</td><td>No OpenClaw program is installed on the Mac itself. To remove OpenClaw, stop the container, delete the image and delete one folder.</td></tr>
+<tr><td>OpenClaw settings and chat history</td><td>One folder in this repository, ignored by git</td><td>The official set-up uses <code>~/.openclaw</code> in your home folder. I point the container to a folder in the repository instead.</td></tr>
+<tr><td>Fleet hub</td><td>On the Mac, outside the container</td><td>The hub needs ssh to the robots and the live-map relay at <code>127.0.0.1:8780</code>. Both are simple from the Mac and hard from a container.</td></tr>
+<tr><td>OpenRouter key</td><td>Passes from the shell of the Mac to the container at start</td><td>OpenClaw stores the name of the variable, not the key (a documented option). The key is not written to the repository.</td></tr>
+</table></div>
+<p><b>What Docker changes in the plan.</b></p>
+<ul>
+  <li>The Gateway reaches the hub over HTTP at the address <code>host.docker.internal</code>. So the tool server of the hub uses HTTP. OpenClaw supports HTTP tool servers (documented).</li>
+  <li>The web chat stays at <code>http://127.0.0.1:18789/</code>. I publish this port to the Mac only. No other computer on the venue WiFi reaches the Gateway.</li>
+  <li>The Mac needs no newer Node.js for OpenClaw.</li>
+</ul>
+<p><b>What Docker costs.</b></p>
+<ul>
+  <li>Docker Desktop must run during the demo. <code>claw/start.sh</code> starts it when it is not running.</li>
+  <li>Each <code>openclaw</code> command runs inside the container. <code>claw/start.sh</code> hides that.</li>
+  <li>The link from the container to the hub works (tested in step 1).</li>
+</ul>
+</section>
+
+<section class="blk" data-id="changed" data-title="What your answers changed">
+<h2>What your round-2 answers changed</h2>
+<div class="scroll"><table>
+<tr><th>Your answer</th><th>Result in the plan</th></tr>
+<tr><td>1 or 2 Gorino M3. The address is unknown.</td><td>Steps 1 and 2 need no robot address. Step 3 waits for the address. I looked for the robot from the Mac, without requests to other devices. I found no robot. Question 3 asks how to find it.</td></tr>
+<tr><td>The stationary robot comes later</td><td>It stays in step 6.</td></tr>
+<tr><td>Skip the simulator</td><td>The simulated M3 is out of the plan. The simulated dots in the hub stay.</td></tr>
+<tr><td>Use <code>OPENROUTER_API_KEY</code></td><td>I tested the key with one short request to each of 6 models. All 6 answered with the correct tool calls. No rule blocked a model. The total cost was less than 1 US cent. Question 2 selects the model.</td></tr>
+<tr><td>Long walks are fine</td><td>A walk can take minutes, but one <code>wait</code> call ends after 45 s. So the agent answers at once: "Robot 1 walks to point 3." The hub tells the agent when the robot arrives, and the agent then reports in the chat. This report moves from step 6 to step 5.</td></tr>
+<tr><td>The live-map session adds the heading</td><td>Done. The live-map session added the field <code>heading_deg</code> to each position answer. In its replay test, the heading agreed with the walking direction within 30 degrees in 92 % of the steps. So step 4 no longer waits for the heading.</td></tr>
+<tr><td>Deadline: no answer in two rounds</td><td>I stop asking. I build the steps in order. Each step ends in a state that you can show.</td></tr>
+<tr><td>Can OpenClaw run in Docker?</td><td>Yes. See the section above.</td></tr>
+</table></div>
+</section>
+
+<section class="blk" data-id="picture" data-title="The parts in one picture">
+<h2>The parts in one picture</h2>
+<figure>
+<svg viewBox="0 0 880 510" role="img" aria-label="You send text to the OpenClaw Gateway on the Mac. The Gateway calls tools on the fleet hub. The hub sends commands to the Gorino M3 over ssh and receives its status and pictures. The hub gives the pictures to the live-map relay. The relay sends pictures to the localiser on the Halo and receives positions. The person with the MaixCAM2 sends pictures to the relay. The map page reads the hub and has a stop button.">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+    <marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--stop)"/></marker>
+  </defs>
+
+  <!-- you -->
+  <rect class="bx" x="20" y="26" width="160" height="64" rx="10"/>
+  <text class="t" x="34" y="52">You</text><text x="34" y="72">type a command</text>
+
+  <!-- gateway -->
+  <rect class="bx new" x="260" y="14" width="290" height="88" rx="10"/>
+  <text class="t" x="274" y="40">OpenClaw Gateway, in Docker</text>
+  <text x="274" y="60">The agent turns text into tool calls</text>
+  <text x="274" y="80">On the Mac. Model: OpenRouter</text>
+
+  <!-- localiser -->
+  <rect class="bx" x="640" y="14" width="222" height="88" rx="10"/>
+  <text class="t" x="654" y="40">Localiser, on the Halo</text>
+  <text x="654" y="60">Picture in, position out</text>
+  <text x="654" y="80">About 0.9 s per picture</text>
+
+  <!-- hub -->
+  <rect class="bx new" x="260" y="196" width="290" height="112" rx="10"/>
+  <text class="t" x="274" y="222">Fleet hub, on the Mac</text>
+  <text x="274" y="242">Global state of all robots</text>
+  <text x="274" y="262">Steers each robot to its target</text>
+  <text x="274" y="282">Limits and stop</text>
+  <text x="274" y="300">Speed: 5 to 10 times per second</text>
+
+  <!-- relay -->
+  <rect class="bx" x="640" y="204" width="222" height="96" rx="10"/>
+  <text class="t" x="654" y="230">Live-map relay, on the Mac</text>
+  <text x="654" y="250">Sends pictures to the Halo</text>
+  <text x="654" y="270">Keeps the last positions</text>
+  <text x="654" y="288">Owner: the live-map session</text>
+
+  <!-- map page -->
+  <rect class="bx" x="20" y="204" width="160" height="96" rx="10"/>
+  <text class="t" x="34" y="230">Map page</text>
+  <text x="34" y="250">Dots and targets</text>
+  <text class="red" x="34" y="272">STOP button</text>
+
+  <!-- robots -->
+  <rect class="bx new" x="150" y="410" width="180" height="84" rx="10"/>
+  <text class="t" x="164" y="436">Gorino M3</text><text x="164" y="456">Sidecar program (new)</text><text x="164" y="476">Started over ssh</text>
+  <rect class="bx new" x="350" y="410" width="180" height="84" rx="10"/>
+  <text class="t" x="364" y="436">Stationary robot</text><text x="364" y="456">Later (question 2)</text>
+  <rect class="bx" x="550" y="410" width="180" height="84" rx="10"/>
+  <text class="t" x="564" y="436">Person with MaixCAM2</text><text x="564" y="456">Position only</text><text x="564" y="476">No commands</text>
+
+  <!-- you <-> gateway -->
+  <path class="ln" d="M180,58 H260" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  <text class="lbl" x="220" y="48" text-anchor="middle">text</text>
+
+  <!-- gateway -> hub (tool calls) and hub -> gateway (events) -->
+  <path class="ln" d="M350,102 V196" marker-end="url(#ah)"/>
+  <text class="lbl" x="342" y="146" text-anchor="end">tool calls:</text>
+  <text class="lbl" x="342" y="162" text-anchor="end">state, go to, walk, stop</text>
+  <path class="ln dash" d="M460,196 V102" marker-end="url(#ah)"/>
+  <text class="lbl" x="468" y="146">rare events:</text>
+  <text class="lbl" x="468" y="162">arrived, fell, lost (later)</text>
+
+  <!-- hub <-> robots -->
+  <path class="ln" d="M330,308 L250,410" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  <text class="lbl" x="262" y="352" text-anchor="end">commands down</text>
+  <text class="lbl" x="262" y="368" text-anchor="end">status and pictures up</text>
+  <path class="ln dash" d="M405,308 L435,410" marker-start="url(#ah)" marker-end="url(#ah)"/>
+
+  <!-- person -> relay -->
+  <path class="ln" d="M680,410 L740,300" marker-end="url(#ah)"/>
+  <text class="lbl" x="726" y="356">pictures,</text>
+  <text class="lbl" x="726" y="372">2 per second</text>
+
+  <!-- relay <-> localiser -->
+  <path class="ln" d="M751,204 V102" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  <text class="lbl" x="743" y="146" text-anchor="end">pictures up</text>
+  <text class="lbl" x="743" y="162" text-anchor="end">positions down</text>
+
+  <!-- relay -> hub, hub -> relay -->
+  <path class="ln" d="M640,236 H550" marker-end="url(#ah)"/>
+  <text class="lbl" x="595" y="226" text-anchor="middle">positions</text>
+  <path class="ln" d="M550,276 H640" marker-end="url(#ah)"/>
+  <text class="lbl" x="595" y="294" text-anchor="middle">M3 pictures</text>
+
+  <!-- hub -> map, map -> hub -->
+  <path class="ln" d="M260,232 H180" marker-end="url(#ah)"/>
+  <text class="lbl" x="220" y="222" text-anchor="middle">state</text>
+  <path class="ln red" d="M180,276 H260" marker-end="url(#ahr)"/>
+  <text class="lbl red" x="220" y="294" text-anchor="middle">STOP</text>
+</svg>
+<div class="legend">
+  <span><i class="n"></i>new: we build or install it</span>
+  <span><i></i>exists: built in milestone 2</span>
+</div>
+</figure>
+<p>Three loops run at three speeds. Each loop does only the job that fits its speed.</p>
+<div class="scroll"><table>
+<tr><th>Loop</th><th>Runs on</th><th>Speed</th><th>Job</th></tr>
+<tr><td>Robot</td><td>The robot</td><td>Every 20 ms (from the robot's documents)</td><td>Keeps the robot on its legs. Follows one speed command.</td></tr>
+<tr><td>Fleet hub</td><td>The Mac</td><td>5 to 10 times per second (design value)</td><td>Holds the state. Steers each robot to its target. Applies the limits and the stop.</td></tr>
+<tr><td>Agent</td><td>OpenClaw Gateway, in Docker on the Mac</td><td>Seconds per turn (estimate)</td><td>Understands the text. Selects robots and targets. Checks the result. Answers you.</td></tr>
+</table></div>
+<p><b>STOP does not pass through the agent.</b> The stop button talks to the hub. The hub tells each robot to stand still. This path works when the agent is busy or broken.</p>
+</section>
+
+<section class="blk" data-id="questions" data-title="Questions">
+<h2>Questions of round 3 (answered)</h2>
+<p>You wrote "go" in the chat. That accepted the recommendation of each question below.</p>
+
+<div class="q" data-q="q1" data-title="1. May step 1 start, with OpenClaw in Docker?">
+  <h3>1. May step 1 start, with OpenClaw in Docker?</h3>
+  <p class="why">Step 1 does four things on the Mac. It starts Docker Desktop. It downloads the official OpenClaw image. It creates the new folder <code>claw/</code> in this repository, with the hub, the simulated dots and the Docker files. It uses <code>OPENROUTER_API_KEY</code> for the agent. Step 1 touches no robot, nothing on the Halo and no live-map file.</p>
+  <label class="opt"><input type="radio" name="q1" value="Yes: OpenClaw in Docker, and build step 1" data-rec><span>Yes: OpenClaw in Docker, and build step 1</span></label>
+  <label class="opt"><input type="radio" name="q1" value="Yes, but install OpenClaw directly on the Mac, without Docker"><span>Yes, but install OpenClaw directly on the Mac, without Docker</span></label>
+  <label class="opt"><input type="radio" name="q1" value="Build the hub and the simulated dots only; no OpenClaw yet"><span>Build the hub and the simulated dots only. No OpenClaw yet.</span></label>
+  <label class="opt"><input type="radio" name="q1" value="Not yet"><span>Not yet</span></label>
+  <textarea placeholder="Note"></textarea>
+</div>
+
+<div class="q" data-q="q2" data-title="2. Which model powers the agent?">
+  <h3>2. Which model powers the agent?</h3>
+  <p class="why">I sent the same request to 6 models through your key: "Send robot 1 to point 3 and robot 2 to point 7", with one tool. Each model got one request, so the times are a first sign and not a benchmark. Inside OpenClaw a turn is slower, because OpenClaw adds its own long instructions (estimate).</p>
+  <div class="scroll"><table>
+  <tr><th>Model</th><th>Time</th><th>Cost of the request</th><th>Result</th></tr>
+  <tr><td><code>anthropic/claude-haiku-5.5</code></td><td>1.5 s</td><td>0.0001 USD</td><td>2 correct tool calls</td></tr>
+  <tr><td><code>z-ai/glm-5.4</code></td><td>1.6 s</td><td>0.0005 USD</td><td>2 correct tool calls</td></tr>
+  <tr><td><code>anthropic/claude-sonnet-5.5</code></td><td>2.1 s</td><td>0.0022 USD</td><td>2 correct tool calls</td></tr>
+  <tr><td><code>openai/gpt-6.1-terra</code></td><td>2.3 s</td><td>0.0004 USD</td><td>2 correct tool calls</td></tr>
+  <tr><td><code>google/gemini-4-hydrogen</code></td><td>2.8 s</td><td>0.0014 USD</td><td>2 correct tool calls</td></tr>
+  <tr><td><code>moonshotai/kimi-k3.1-pro</code></td><td>3.5 s</td><td>0.0021 USD</td><td>2 correct tool calls</td></tr>
+  </table></div>
+  <label class="opt"><input type="radio" name="q2" value="anthropic/claude-haiku-5.5" data-rec><span><code>anthropic/claude-haiku-5.5</code>: the fastest and the cheapest in the test. One setting changes the model later.</span></label>
+  <label class="opt"><input type="radio" name="q2" value="anthropic/claude-sonnet-5.5"><span><code>anthropic/claude-sonnet-5.5</code>: a larger model, for commands with many steps</span></label>
+  <label class="opt"><input type="radio" name="q2" value="Another model"><span>Another model (write the name in the note)</span></label>
+  <textarea placeholder="Model name, if another"></textarea>
+</div>
+
+<div class="q" data-q="q3" data-title="3. How do we find the address of the robot?">
+  <h3>3. How do we find the address of the robot?</h3>
+  <p class="why">Step 3 needs the address and the user name for ssh. Steps 1 and 2 do not. The Mac is on a network with about 510 addresses.</p>
+  <label class="opt"><input type="radio" name="q3" value="Leo gives the address and the user name later" data-rec><span>You give me the address and the user name later, before step 3</span></label>
+  <label class="opt"><input type="radio" name="q3" value="USB: the controller session reads the address through adb"><span>You connect the robot with a USB cable. The controller session reads the address through the debug interface (adb). The USB link dropped about once per second in the last try.</span></label>
+  <label class="opt"><input type="radio" name="q3" value="The controller session may search the venue WiFi for the robot"><span>The controller session searches the venue WiFi. The search sends one connection request to each address, also to the devices of other teams.</span></label>
+  <textarea placeholder="How do you connect to the robot today: browser, ssh or USB? What is at the address x.x.x.150?"></textarea>
+</div>
+</section>
+
+<section class="blk" data-id="order" data-title="Build order">
+<h2>Build order</h2>
+<p>Each step ends with a test that you can watch. Steps 1 and 2 need no robot that walks.</p>
+<div class="scroll"><table>
+<tr><th>Step</th><th>What</th><th>Done when</th></tr>
+<tr><td>1. Fake fleet<br><b>Done</b></td><td>On the Mac: OpenClaw in Docker with the OpenRouter key. The hub with simulated dots and its tool server. A map page with targets and STOP.</td><td>You type "send robot 1 to point 3 and robot 2 to point 7". Both dots arrive. STOP halts both dots within 1 s. Tested: see the section "Step 1 is built".</td></tr>
+<tr><td>2. Person on the map<br><b>Built</b></td><td>The hub reads the positions from the live-map relay. The person with the MaixCAM2 becomes the first real entry in the state.</td><td>You ask "where is everyone?". The agent names the taped point nearest to the person. The position is younger than 3 s. Tested with recorded pictures and the real Halo: see the first section. The test with the live camera is open.</td></tr>
+<tr><td>3. One real robot</td><td>Sidecar for one Gorino M3, started over ssh: walk, turn, posture, stop.</td><td>"Walk forward for 3 seconds" moves the robot. STOP halts it. The robot halts within 2 s when the ssh link closes.</td></tr>
+<tr><td>4. Robot on the map</td><td>The sidecar sends head-camera pictures. The hub reads the position and the heading from the relay.</td><td>The robot stands on a taped point. The map shows it within 1 m of that point, with the correct direction.</td></tr>
+<tr><td>5. Go-to</td><td>The hub steers the real robot with the camera position. The hub tells the agent when the robot arrives.</td><td>From 3 m away, the robot stops within 0.5 m of a taped point, in 3 of 4 tries. The agent reports the arrival in the chat.</td></tr>
+<tr><td>6. Swarm</td><td>The second Gorino M3, the stationary robot, long walks through the venue.</td><td>Your demo story runs twice in a row.</td></tr>
+</table></div>
+<p class="small">Step 3 needs the robot address (question 3).</p>
+</section>
+
+<section class="blk" data-id="parts" data-title="Parts to build">
+<h2>Parts to build</h2>
+<div class="scroll"><table>
+<tr><th>Part</th><th>Runs on</th><th>Status</th><th>Job</th></tr>
+<tr><td>OpenClaw Gateway and agent</td><td>Docker container on the Mac</td><td>Download the official image</td><td>Turns your text into tool calls. One instruction file tells the agent the robot names, the place names and the safety rules.</td></tr>
+<tr><td>Fleet tool server</td><td>Mac, inside the hub</td><td>New, small</td><td>Offers the hub tools to the agent over HTTP.</td></tr>
+<tr><td>Fleet hub</td><td>Mac</td><td>New, in Python</td><td>Global state, tasks, steering to a target, limits, STOP. Reads positions from the live-map relay.</td></tr>
+<tr><td>Sidecar</td><td>Each Gorino M3</td><td>New</td><td>The hub starts it over ssh. It sends the status and the head-camera pictures. It receives commands. It makes the robot stand still when the link closes.</td></tr>
+<tr><td>Simulated robots</td><td>Inside the hub</td><td>New, tiny</td><td>Dots that move at robot speed. They let us build and test with no hardware.</td></tr>
+<tr><td>Live-map relay and localiser</td><td>Mac and Halo</td><td>Exists. Owner: the live-map session.</td><td>Picture in, position and heading out. The hub reads <code>/api/state</code> and posts robot pictures to <code>/api/picture</code>. The hub does not change these files.</td></tr>
+<tr><td>Map page for the fleet</td><td>Browser</td><td>New page, served by the hub</td><td>Shows robots, targets and status from above. Holds the STOP button.</td></tr>
+</table></div>
+
+<details>
+<summary>The tools that the agent gets</summary>
+<div class="scroll"><table>
+<tr><th>Tool</th><th>The agent sends</th><th>The hub answers</th></tr>
+<tr><td><code>get_state</code></td><td>Nothing</td><td>Every robot with position, status and task. Every named place.</td></tr>
+<tr><td><code>goto</code></td><td>Robot, and a place name or x and y</td><td>A task number, at once. The robot walks in the background.</td></tr>
+<tr><td><code>walk</code></td><td>Robot, speed forward, speed sideways, turn rate, seconds (10 at most)</td><td>A task number</td></tr>
+<tr><td><code>posture</code></td><td>Robot, "two legs" or "four legs"</td><td>A task number</td></tr>
+<tr><td><code>stop</code></td><td>Robot, or "all"</td><td>The new state</td></tr>
+<tr><td><code>wait</code></td><td>Task numbers, seconds (45 at most)</td><td>Which tasks ended, and how: arrived, stopped, failed</td></tr>
+</table></div>
+<p>A task returns its number at once. So the agent can start three robots in one turn, and STOP stays possible. <code>wait</code> lets the agent do short steps in order: "robot 1 goes first, then robot 2 follows".</p>
+<p>Each tool lists the allowed robot names and place names. Reason: in my model test, three models wrote "1" for the robot and three wrote "robot 1".</p>
+</details>
+
+<details>
+<summary>One robot in the global state</summary>
+<pre>{
+  "robot": "m3-1",
+  "kind": "gorino-m3",           // or "person", or the stationary robot
+  "can": ["walk", "goto", "posture"],   // empty for a person
+  "link": "ok",                  // "lost" after 3 s with no status
+  "pose": { "x": 12.4, "y": 7.9, "heading_deg": 90,
+            "age_s": 1.2, "source": "camera" },   // null for a robot with no position
+  "posture": "four legs",
+  "upright": true,
+  "task": { "id": 17, "kind": "goto", "target": "point 3", "state": "running" }
+}</pre>
+<p>The hub also keeps the place names. The 12 taped points exist already as "point 1" to "point 12". You can add names such as "entrance" or "stage".</p>
+</details>
+
+<details>
+<summary>Safety rules of the hub</summary>
+<ul>
+  <li><b>STOP without the agent.</b> The button on the map page and one keyboard key go to the hub.</li>
+  <li><b>Lost link means stand still.</b> A sidecar that hears nothing from the hub for 2 s commands speed zero. The Gorino M3 keeps standing at speed zero.</li>
+  <li><b>Old position means pause.</b> A go-to task pauses when the position is older than 5 s.</li>
+  <li><b>Fence.</b> The hub refuses a target outside the floor plan.</li>
+  <li><b>Speed limit.</b> The hub cuts each speed to the limit of that robot type.</li>
+</ul>
+<p class="small">The values 2 s and 5 s are first guesses.</p>
+</details>
+</section>
+
+<section class="blk" data-id="risks" data-title="Risks">
+<h2>Risks, largest first</h2>
+<div class="scroll"><table>
+<tr><th>Risk</th><th>Why it matters</th><th>Cheap check</th></tr>
+<tr><td>Low camera</td><td>No position means no go-to. The map has chest-height pictures only.</td><td>Hold the MaixCAM2 at robot height and watch the live map. About 15 minutes.</td></tr>
+<tr><td>Link from the Mac to the robot</td><td>The hub reaches the robot over ssh on the venue WiFi. The address is unknown and I did not test this link. The USB link of one robot was not stable.</td><td>From the Mac: <code>ssh &lt;user&gt;@&lt;robot&gt; uname -a</code> (question 3).</td></tr>
+<tr><td>Long walks</td><td>50 m takes 4 to 8 minutes at the simulator speeds. Each lost position pauses the walk. The map error is about 1.9 m near point 8. The hub walks in a straight line, so a wall between the robot and the target blocks the walk.</td><td>Measure the speed of the real robot in step 3. Try one long walk in step 5.</td></tr>
+<tr><td>The Halo is shared</td><td>The live-map session saw a load average of 64 from other programs. One picture in ten then needed 1.8 s or more. Each further camera waits for its turn.</td><td>Watch the picture time in the live map before the demo.</td></tr>
+<tr><td>Position while walking</td><td>A walking robot shakes its camera. Blurred pictures may give no position.</td><td>Plan: walk 2 s, stand 1 s, look. Test in step 5.</td></tr>
+<tr><td>Head camera turns</td><td>The M3 head moves. The camera direction is then not the walking direction.</td><td>Keep the head straight during go-to.</td></tr>
+<tr><td>The Mac is the centre</td><td>A sleeping Mac or a stopped Docker Desktop stops the Gateway. A sleeping Mac also stops the hub and the relay.</td><td>Keep the Mac on power. The start script holds the Mac awake and checks Docker.</td></tr>
+</table></div>
+</section>
+
+<section class="blk" data-id="possible" data-title="Evidence">
+<h2>Evidence</h2>
+<details>
+<summary>What is possible, and how I know</summary>
+<p><span class="chip ok">documented</span> means the OpenClaw or robot documents say so. <span class="chip ok">checked</span> means I tested it or looked myself. <span class="chip ok">reported</span> means the live-map session measured it and I did not repeat the test. <span class="chip un">not tested</span> means nobody tried it.</p>
+<div class="scroll"><table>
+<tr><th>Need</th><th>Status</th><th>Fact</th></tr>
+<tr><td>Text command without a chat app</td><td><span class="chip ok">checked</span></td><td>Web chat at <code>http://127.0.0.1:18789/</code>. Command line: <code>openclaw agent --agent main --message "…"</code>. Both use the same chat.</td></tr>
+<tr><td>The agent calls our own tools</td><td><span class="chip ok">checked</span></td><td>One tool server in the Gateway settings under <code>mcp.servers.fleet</code>. The agent sees <code>fleet__goto</code>, <code>fleet__stop</code> and so on. One call may take 60 s at most (default, documented).</td></tr>
+<tr><td>Robots push updates into OpenClaw itself</td><td><span class="chip no">not suitable</span></td><td><code>/hooks/agent</code> starts an agent turn for each call. So the updates go to the hub.</td></tr>
+<tr><td>The hub wakes the agent for a rare event</td><td><span class="chip ok">checked</span></td><td><code>POST /hooks/wake</code> puts one line into the main chat, and the agent answers there. The hub uses it for "robot 1 arrived at point 3".</td></tr>
+<tr><td>Stop through the agent</td><td><span class="chip no">not safe</span></td><td><code>/stop</code> ends the agent turn. A robot that already has a task keeps walking. A new message reaches the agent only after the running tool ends.</td></tr>
+<tr><td>Model through OpenRouter</td><td><span class="chip ok">checked</span></td><td>Your key answered for 6 models, each with correct tool calls (question 2). OpenClaw set-up: <code>openclaw onboard --auth-choice openrouter-api-key</code>. Model name: <code>openrouter/&lt;provider&gt;/&lt;model&gt;</code>. Source: <a href="https://docs.openclaw.ai/providers/openrouter">providers/openrouter</a>.</td></tr>
+<tr><td>OpenClaw in Docker</td><td><span class="chip ok">checked</span></td><td>Official image <code>ghcr.io/openclaw/openclaw</code>, version 2026.12.2, 2.8 GB. The container reaches the hub on the Mac at <code>host.docker.internal</code>. Sources: <a href="https://docs.openclaw.ai/install/docker">install/docker</a>, <a href="https://docs.openclaw.ai/install/docker/networking-and-storage">networking-and-storage</a>.</td></tr>
+<tr><td>Docker on the Mac</td><td><span class="chip ok">checked</span></td><td>Docker 29.8.2 and Docker Compose 5.6.0 are installed. Docker Desktop runs now.</td></tr>
+<tr><td>Tool server over HTTP</td><td><span class="chip ok">checked</span></td><td>The Gateway uses the tool server of the hub by its web address ("Streamable HTTP"). Source: <a href="https://docs.openclaw.ai/tools/mcp">tools/mcp</a>.</td></tr>
+<tr><td>Camera gives x and y</td><td><span class="chip ok">reported</span></td><td>In a replay of a recorded walk, 471 of 512 pictures got a position. Median time: 0.88 s per picture. 90 % of the pictures: below 1.79 s.</td></tr>
+<tr><td>Camera gives the heading</td><td><span class="chip ok">reported</span></td><td>Field <code>heading_deg</code> in each answer: 0 = the +x direction of the plan, 90 = the +y direction. Replay test of the live-map session: median difference of 11 degrees from the walking direction. The heading is valid only when the answer has a fix. I saw the field in the files and did not repeat the test.</td></tr>
+<tr><td>Camera at robot height</td><td><span class="chip un">not tested</span></td><td>The map comes from pictures at chest height. A low camera sees other views.</td></tr>
+<tr><td>A new camera</td><td><span class="chip ok">reported</span></td><td>The localiser learns the lens of each camera by itself. It needs about 100 good pictures. In the replay, the first 30 pictures were 0.36 m off (median), and later pictures 0.016 m.</td></tr>
+<tr><td>Another program gives a picture to the relay</td><td><span class="chip ok">exists</span></td><td><code>POST /api/picture?camera=NAME</code> on the relay. So the robot pictures need no WiFi camera path.</td></tr>
+<tr><td>Several cameras</td><td><span class="chip un">slower</span></td><td>The Halo handles one picture at a time. With 2 cameras, each position is renewed about every 1.8 s (estimate from the 0.88 s).</td></tr>
+<tr><td>Command a real Gorino M3</td><td><span class="chip un">not tested</span></td><td>Walk, turn, stand, and change between two legs and four legs are documented. A program on the robot can use the local command interface.</td></tr>
+<tr><td>A real M3 knows where it is</td><td><span class="chip no">no</span></td><td>No position, no battery level and no fall signal in its documents. The tilt of the body is reported, so the sidecar can detect a fall.</td></tr>
+<tr><td>Simulated M3 on the Halo</td><td><span class="chip un">not tested</span></td><td>The programs run and accept speed, stop and posture. I did not call them. Your colleague had trouble with them.</td></tr>
+<tr><td>Simulated M3 on the Mac</td><td><span class="chip un">partly</span></td><td>The branch <code>gorino-playground</code> walks at 0.1 to 0.2 m/s and prints the position. It has no posture change and no command interface.</td></tr>
+</table></div>
+</details>
+<details>
+<summary>Decided in round 1: how the robots connect to OpenClaw</summary>
+<ul>
+  <li><b>Selected:</b> our own Python hub beside the Gateway. The Gateway sees the hub as one tool server. The hub and STOP keep working when the Gateway restarts.</li>
+  <li><b>Not selected:</b> the hub as a plugin inside the Gateway. It needs TypeScript, and the state stops when the Gateway stops.</li>
+  <li><b>Not selected:</b> each robot as an OpenClaw node. It needs Node.js 24 on every robot, and the tools of a robot disappear when its WiFi drops.</li>
+  <li><b>Not selected:</b> one agent on each robot. The message channel allows 30 messages per minute and cannot cancel a running task.</li>
+</ul>
+</details>
+</section>
+
+
+<section class="blk" data-id="found" data-title="What I checked today">
+<h2>What I checked today</h2>
+<ul>
+  <li><b>This repository.</b> The live map works for one camera on a USB cable. Its relay keeps the last position of each camera and serves it at <code>/api/state</code>. The localiser files now send the heading as <code>heading_deg</code>.</li>
+  <li><b>The Halo, read only.</b> I listed programs, ports and versions over ssh. I changed nothing and I called no service. Two Gorino M3 simulations run there.</li>
+  <li><b>The Mac.</b> Docker and Docker Compose are installed, and Docker Desktop is not running. No OpenClaw image or container exists yet. Port 18789 is free. A search for the robot on the WiFi, without requests to other devices, found nothing.</li>
+  <li><b>The OpenRouter key.</b> One tool-call request to each of 6 models, with <code>OPENROUTER_API_KEY</code>. I did not print or store the key.</li>
+  <li><b>OpenClaw documents</b> at <code>docs.openclaw.ai</code>, read on 2026-12-05. Helper agents read most pages. I read the pages on webhooks, direct tool calls, tool servers, plugin routes, nodes, OpenRouter and Docker myself.</li>
+  <li><b>Gorino M3 documents</b> in the public repositories of mimicverse on GitHub. A helper agent read them. I did not check each page myself.</li>
+  <li><b>From the live-map session, not repeated by me:</b> the replay numbers, the load of the Halo, the lens learning, and the unstable USB link of the robot.</li>
+  <li><b>Not checked:</b> anything on a real robot, and any OpenClaw behaviour in practice. That includes the Docker set-up itself.</li>
+</ul>
+<details>
+<summary>Sources</summary>
+<ul>
+  <li>OpenClaw webhooks: <a href="https://docs.openclaw.ai/automation/cron-jobs/webhooks">automation/cron-jobs/webhooks</a>, <a href="https://docs.openclaw.ai/gateway/config-hooks">gateway/config-hooks</a></li>
+  <li>OpenClaw direct tool call: <a href="https://docs.openclaw.ai/gateway/tools-invoke-http-api">gateway/tools-invoke-http-api</a></li>
+  <li>OpenClaw tool servers (MCP, Model Context Protocol): <a href="https://docs.openclaw.ai/tools/mcp">tools/mcp</a>, <a href="https://docs.openclaw.ai/gateway/config-extensions">gateway/config-extensions</a></li>
+  <li>OpenClaw text entry: <a href="https://docs.openclaw.ai/web/control-ui">web/control-ui</a>, <a href="https://docs.openclaw.ai/cli/agent">cli/agent</a>, <a href="https://docs.openclaw.ai/gateway/openai-http-api">gateway/openai-http-api</a></li>
+  <li>OpenClaw plugins: <a href="https://docs.openclaw.ai/plugins/building-plugins">plugins/building-plugins</a>, <a href="https://docs.openclaw.ai/plugins/architecture-internals/gateway-routes">gateway-routes</a>, <a href="https://docs.openclaw.ai/plugins/sdk-runtime/gateway-and-nodes">sdk-runtime/gateway-and-nodes</a></li>
+  <li>OpenClaw nodes: <a href="https://docs.openclaw.ai/nodes/node-host">nodes/node-host</a>, <a href="https://docs.openclaw.ai/nodes/mcp-and-skills">nodes/mcp-and-skills</a>, <a href="https://docs.openclaw.ai/nodes/command-policy">nodes/command-policy</a></li>
+  <li>OpenClaw stop and steering: <a href="https://docs.openclaw.ai/tools/steer">tools/steer</a>, <a href="https://docs.openclaw.ai/gateway/protocol/rpc-session-control">rpc-session-control</a></li>
+  <li>OpenClaw agent-to-agent channel: <a href="https://docs.openclaw.ai/channels/a2a">channels/a2a</a>. Widgets: <a href="https://docs.openclaw.ai/tools/show-widget">tools/show-widget</a>. Install: <a href="https://docs.openclaw.ai/install/node-compatibility">install/node-compatibility</a></li>
+  <li>Gorino M3: <a href="https://github.com/mimicverse/onboard">mimicverse/onboard</a> (<code>apps/README.md</code>, <code>docs/assembly.md</code>), <a href="https://github.com/mimicverse/onboard-robot-control">onboard-robot-control</a> (<code>docs/walk-model.md</code>, <code>sdk/src/protocol.rs</code>), <a href="https://github.com/mimicverse/onboard-skill-execution">onboard-skill-execution</a></li>
+  <li>This project: <a href="live-map-prd.md">live-map-prd.md</a>, <a href="live-map-summary.html">live-map-summary.html</a>, <a href="../research/05-mujoco-openclaw-integration.md">research/05-mujoco-openclaw-integration.md</a></li>
+</ul>
+</details>
+</section>
+
+<section class="blk" data-id="general" data-title="Anything else">
+<h2>Anything else</h2>
+<p>Write here what the plan misses or gets wrong.</p>
+<textarea id="general" placeholder="Free comment"></textarea>
+</section>
+
+</main>
+
+<div class="bar">
+  <span class="count" id="count"></span>
+  <button class="primary" id="exportBtn">Export markdown</button>
+</div>
+
+<dialog id="dlg">
+  <h2>Your answers</h2>
+  <p class="small">Copy this text and paste it into the chat.</p>
+  <textarea id="md" readonly></textarea>
+  <div class="row">
+    <button class="primary" id="copyBtn">Copy</button>
+    <button id="dlBtn">Download .md</button>
+    <span class="small" id="copied"></span>
+    <span class="sp"></span>
+    <button class="link" id="resetBtn">Clear all input</button>
+    <button id="closeBtn">Close</button>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  const KEY = "claw-controller-round-3";
+  const blank = () => ({ answers: {}, comments: {}, general: "" });
+  let state = blank();
+  try { state = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} updateCount(); };
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+
+  // recommended badges
+  document.querySelectorAll("input[data-rec]").forEach(i => i.parentElement.querySelector("span").append(el("span", "rec", "recommended")));
+
+  // questions: radios give one choice, checkboxes give a list of choices
+  const questions = [...document.querySelectorAll(".q")];
+  const picked = a => a.choices && a.choices.length ? a.choices : (a.choice ? [a.choice] : []);
+  questions.forEach(q => {
+    const id = q.dataset.q, note = q.querySelector("textarea");
+    const a = state.answers[id] || {};
+    q.querySelectorAll("input[type=radio]").forEach(r => {
+      r.checked = r.value === a.choice;
+      r.addEventListener("change", () => { answer(id).choice = r.value; mark(q); save(); });
+    });
+    const boxes = [...q.querySelectorAll("input[type=checkbox]")];
+    boxes.forEach(b => {
+      b.checked = (a.choices || []).includes(b.value);
+      b.addEventListener("change", () => { answer(id).choices = boxes.filter(x => x.checked).map(x => x.value); mark(q); save(); });
+    });
+    note.value = a.note || "";
+    note.addEventListener("input", () => { answer(id).note = note.value; mark(q); save(); });
+    mark(q);
+  });
+  function answer(id) { return state.answers[id] || (state.answers[id] = {}); }
+  function answered(id) { const a = state.answers[id]; return !!(a && (picked(a).length || (a.note || "").trim())); }
+  function mark(q) { q.classList.toggle("answered", answered(q.dataset.q)); }
+  const recommended = q => [...q.querySelectorAll("input[data-rec]")].map(i => i.value);
+
+  // comments on every section and every question
+  const targets = [...document.querySelectorAll("section.blk, .q")];
+  targets.forEach(t => {
+    const id = t.dataset.id || t.dataset.q;
+    if (id === "general" || id === "questions") return;
+    const bar = el("div", "cbar"), list = el("div"), add = el("button", "cadd", "+ Comment");
+    bar.append(list, add); t.append(bar);
+    const render = () => {
+      list.replaceChildren(...(state.comments[id] || []).map((text, i) => {
+        const c = el("div", "comment"), p = el("p", null, text), del = el("button", "link", "Delete");
+        del.addEventListener("click", () => { state.comments[id].splice(i, 1); if (!state.comments[id].length) delete state.comments[id]; save(); render(); });
+        c.append(p, del); return c;
+      }));
+    };
+    add.addEventListener("click", () => {
+      if (bar.querySelector(".cform")) return;
+      const form = el("div", "cform"), ta = el("textarea"), row = el("div", "row"), ok = el("button", "primary", "Save comment"), no = el("button", null, "Cancel");
+      ta.placeholder = "Comment on: " + t.dataset.title;
+      row.append(ok, no); form.append(ta, row); bar.insertBefore(form, add); ta.focus();
+      const commit = () => { const v = ta.value.trim(); if (v) { (state.comments[id] || (state.comments[id] = [])).push(v); save(); render(); } form.remove(); };
+      ok.addEventListener("click", commit);
+      no.addEventListener("click", () => form.remove());
+      ta.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) commit(); });
+    });
+    render();
+  });
+
+  const general = document.getElementById("general");
+  general.value = state.general || "";
+  general.addEventListener("input", () => { state.general = general.value; save(); });
+
+  function updateCount() {
+    const a = questions.filter(q => answered(q.dataset.q)).length;
+    const c = Object.values(state.comments).reduce((n, l) => n + l.length, 0);
+    document.getElementById("count").textContent = `${a} of ${questions.length} questions answered · ${c} comment${c === 1 ? "" : "s"}`;
+  }
+
+  function toMarkdown() {
+    const d = new Date(), pad = n => String(n).padStart(2, "0");
+    const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const quote = s => s.trim().split("\n").map(l => "  " + l).join("\n").trim();
+    const done = questions.filter(q => answered(q.dataset.q)).length;
+    const out = ["# Claw controller plan, round 3", "", `Exported: ${stamp}`, "", `## Answers (${done} of ${questions.length})`, ""];
+    questions.forEach(q => {
+      const a = state.answers[q.dataset.q] || {}, chosen = picked(a), rec = recommended(q), note = (a.note || "").trim();
+      out.push(`### ${q.dataset.title}`);
+      if (chosen.length) chosen.forEach(c => out.push(`- **Answer:** ${c}${rec.includes(c) ? " *(recommended)*" : ""}`));
+      else if (note) out.push("- **Answer:** see note");
+      else out.push(rec.length ? `- **Answer:** _not answered, use the recommendation:_ ${rec.join("; ")}` : "- **Answer:** _not answered_");
+      if (note) out.push(`- **Note:** ${quote(note)}`);
+      (state.comments[q.dataset.q] || []).forEach(c => out.push(`- **Comment:** ${quote(c)}`));
+      out.push("");
+    });
+    const secs = targets.filter(t => t.dataset.id && (state.comments[t.dataset.id] || []).length);
+    out.push("## Comments on the plan", "");
+    if (!secs.length) out.push("_none_", "");
+    secs.forEach(t => { out.push(`### ${t.dataset.title}`); state.comments[t.dataset.id].forEach(c => out.push(`- ${quote(c)}`)); out.push(""); });
+    out.push("## Anything else", "", (state.general || "").trim() || "_none_", "");
+    return out.join("\n");
+  }
+
+  const dlg = document.getElementById("dlg"), md = document.getElementById("md"), copied = document.getElementById("copied");
+  document.getElementById("exportBtn").addEventListener("click", () => { md.value = toMarkdown(); copied.textContent = ""; dlg.showModal(); md.scrollTop = 0; });
+  document.getElementById("closeBtn").addEventListener("click", () => dlg.close());
+  document.getElementById("copyBtn").addEventListener("click", async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(md.value); ok = true; } catch (e) { md.select(); try { ok = document.execCommand("copy"); } catch (e2) {} }
+    copied.textContent = ok ? "Copied." : "Select the text and copy it by hand.";
+  });
+  document.getElementById("dlBtn").addEventListener("click", () => {
+    const a = el("a"); a.href = URL.createObjectURL(new Blob([md.value], { type: "text/markdown" })); a.download = "claw-controller-round-3.md";
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    if (!confirm("Clear all answers and comments on this page?")) return;
+    localStorage.removeItem(KEY); location.reload();
+  });
+  updateCount();
+})();
+</script>
+</body>
+</html>
