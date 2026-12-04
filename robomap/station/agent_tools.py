@@ -1,17 +1,21 @@
 """The state of the robots and the people, and the tools that the OpenClaw agent calls.
 
 The agent reaches the tools at POST /mcp (server.py). The dashboard reads the same state at GET /api/state.
-STOP on the dashboard goes to the fleet directly, not to the agent. The fleet writes each tool call, each button
-press, each command to a robot and each end of a task to the journal (journal.py).
+STOP on the dashboard goes to the fleet directly, not to the agent. The dashboard also adds and removes
+simulated robots (sim.py), and sends them goto and follow through the same tools. The fleet writes each tool
+call, each button press, each command to a robot and each end of a task to the journal (journal.py).
 """
+import itertools
 import json
 import math
 import queue
+import random
 import threading
 import time
 import urllib.request
 from dataclasses import dataclass
 
+from robomap.station import sim
 from robomap.station.arm import MAX_WAVES, Arm
 from robomap.station.journal import Journal
 from robomap.station.tracker import Tracker
@@ -40,8 +44,8 @@ def number(value, name: str) -> float:
 class Task:
     id: int
     robot: str
-    kind: str                     # wave
-    target: str                   # for people: "3 times"
+    kind: str                     # wave, goto or follow
+    target: str                   # for people: "3 times", "point 3", "4 points to point 7"
     state: str = "running"        # then done, stopped, replaced or failed
     awaited: int = 0              # number of wait calls that watch this task now
     note: str = ""                # why the task failed
@@ -52,7 +56,8 @@ class Task:
 
 
 class Fleet:
-    def __init__(self, tracker: Tracker, robots: list, wake=None, journal: Journal | None = None):
+    def __init__(self, tracker: Tracker, robots: list, wake=None, journal: Journal | None = None,
+                 monotonic=time.monotonic):
         self.changed = threading.Condition()      # guards everything below; notified when a task ends
         self.tracker = tracker
         self.robots = {robot.name: robot for robot in robots}
@@ -61,30 +66,51 @@ class Fleet:
         self.latest: dict[str, Task] = {}         # robot name -> its newest task
         self.stop_pressed = False
         self.journal = journal or Journal(tracker.clock)
+        self.monotonic = monotonic                # the clock of the simulated robots, in seconds
+        self.floor: sim.Floor | None = None       # the free floor of the simulated robots, built at the first one
+        self.rng = random.Random()
 
     # ---- the tools of the agent --------------------------------------------------------------------------------
 
     def specs(self) -> list:
+        # The agent may read the list once, so it is the same before and after a person adds a simulated robot.
+        robot = {"type": "string", "description": "Exact robot name, as get_state lists it."}
+        point = {"type": "object", "additionalProperties": False, "properties": {
+            "place": {"type": "string", "description": "Exact place name, as get_state lists it."},
+            "x": {"type": "number", "description": "Plan metres."}, "y": {"type": "number", "description": "Plan metres."}}}
         specs = [
             {"name": "get_state",
              "description": "Read the state of every robot (link, task, and position when the robot carries a "
-                            "camera), of every person who carries a camera (position in plan metres, nearest "
-                            "place, age of the position), of every camera (ready, loading or lost) and the list "
-                            "of named places. Call this before you answer a question about the robots or the people.",
-             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}]
-        if self.robots:
-            specs += [
-                {"name": "stop",
-                 "description": "Stop one robot, or all robots. The robots stand still and their tasks end.",
-                 "inputSchema": {"type": "object", "required": ["robot"], "additionalProperties": False, "properties": {
-                     "robot": {"type": "string", "enum": [*self.robots, "all"]}}}},
-                {"name": "wait",
-                 "description": f"Wait until the given tasks end, {MAX_WAIT_S} seconds at most. Use it after you "
-                                "started a task, then tell the person the result.",
-                 "inputSchema": {"type": "object", "required": ["tasks", "seconds"], "additionalProperties": False,
-                                 "properties": {
-                     "tasks": {"type": "array", "items": {"type": "integer"}, "minItems": 1},
-                     "seconds": {"type": "number", "minimum": 0, "maximum": MAX_WAIT_S}}}}]
+                            "camera or is simulated), of every person who carries a camera (position in plan metres, "
+                            "nearest place, age of the position), of every camera (ready, loading or lost) and the "
+                            "list of named places. Call this before you answer a question about the robots or the people.",
+             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+            {"name": "stop",
+             "description": "Stop one robot, or all robots. The robots stand still and their tasks end.",
+             "inputSchema": {"type": "object", "required": ["robot"], "additionalProperties": False, "properties": {
+                 "robot": {"type": "string", "description": "Exact robot name, as get_state lists it, or all."}}}},
+            {"name": "wait",
+             "description": f"Wait until the given tasks end, {MAX_WAIT_S} seconds at most. Use it after you "
+                            "started a task, then tell the person the result.",
+             "inputSchema": {"type": "object", "required": ["tasks", "seconds"], "additionalProperties": False,
+                             "properties": {
+                 "tasks": {"type": "array", "items": {"type": "integer"}, "minItems": 1},
+                 "seconds": {"type": "number", "minimum": 0, "maximum": MAX_WAIT_S}}}},
+            {"name": "goto",
+             "description": "Send a robot that lists goto in `can` to one point: a named place, or x and y in plan "
+                            "metres. The robot finds its own way around the walls. Give either place, or x and y. "
+                            "Returns a task number, the length of the way in metres and the time in seconds. A new "
+                            "task replaces the running task of the robot.",
+             "inputSchema": {"type": "object", "required": ["robot"], "additionalProperties": False,
+                             "properties": {"robot": robot, **point["properties"]}}},
+            {"name": "follow",
+             "description": "Make a robot that lists follow in `can` walk a trajectory: it goes through the points "
+                            "in the given order, and finds its own way around the walls between them. Each point "
+                            "is a named place, or x and y in plan metres. Returns a task number, the length of the "
+                            "way in metres and the time in seconds. A new task replaces the running task of the robot.",
+             "inputSchema": {"type": "object", "required": ["robot", "points"], "additionalProperties": False,
+                             "properties": {"robot": robot, "points": {"type": "array", "items": point, "minItems": 1,
+                                                                       "maxItems": sim.MAX_POINTS}}}}]
         arms = [name for name, robot in self.robots.items() if "wave" in robot.can]
         if arms:
             specs.append({
@@ -99,12 +125,13 @@ class Fleet:
                               "description": "How many times to play the wave. 1 when the person gives no number."}}}})
         return specs
 
-    def call(self, name: str, arguments: dict):
-        self.journal.add("tool", tool=name, arguments=arguments)
+    def call(self, name: str, arguments: dict, by: str = "agent"):
+        """One tool call. `by` is the sender: the agent, or the dashboard for goto and follow."""
+        self.journal.add("tool", tool=name, arguments=arguments, by=by)
         try:
             return self.dispatch(name, arguments)
         except Refused as refusal:
-            self.journal.add("refused", tool=name, reason=str(refusal))
+            self.journal.add("refused", tool=name, reason=str(refusal), by=by)
             raise
 
     def dispatch(self, name: str, arguments: dict):
@@ -156,6 +183,19 @@ class Fleet:
             self.journal.add("command", robot=robot, command="wave", detail=task.target, task=task.id)
             return {"task": task.id, "seconds": arm.wave(int(times))}
 
+    def goto(self, robot: str, place: str | None = None, x=None, y=None) -> dict:
+        with self.changed:
+            return self.move(robot, "goto", [{"place": place, "x": x, "y": y}])
+
+    def follow(self, robot: str, points: list) -> dict:
+        with self.changed:
+            if not isinstance(points, list) or not 1 <= len(points) <= sim.MAX_POINTS:
+                raise Refused(f"points must be a list of 1 to {sim.MAX_POINTS} points")
+            for item in points:
+                if not isinstance(item, dict) or set(item) - {"place", "x", "y"}:
+                    raise Refused('each point must be {"place": name} or {"x": metres, "y": metres}')
+            return self.move(robot, "follow", points)
+
     def wait(self, tasks: list, seconds) -> dict:
         with self.changed:
             unknown = [ident for ident in tasks if ident not in self.tasks]
@@ -193,14 +233,76 @@ class Fleet:
             if ended:
                 self.end(arm.name, *ended)
 
+    # ---- the simulated robots of the dashboard -----------------------------------------------------------------
+
+    def add_sim(self) -> str:
+        """Put a new simulated robot on a random point of the free floor. Returns its name."""
+        with self.changed:
+            floor = self.floor_now()
+            if sum(robot.kind == "sim" for robot in self.robots.values()) >= sim.MAX_SIMS:
+                raise Refused(f"the station has {sim.MAX_SIMS} simulated robots already: remove one first")
+            name = next(name for name in (f"sim-{k}" for k in itertools.count(1))
+                        if name not in self.robots and name not in self.tracker.cameras)
+            try:
+                x, y = floor.random_point(self.rng)
+            except sim.Unreachable as why:
+                raise Refused(str(why)) from None
+            self.robots[name] = sim.SimRobot(
+                name, floor, x, y, publish=lambda answer: self.tracker.record(answer, self.tracker.clock()),
+                frozen=lambda: self.stop_pressed, clock=self.monotonic, rng=self.rng)
+            self.journal.add("sim", action="add", robot=name, x=round(x, 2), y=round(y, 2))
+            return name
+
+    def remove_sim(self, name: str) -> None:
+        with self.changed:
+            if self.robot(name).kind != "sim":
+                raise Refused(f"{name} is not a simulated robot: the dashboard removes only those")
+            task = self.latest.get(name)
+            if task and task.state == "running":
+                self.end(name, "stopped")
+            del self.robots[name]
+            self.latest.pop(name, None)
+            self.tracker.drop(name)
+            self.journal.add("sim", action="remove", robot=name)
+
     # ---- inside: call these with self.changed held -------------------------------------------------------------
 
     def robot(self, name: str):
         if name not in self.robots:
             if name in self.tracker.cameras:
                 raise Refused(f"{name} is a person with a camera. The station cannot command a person.")
-            raise Refused(f"unknown robot {name!r}. Robots: {', '.join(self.robots)}")
+            raise Refused(f"unknown robot {name!r}. Robots: {', '.join(self.robots) or 'none'}")
         return self.robots[name]
+
+    def floor_now(self) -> sim.Floor:
+        if self.tracker.venue is None:
+            raise Refused("the floor plan is not loaded yet: the first locator still loads the map")
+        if self.floor is None:
+            self.floor = sim.Floor(self.tracker.venue)
+        return self.floor
+
+    def move(self, robot: str, kind: str, items: list) -> dict:
+        """Plan the way through the points of a goto or a follow, then start the task."""
+        mover = self.robot(robot)
+        if kind not in mover.can:
+            raise Refused(f"{robot} cannot do {kind}")
+        floor, places = self.floor_now(), self.tracker.venue["places"]
+        start = here = (mover.x, mover.y)
+        route, labels = [], []
+        for item in items:
+            goal, label = point_of(item, places)
+            try:
+                route += floor.route(here, goal)
+            except sim.Unreachable as why:
+                raise Refused(f"{robot} cannot reach {label}: {why}") from None
+            here = route[-1]
+            labels.append(label)
+        target = labels[0] if kind == "goto" else f"{len(labels)} point{'s' if len(labels) > 1 else ''} to {labels[-1]}"
+        task = self.start(robot, kind, target)
+        mover.drive(route)
+        self.journal.add("command", robot=robot, command=kind, detail=target, task=task.id)
+        metres = sim.length_of(start, route)
+        return {"task": task.id, "metres": round(metres, 1), "seconds": math.ceil(metres / sim.SPEED_M_S) + 2}
 
     def start(self, robot: str, kind: str, target: str) -> Task:
         if kind not in self.robot(robot).can:
@@ -248,20 +350,40 @@ class Fleet:
             shown["nearest_place"] = near(places, position)
         return shown
 
+    def tick(self) -> None:
+        """One step of every robot: a lost link fails the running task; a robot may report the end of its task."""
+        with self.changed:
+            for name, robot in self.robots.items():
+                task = self.latest.get(name)
+                if task and task.state == "running" and robot.link() == "lost":
+                    self.end(name, "failed", f"The station lost the link to {name}.")
+                ended = robot.tick()
+                if ended:
+                    self.end(name, *ended)
+
     def run(self) -> None:
         while True:
             time.sleep(TICK_S)
-            with self.changed:
-                for name, robot in self.robots.items():
-                    task = self.latest.get(name)
-                    if task and task.state == "running" and robot.link() == "lost":
-                        self.end(name, "failed", f"The station lost the link to {name}.")
-                    robot.tick()
+            self.tick()
+
+
+def point_of(item: dict, places: list) -> tuple[tuple[float, float], str]:
+    """The point of {"place": name} or {"x": metres, "y": metres}, and its name for people."""
+    place, x, y = item.get("place"), item.get("x"), item.get("y")
+    if (place is None) == (x is None and y is None) or (x is None) != (y is None):
+        raise Refused("give a point as place, or as x and y")
+    if place is not None:
+        named = next((p for p in places if p["name"] == place), None)
+        if named is None:
+            raise Refused(f"unknown place {place!r}. Places: {', '.join(p['name'] for p in places) or 'none'}")
+        return (named["x"], named["y"]), place
+    goal = (number(x, "x"), number(y, "y"))
+    return goal, f"x {goal[0]:.1f}, y {goal[1]:.1f}"
 
 
 def pose_of(position: dict) -> dict:
     return {"x": round(position["x"], 2), "y": round(position["y"], 2), "heading_deg": round(position["heading_deg"]),
-            "age_s": position["age_s"], "old": position["old"], "source": "camera"}
+            "age_s": position["age_s"], "old": position["old"], "source": position["source"]}
 
 
 def near(places: list, position: dict) -> dict | None:

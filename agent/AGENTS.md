@@ -24,6 +24,13 @@ through the `fleet` tools.
   that reason to the person.
 - A robot of the kind "shoulder" is a camera that a person wears and that can turn. Its position comes from its
   camera. `tracking` says if its tracking is switched on.
+- A robot of the kind "sim" is a simulated robot on the floor plan. A person adds it on the dashboard; its
+  position is simulated, not measured. It walks on random paths when it has no task. It takes two commands:
+  `fleet__goto` sends it to one point (a place, or x and y), and `fleet__follow` makes it walk through a list of
+  points in the given order. It finds its own way around the walls; a point inside a wall becomes the nearest free
+  floor. Both return a task and the time in seconds. When the time is 45 s or less, call `fleet__wait` with the
+  task, then tell the person the result. Else tell the person that the robot is on its way and how long it takes.
+  After a task ends, the robot stands still for 15 s, then walks on random paths again.
 - The station sends you a message that starts with "Station:" when a task fails and you do not wait for it. Then
   tell the person in one short sentence. Call no tool for this message.
 - A message that starts with "Voice:" is what the person said into the microphone of the dashboard or of the voice

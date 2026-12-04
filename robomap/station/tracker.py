@@ -111,6 +111,13 @@ class Tracker:
             self.last_fix.clear()
             self.publish(self.snapshot())
 
+    def drop(self, camera: str) -> None:
+        """Drop every answer of one camera, so that its marker leaves the map: a simulated robot that a person removed."""
+        with self.lock:
+            self.answers = deque(answer for answer in self.answers if answer["camera"] != camera)
+            self.last_fix.pop(camera, None)
+            self.publish(self.snapshot())
+
     def snapshot(self) -> dict:
         """All that a dashboard page needs when it opens: the trail of each camera and its newest fix."""
         with self.lock:
@@ -122,10 +129,10 @@ class Tracker:
                     "answers": sorted(older, key=lambda a: a["seq"]) + recent}
 
     def positions(self) -> dict[str, dict]:
-        """The newest position of each camera that has one, with its age."""
+        """The newest position of each camera that has one, with its age. `source` is "sim" for a simulated robot."""
         with self.lock:
             now = self.clock()
-            return {name: {"x": a["x"], "y": a["y"], "heading_deg": a["heading_deg"],
+            return {name: {"x": a["x"], "y": a["y"], "heading_deg": a["heading_deg"], "source": a.get("source", "camera"),
                            "age_s": round((now - a["taken"]) / 1000, 1), "old": now - a["taken"] > OLD_MS}
                     for name, a in self.last_fix.items()}
 

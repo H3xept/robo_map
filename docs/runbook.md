@@ -168,6 +168,24 @@ follower, on `can0` of the Halo. The follower has the same motors and the same z
 The tool only listens to `can0`. Every take also goes to `data/motions/`. The sidecar refuses a wave that turns a
 joint faster than `TOP_DEG_S` in `arm_sidecar.py`, and it keeps each joint inside `LIMITS_DEG`.
 
+## Simulated robots
+
+A simulated robot needs no hardware. It needs the floor plan only, so the playback works:
+`python3 -m robomap.station --playback venue/sample-session --loop`.
+
+1. Press **+ Sim robot** in the Robots section of the dashboard. A robot appears on a random point of the free floor
+   as a square marker, with the name `sim-1`, `sim-2` and so on. A station takes up to 6.
+2. Without a command, the robot walks on random paths. It stays at least 0.2 m from the walls of the floor plan.
+3. To send it to one point, press **Go to** on its card, then click the floor. To give it a path, press **Draw
+   path**, click the points in order, then press **Send path**. A dashed line shows its way to the end of the task.
+4. The agent sends the same commands with the tools `goto` and `follow`, for example "send sim-1 to point 6".
+5. After a task ends, the robot stands still for 15 s, then walks at random again. STOP stops every simulated robot
+   too, and none moves until Release STOP.
+6. **Remove** on its card takes the robot off the station. The robots end with the station.
+
+A point inside a wall becomes the nearest free floor within 1.5 m. The station refuses a point outside the floor
+plan, or a point that walls close off from the robot, and the dashboard shows the reason.
+
 ## Voice commands
 
 A person holds **Hold to talk** on the dashboard (or the T key), speaks, and lets go. The station turns the
