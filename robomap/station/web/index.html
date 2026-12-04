@@ -70,7 +70,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 .tag-text{font:600 12px/1 var(--body);fill:#fff}
 
 /* ---- the console panel ---- */
-.panel{width:clamp(290px,31vw,370px);flex:none;overflow:auto;border-left:1px solid var(--enamel-line);padding:6px 16px 24px}
+.panel{width:clamp(290px,31vw,370px);flex:none;display:flex;flex-direction:column;overflow:hidden;border-left:1px solid var(--enamel-line)}
+.panel.wide{width:clamp(320px,38vw,500px)}
+.pane{flex:1;min-height:0;overflow:auto;padding:6px 16px 24px}
 .panel section{padding:14px 0;border-bottom:1px solid var(--enamel-line)}
 .panel h2{display:flex;align-items:baseline;gap:8px;margin:0 0 10px;font:19px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint)}
 .panel h2 small{font:12px/1 var(--mono);letter-spacing:0;color:var(--paint-muted)}
@@ -105,13 +107,73 @@ details li + li{margin-top:4px}
 .keylist{list-style:none;padding:0!important}
 .keylist li{display:flex;gap:10px;align-items:center}
 .keylist svg{flex:none}
+.badge.ok{background:var(--lamp-ok);color:#0B1F13}
+
+/* ---- the panel tabs: fleet, chat, log ---- */
+.tabs{flex:none;display:flex;padding:8px 16px 0;border-bottom:1px solid var(--enamel-line)}
+.tabs button{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;background:none;border:0;border-bottom:3px solid transparent;padding:9px 6px 6px;font:17px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted)}
+.tabs button:hover{color:var(--paint)}
+.tabs button[aria-selected=true]{color:var(--paint);border-bottom-color:var(--tape)}
+.tabs .dot{width:8px;height:8px;border-radius:50%;background:var(--tape);margin-top:-3px}
+.tabs small{font:11px/1 var(--mono);letter-spacing:0;color:var(--paint-muted);margin-top:-3px}
+
+/* ---- the chat with the agent ---- */
+.chat{display:flex;flex-direction:column;padding:0}
+.talk{flex:1;min-height:0;overflow:auto;list-style:none;margin:0;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:88%;padding:8px 11px 6px;border-radius:9px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg time{display:block;font:11px/1.3 var(--mono);opacity:.65;margin-top:3px}
+.msg.person{align-self:flex-end;background:var(--paint);color:var(--enamel);border-bottom-right-radius:2px}
+.msg.agent{align-self:flex-start;background:var(--enamel-2);border-bottom-left-radius:2px}
+.msg.agent.quiet{color:var(--paint-muted);font-style:italic}
+.msg.station{align-self:stretch;max-width:none;border-radius:3px;background:#3A2B29;border-left:4px solid var(--lamp-lost);color:#FFD2CC;font-size:13px}
+.steps{align-self:flex-end;max-width:88%;list-style:none;margin:-4px 0 0;padding:2px 0 2px 10px;border-left:2px solid var(--enamel-line);font:12px/1.55 var(--mono);color:var(--paint-muted)}
+.steps li::before{content:"› ";color:var(--tape)}
+.steps .bad{color:#FFB4AC}
+.working{align-self:flex-start;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--paint-muted)}
+.working .lamp{animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.25}}
+.intro{margin:auto 0 0;color:var(--paint-muted);font-size:13px}
+.intro p{margin:0 0 10px}
+.asks{display:flex;flex-wrap:wrap;gap:6px}
+.asks button{background:none;border:1px solid var(--enamel-line);border-radius:999px;padding:5px 11px;font-size:13px;color:var(--paint)}
+.asks button:hover:not(:disabled){border-color:var(--tape);color:var(--tape)}
+.asks button:disabled{opacity:.45;cursor:default}
+.chat-note{flex:none;margin:0;padding:8px 16px;font-size:13px;color:#FFB4AC;border-top:1px solid var(--enamel-line)}
+.chat-note.off{color:var(--paint-muted)}
+.say{flex:none;display:flex;gap:8px;padding:10px 16px 14px;border-top:1px solid var(--enamel-line)}
+.say textarea{flex:1;min-width:0;resize:none;background:var(--enamel-2);color:var(--paint);border:1px solid var(--enamel-line);border-radius:6px;padding:8px 10px;font:14px/1.4 var(--body)}
+.say textarea::placeholder{color:var(--paint-muted)}
+.say textarea:disabled{opacity:.5}
+.say button{flex:none;background:var(--tape);color:var(--floor-ink);border:0;border-radius:6px;padding:4px 14px 0;font:18px/1 var(--display);letter-spacing:.06em;text-transform:uppercase}
+.say button:disabled{opacity:.35;cursor:default}
+
+/* ---- the event log ---- */
+.log-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0 8px}
+.log-head h2{margin:0!important}
+.seg{display:flex;border:1px solid var(--enamel-line);border-radius:5px;overflow:hidden}
+.seg button{background:none;border:0;padding:6px 9px 5px;font:12px/1 var(--mono);color:var(--paint-muted);white-space:nowrap}
+.seg button:hover{color:var(--paint)}
+.seg button[aria-pressed=true]{background:var(--paint);color:var(--enamel)}
+#lanes{display:block;width:100%;overflow:visible}
+.lane-name{font:11px/1 var(--mono);fill:var(--paint-muted)}
+.lane-tick{font:10px/1 var(--mono);fill:var(--paint-muted)}
+.events{list-style:none;margin:6px 0 0;padding:0}
+.ev{display:grid;grid-template-columns:62px 1fr;column-gap:10px;padding:7px 0;border-top:1px solid var(--enamel-line);font-size:13px}
+.ev time{grid-row:span 2;font:12px/1.55 var(--mono);color:var(--paint-muted)}
+.ev .route{font:11px/1.5 var(--mono);text-transform:uppercase;letter-spacing:.03em;color:var(--paint-muted)}
+.ev.in .route{color:var(--tape)}
+.ev.out .route{color:var(--lamp-ok)}
+.ev .what{overflow-wrap:anywhere;white-space:pre-wrap}
+.ev.read .what{color:var(--paint-muted)}
 
 @media (max-width:1000px){.feed span:last-child{display:none}.mode i{display:none}}
 @media (max-width:760px){
   body{overflow:auto}
   .app{flex-direction:column}
   .floor{flex:none;height:58vh}
-  .panel{width:auto;border-left:0;border-top:1px solid var(--enamel-line);overflow:visible}
+  .panel,.panel.wide{width:auto;border-left:0;border-top:1px solid var(--enamel-line);overflow:visible}
+  .pane{overflow:visible}
+  .chat{height:72vh}
   .bar{gap:10px;padding-left:12px}
   .mode{display:none}
   .stop .key{display:none}
@@ -143,17 +205,40 @@ details li + li{margin-top:4px}
     </div>
     <div class=alerts id=alerts aria-live=polite></div>
   </section>
-  <aside class=panel aria-label="People, robots and cameras">
-    <section><h2>People <small id=people-n></small></h2><ul class=rows id=people></ul></section>
-    <section><h2>Robots <small id=robots-n></small></h2><div id=robots></div></section>
-    <section><h2>Cameras <small id=cameras-n></small></h2><ul class=rows id=cameras></ul></section>
-    <details id=notes-box hidden><summary>Map notes</summary><ul id=notes></ul></details>
-    <details><summary>Key</summary><ul class=keylist>
-      <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><rect x=-9 y=-2 width=18 height=4 fill="#F2C100" stroke="#222B29" stroke-width=.8 transform="rotate(45)"/><rect x=-9 y=-2 width=18 height=4 fill="#F2C100" stroke="#222B29" stroke-width=.8 transform="rotate(-45)"/></svg>Taped point on the floor; the dashed ring is 1 m around it</li>
-      <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><path d="M0 0L10 -6A12 12 0 0 1 10 6Z" fill="#1D4FD8" opacity=.3 /><circle r=5 fill="#1D4FD8" stroke="#fff" stroke-width=2 /></svg>A camera and the way it looks; each camera has its own colour</li>
-      <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><circle r=5 fill="#858B87" stroke="#fff" stroke-width=2 /></svg>Grey: the newest position comes from a picture older than 5 s</li>
-      <li><svg width=22 height=22 viewBox="0 0 22 22" aria-hidden=true><path d="M2 18L9 9L14 13L20 4" fill=none stroke="#1D4FD8" stroke-width=2.5 /></svg>Line: the path of the last 60 s; it fades with age</li>
-    </ul></details>
+  <aside class=panel id=panel aria-label="Station">
+    <nav class=tabs role=tablist aria-label="Panel">
+      <button type=button role=tab id=tab-fleet aria-controls=pane-fleet aria-selected=true>Fleet</button>
+      <button type=button role=tab id=tab-chat aria-controls=pane-chat aria-selected=false tabindex=-1>Chat <i class=dot id=chat-dot hidden></i></button>
+      <button type=button role=tab id=tab-log aria-controls=pane-log aria-selected=false tabindex=-1>Log <small id=log-n></small></button>
+    </nav>
+    <div class=pane id=pane-fleet role=tabpanel aria-labelledby=tab-fleet>
+      <section><h2>People <small id=people-n></small></h2><ul class=rows id=people></ul></section>
+      <section><h2>Robots <small id=robots-n></small></h2><div id=robots></div></section>
+      <section><h2>Cameras <small id=cameras-n></small></h2><ul class=rows id=cameras></ul></section>
+      <details id=notes-box hidden><summary>Map notes</summary><ul id=notes></ul></details>
+      <details><summary>Key</summary><ul class=keylist>
+        <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><rect x=-9 y=-2 width=18 height=4 fill="#F2C100" stroke="#222B29" stroke-width=.8 transform="rotate(45)"/><rect x=-9 y=-2 width=18 height=4 fill="#F2C100" stroke="#222B29" stroke-width=.8 transform="rotate(-45)"/></svg>Taped point on the floor; the dashed ring is 1 m around it</li>
+        <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><path d="M0 0L10 -6A12 12 0 0 1 10 6Z" fill="#1D4FD8" opacity=.3 /><circle r=5 fill="#1D4FD8" stroke="#fff" stroke-width=2 /></svg>A camera and the way it looks; each camera has its own colour</li>
+        <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><circle r=5 fill="#858B87" stroke="#fff" stroke-width=2 /></svg>Grey: the newest position comes from a picture older than 5 s</li>
+        <li><svg width=22 height=22 viewBox="0 0 22 22" aria-hidden=true><path d="M2 18L9 9L14 13L20 4" fill=none stroke="#1D4FD8" stroke-width=2.5 /></svg>Line: the path of the last 60 s; it fades with age</li>
+      </ul></details>
+    </div>
+    <div class="pane chat" id=pane-chat role=tabpanel aria-labelledby=tab-chat hidden>
+      <ol class=talk id=talk aria-live=polite aria-label="Chat with the OpenClaw agent"></ol>
+      <p class=chat-note id=chat-note hidden></p>
+      <form class=say id=say>
+        <textarea id=say-text rows=2 maxlength=4000 aria-label="Message to the agent" placeholder="Message the agent. Enter sends, Shift+Enter is a new line."></textarea>
+        <button type=submit id=say-send>Send</button>
+      </form>
+    </div>
+    <div class=pane id=pane-log role=tabpanel aria-labelledby=tab-log hidden>
+      <div class=log-head><h2>Timeline</h2>
+        <div class=seg role=group aria-label="Time on the timeline"><button type=button data-window=600000 aria-pressed=true>10 min</button><button type=button data-window=3600000 aria-pressed=false>1 h</button></div></div>
+      <svg id=lanes role=img aria-label="Events of each sender and robot over time"></svg>
+      <div class=log-head><h2>Events</h2>
+        <div class=seg role=group aria-label="Which events"><button type=button data-filter=all aria-pressed=true>All</button><button type=button data-filter=received aria-pressed=false>Received</button><button type=button data-filter=robots aria-pressed=false>To robots</button></div></div>
+      <ol class=events id=events></ol>
+    </div>
   </aside>
 </main>
 
@@ -619,13 +704,299 @@ function onState(state) {
   if (state.cameras) showCameras(state.cameras);
   const lost = (state.cameras || []).filter(c => c.state === 'lost');
   alertSet('cameras', lost.length ? `${lost.map(c => c.name).join(', ')}: ${lost[0].message || 'the camera is lost'}` : '', 'warn');
+  if (state.robots) robotNames = state.robots.map(r => r.robot);
+  if (typeof state.chat === 'boolean' && (state.chat !== chatOn || !chatKnown)) { chatOn = state.chat; chatKnown = true; drawTalk(false); }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The event stream: positions.
+// The panel tabs: Fleet, Chat, Log.
+const TABS = ['fleet', 'chat', 'log'];
+let tab = 'fleet';
+function showTab(name) {
+  tab = TABS.includes(name) ? name : 'fleet';
+  for (const t of TABS) {
+    $(`tab-${t}`).setAttribute('aria-selected', String(t === tab));
+    $(`tab-${t}`).tabIndex = t === tab ? 0 : -1;
+    $(`pane-${t}`).hidden = t !== tab;
+  }
+  $('panel').classList.toggle('wide', tab !== 'fleet');
+  try { localStorage.setItem('robomap.tab', tab); } catch { /* private mode: the tab is not kept */ }
+  if (tab === 'chat') { $('chat-dot').hidden = true; drawTalk(true); }
+  if (tab === 'log') drawLog();
+}
+for (const t of TABS) $(`tab-${t}`).onclick = () => showTab(t);
+document.querySelector('.tabs').addEventListener('keydown', event => {
+  const step = {ArrowRight: 1, ArrowLeft: -1}[event.key];
+  if (!step) return;
+  showTab(TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length]);
+  $(`tab-${tab}`).focus();
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The event log of the station (journal.py): the chat, the tool calls of the agent, the buttons, the robot commands.
+let logEvents = [];            // oldest first
+let robotNames = [];
+const MAX_LOG = 2000;          // journal.MAX_EVENTS
+const clockText = t => new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false});
+// The agent writes **bold** like Markdown. The text stays text (no HTML); only the bold parts become <b>.
+function richText(text, parent) {
+  text.split(/\*\*([^*\n]+)\*\*/).forEach((part, i) => {
+    if (i % 2) element('b', '', part, parent); else if (part) parent.append(part);
+  });
+  return parent;
+}
+
+function toolText(tool, a) {
+  if (tool === 'get_state') return 'read the state';
+  if (tool === 'wave') return `wave ${a.robot}${a.times ? `, ${a.times} time${a.times === 1 ? '' : 's'}` : ''}`;
+  if (tool === 'wait') return `wait for task ${(a.tasks || []).join(', ')}, ${a.seconds} s at most`;
+  if (tool === 'stop') return `stop ${a.robot}`;
+  return `${tool} ${JSON.stringify(a)}`;
+}
+
+// What one event says: who sent it to whom (`route`), the text, and its direction for the station.
+function describe(e) {
+  switch (e.kind) {
+    case 'said':
+      if (e.who === 'person') return {route: 'person → agent', text: e.text, dir: 'in'};
+      if (e.who === 'agent') return {route: 'agent → person', text: e.text || 'answered without text'};
+      return {route: 'station → person', text: e.text, badge: ['error', 'bad']};
+    case 'tool':
+      return {route: 'agent → station', text: toolText(e.tool, e.arguments || {}), dir: 'in', read: e.tool === 'get_state'};
+    case 'refused':
+      return {route: 'station → agent', text: `refused ${e.tool}: ${e.reason}`, badge: ['refused', 'bad']};
+    case 'button':
+      return {route: 'dashboard → station', text: e.button === 'stop' ? 'STOP pressed' : 'STOP released', dir: 'in',
+              badge: e.button === 'stop' ? ['stop', 'bad'] : null};
+    case 'command':
+      return {route: `station → ${e.robot}`, text: `${e.command}${e.detail ? ` ${e.detail}` : ''}${e.task ? ` · task ${e.task}` : ''}`, dir: 'out'};
+    case 'task':
+      return {route: `${e.robot} → station`, text: `task ${e.task} (${e.command} ${e.target}) ${e.state}${e.note ? `: ${e.note}` : ''}`,
+              badge: [e.state, e.state === 'failed' ? 'bad' : e.state === 'done' ? 'ok' : '']};
+    case 'wake':
+      return {route: 'station → agent', text: e.text};
+    default:
+      return {route: e.kind, text: JSON.stringify(e)};
+  }
+}
+
+function onLog(events) {
+  logEvents = events.slice(-MAX_LOG);
+  drawTalk(true);
+  drawLog();
+}
+
+function onLogged(event) {
+  if (logEvents.length && event.seq <= logEvents[logEvents.length - 1].seq) return;
+  logEvents.push(event);
+  if (logEvents.length > MAX_LOG) logEvents.shift();
+  if (event.kind === 'said' && event.who !== 'person' && tab !== 'chat') $('chat-dot').hidden = false;
+  drawTalk(false);
+  drawLog();
+}
+
+// ---- the chat ----
+let chatOn = false, chatKnown = false, sending = false;
+const ASKS = ['Where is everyone?', 'Wave the arm', 'What can the robots do?'];
+
+// The person message that waits for its answer, or null. It comes from the log, so every open page shows it.
+function waiting() {
+  for (let i = logEvents.length - 1; i >= 0; i--) {
+    const e = logEvents[i];
+    if (e.kind === 'said') return e.who === 'person' ? e : null;
+  }
+  return null;
+}
+
+function drawTalk(jump) {
+  const talk = $('talk');
+  const atEnd = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 40;
+  const items = [];
+  let steps = null;
+  for (const e of logEvents) {
+    if (e.kind === 'said') {
+      const quiet = e.who === 'agent' && !e.text;
+      const msg = element('li', `msg ${e.who}${quiet ? ' quiet' : ''}`, quiet ? 'The agent answered without text.' : null);
+      if (!quiet) richText(e.text, msg);
+      element('time', '', clockText(e.t), msg);
+      items.push(msg);
+      steps = e.who === 'person' ? element('li', 'steps') : null;      // what the agent did for this message
+      if (steps) items.push(steps);
+    } else if (steps && (e.kind === 'tool' || e.kind === 'refused')) {
+      element('div', e.kind === 'refused' ? 'bad' : '', describe(e).text, steps).title = clockText(e.t);
+    }
+  }
+  const pending = waiting();
+  if (pending) {
+    const work = element('li', 'working');
+    element('span', 'lamp wait', null, work);
+    work.append(`The agent is working · ${ageText(serverNow() - pending.t)}`);
+    items.push(work);
+  }
+  if (!items.length) {
+    const intro = element('li', 'intro');
+    element('p', '', 'Ask the OpenClaw agent where the people and the robots are, or tell it to command a robot. ' +
+                     'Esc stops every robot, also while you type here.', intro);
+    const asks = element('div', 'asks', null, intro);
+    for (const ask of ASKS) {
+      const button = element('button', '', ask, asks);
+      button.type = 'button';
+      button.disabled = !chatOn;
+      button.onclick = () => send(ask);
+    }
+    items.push(intro);
+  }
+  talk.replaceChildren(...items.filter(item => !item.classList.contains('steps') || item.childElementCount));
+  if (jump || atEnd) talk.scrollTop = talk.scrollHeight;
+  showSay();
+}
+
+function chatNote(text, kind = '') {
+  $('chat-note').hidden = !text;
+  $('chat-note').className = `chat-note ${kind}`;
+  $('chat-note').textContent = text;
+}
+
+function showSay() {
+  const busy = sending || !!waiting();
+  $('say-text').disabled = !chatOn;
+  $('say-send').disabled = !chatOn || busy || !$('say-text').value.trim();
+  $('say-send').title = busy ? 'The agent still answers the last message' : '';
+  if (chatKnown && !chatOn) chatNote('The chat is off: the station has no link to the OpenClaw agent. Start the station with agent/start.sh.', 'off');
+  else if ($('chat-note').classList.contains('off')) chatNote('');
+}
+
+async function send(text) {
+  text = text.trim();
+  if (!text || !chatOn || sending || waiting()) return;
+  sending = true;
+  chatNote('');
+  $('say-text').value = '';
+  showSay();
+  try {
+    const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                body: JSON.stringify({text})});
+    const body = await response.json().catch(() => ({}));
+    // 502: the log already has the message and the reason from the station. Other errors: the station kept nothing.
+    if (!response.ok && response.status !== 502) {
+      if (!$('say-text').value) $('say-text').value = text;
+      chatNote(body.error || `The station answered ${response.status}.`);
+    }
+  } catch (error) {
+    if (!$('say-text').value) $('say-text').value = text;
+    chatNote(`The message did not reach the station (${error.message}). Send it again.`);
+  } finally {
+    sending = false;
+    showSay();
+  }
+}
+
+$('say').onsubmit = event => { event.preventDefault(); send($('say-text').value); };
+$('say-text').addEventListener('input', showSay);
+$('say-text').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    send($('say-text').value);
+  }
+});
+
+// ---- the log ----
+let logFilter = 'all', laneWindow = 600000;
+const FILTERS = {
+  all: () => true,
+  received: e => ['tool', 'refused', 'button'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
+  robots: e => e.kind === 'command' || e.kind === 'task',
+};
+const LANES = {said: 'chat', tool: 'agent', refused: 'agent', wake: 'agent', button: 'dashboard'};
+const laneOf = e => e.robot || LANES[e.kind];
+
+function segment(attribute, apply) {
+  const buttons = [...document.querySelectorAll(`[${attribute}]`)];
+  for (const button of buttons) {
+    button.onclick = () => {
+      for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
+      apply(button.getAttribute(attribute));
+      drawLog();
+    };
+  }
+}
+segment('data-window', value => { laneWindow = Number(value); });
+segment('data-filter', value => { logFilter = value; });
+
+function markColour(info) {
+  if (info.badge && info.badge[1] === 'bad') return '#FF5A4E';
+  if (info.read) return '#6E7C76';
+  if (info.dir === 'out') return '#45C27A';
+  if (info.dir === 'in') return '#F2C100';
+  return '#E9EDE6';
+}
+
+// One lane per sender (chat, agent, dashboard) and one per robot; each event is a mark at its time.
+function drawLanes() {
+  const lanes = $('lanes');
+  const W = Math.max(200, lanes.clientWidth || lanes.parentElement.clientWidth);
+  const names = ['chat', 'agent', 'dashboard', ...new Set([...robotNames, ...logEvents.map(e => e.robot).filter(Boolean)])];
+  const LABEL = 76, ROW = 22, TOP = 4, x1 = W - 6;
+  const H = TOP + names.length * ROW + 16;
+  lanes.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  lanes.setAttribute('height', H);
+  const now = serverNow(), t0 = now - laneWindow;
+  const xOf = t => LABEL + (t - t0) / laneWindow * (x1 - LABEL);
+  const parts = [];
+  names.forEach((name, row) => {
+    const y = TOP + row * ROW + ROW / 2;
+    parts.push(svg('line', {x1: LABEL, x2: x1, y1: y, y2: y, stroke: '#46564F'}));
+    const label = svg('text', {x: 0, y: y + 4, class: 'lane-name'});
+    label.textContent = name.length > 11 ? `${name.slice(0, 10)}…` : name;
+    parts.push(label);
+  });
+  const tick = laneWindow <= 600000 ? 120000 : 600000;
+  for (let t = Math.ceil(t0 / tick) * tick; t <= now; t += tick) {
+    const x = xOf(t);
+    parts.push(svg('line', {x1: x, x2: x, y1: TOP, y2: H - 14, stroke: '#46564F', 'stroke-dasharray': '2 3'}));
+    const label = svg('text', {x, y: H - 2, class: 'lane-tick', 'text-anchor': 'middle'});
+    label.textContent = clockText(t).slice(0, 5);
+    parts.push(label);
+  }
+  for (const e of logEvents) {
+    if (e.t < t0 || !FILTERS[logFilter](e)) continue;
+    const row = names.indexOf(laneOf(e));
+    if (row < 0) continue;
+    const info = describe(e);
+    const mark = svg('circle', {cx: xOf(e.t).toFixed(1), cy: TOP + row * ROW + ROW / 2, r: info.read ? 3 : 4.5,
+                                fill: markColour(info), stroke: '#2C3833', 'stroke-width': 1.5});
+    svg('title', {}, mark).textContent = `${clockText(e.t)}  ${info.route}: ${info.text}`;
+    parts.push(mark);
+  }
+  lanes.replaceChildren(...parts);
+}
+
+function drawLog() {
+  $('log-n').textContent = logEvents.length || '';
+  if (tab !== 'log') return;
+  drawLanes();
+  const shown = logEvents.filter(FILTERS[logFilter]).reverse();
+  if (!shown.length) {
+    $('events').replaceChildren(element('li', 'empty', logEvents.length ? 'No event of this kind yet.' :
+      'Nothing happened yet. Messages to the agent, its tool calls, the STOP button and the commands to the robots show here.'));
+    return;
+  }
+  $('events').replaceChildren(...shown.map(e => {
+    const info = describe(e);
+    const row = element('li', `ev ${info.dir || ''}${info.read ? ' read' : ''}`);
+    element('time', '', clockText(e.t), row).dateTime = new Date(e.t).toISOString();
+    const route = element('span', 'route', info.route, row);
+    if (info.badge) element('span', `badge ${info.badge[1]}`, info.badge[0], route);
+    richText(info.text, element('span', 'what', null, row));
+    return row;
+  }));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The event stream: positions, and the event log of the station (log=1).
 let stream = null;
 function connect() {
-  stream = new EventSource('/api/events');
+  stream = new EventSource('/api/events?log=1');
   stream.onopen = () => { feedShow('ok', 'Positions live'); alertSet('stream', ''); };
   stream.onmessage = event => {
     let m;
@@ -650,6 +1021,10 @@ function connect() {
       drawCameraRows();
     } else if (m.type === 'venue') {
       loadVenue();
+    } else if (m.type === 'log') {
+      onLog(m.events || []);
+    } else if (m.type === 'logged') {
+      onLogged(m.event);
     }
   };
   stream.onerror = () => {
@@ -661,6 +1036,8 @@ function connect() {
 
 new ResizeObserver(() => { view = null; drawCams(); }).observe($('floor'));
 setInterval(() => { drawCams(); drawCameraRows(); }, 1000);
+setInterval(() => { if (tab === 'log') drawLanes(); if (waiting()) drawTalk(false); }, 2000);
+try { showTab(localStorage.getItem('robomap.tab')); } catch { showTab('fleet'); }
 loadVenue();
 connect();
 poll();

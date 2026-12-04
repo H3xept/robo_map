@@ -1,7 +1,8 @@
 """The state of the robots and the people, and the tools that the OpenClaw agent calls.
 
 The agent reaches the tools at POST /mcp (server.py). The dashboard reads the same state at GET /api/state.
-STOP on the dashboard goes to the fleet directly, not to the agent.
+STOP on the dashboard goes to the fleet directly, not to the agent. The fleet writes each tool call, each button
+press, each command to a robot and each end of a task to the journal (journal.py).
 """
 import json
 import math
@@ -12,6 +13,7 @@ import urllib.request
 from dataclasses import dataclass
 
 from robomap.station.arm import MAX_WAVES, Arm
+from robomap.station.journal import Journal
 from robomap.station.tracker import Tracker
 
 TICK_S = 0.1
@@ -50,7 +52,7 @@ class Task:
 
 
 class Fleet:
-    def __init__(self, tracker: Tracker, robots: list, wake=None):
+    def __init__(self, tracker: Tracker, robots: list, wake=None, journal: Journal | None = None):
         self.changed = threading.Condition()      # guards everything below; notified when a task ends
         self.tracker = tracker
         self.robots = {robot.name: robot for robot in robots}
@@ -58,6 +60,7 @@ class Fleet:
         self.tasks: dict[int, Task] = {}          # every task of this run
         self.latest: dict[str, Task] = {}         # robot name -> its newest task
         self.stop_pressed = False
+        self.journal = journal or Journal(tracker.clock)
 
     # ---- the tools of the agent --------------------------------------------------------------------------------
 
@@ -97,6 +100,14 @@ class Fleet:
         return specs
 
     def call(self, name: str, arguments: dict):
+        self.journal.add("tool", tool=name, arguments=arguments)
+        try:
+            return self.dispatch(name, arguments)
+        except Refused as refusal:
+            self.journal.add("refused", tool=name, reason=str(refusal))
+            raise
+
+    def dispatch(self, name: str, arguments: dict):
         spec = next((spec for spec in self.specs() if spec["name"] == name), None)
         if spec is None:
             raise Refused(f"unknown tool {name!r}")
@@ -142,6 +153,7 @@ class Fleet:
             if arm.problem:
                 raise Refused(arm.problem)
             task = self.start(robot, "wave", f"{int(times)} times")
+            self.journal.add("command", robot=robot, command="wave", detail=task.target, task=task.id)
             return {"task": task.id, "seconds": arm.wave(int(times))}
 
     def wait(self, tasks: list, seconds) -> dict:
@@ -162,12 +174,14 @@ class Fleet:
 
     def press_stop(self) -> None:
         with self.changed:
+            self.journal.add("button", button="stop")
             self.stop_pressed = True
             for name in self.robots:
                 self.end(name, "stopped")
 
     def release(self) -> None:
         with self.changed:
+            self.journal.add("button", button="release")
             self.stop_pressed = False
 
     # ---- the robot arm -----------------------------------------------------------------------------------------
@@ -204,14 +218,26 @@ class Fleet:
         task = self.latest.get(robot)
         if task is None or task.state != "running":
             if state == "stopped":
-                self.robots[robot].halt()         # STOP reaches the robot also when the station knows no running task
+                self.halt(robot, "")              # STOP reaches the robot also when the station knows no running task
             return
         task.state, task.note = state, note
-        self.robots[robot].halt()
+        if state in ("stopped", "replaced"):
+            self.halt(robot, f"task {task.id}")
+        else:
+            self.robots[robot].halt()             # the task is over already: the station only makes sure
+        self.journal.add("task", robot=robot, task=task.id, command=task.kind, target=task.target, state=state, note=note)
         self.changed.notify_all()
         if state == "failed" and not task.awaited and self.wake:
-            self.wake(f"Station: {robot} did not finish task {task.id} ({task.kind} {task.target}): {note} "
-                      "Tell the person in one short sentence.")
+            text = (f"Station: {robot} did not finish task {task.id} ({task.kind} {task.target}): {note} "
+                    "Tell the person in one short sentence.")
+            self.journal.add("wake", text=text)
+            self.wake(text)
+
+    def halt(self, robot: str, detail: str) -> None:
+        """Send stop to a robot. The journal shows it only for a robot that takes commands: a read-only robot gets nothing."""
+        self.robots[robot].halt()
+        if self.robots[robot].can:
+            self.journal.add("command", robot=robot, command="stop", detail=detail)
 
     def describe(self, robot, positions: dict, places: list) -> dict:
         task = self.latest.get(robot.name)

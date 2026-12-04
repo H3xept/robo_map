@@ -3,11 +3,14 @@
 On the loopback of the Mac (port 8780 by default):
   GET  /                    the dashboard, 2D view                 GET /venue3d    the dashboard, 3D view
   GET  /api/venue           walls, taped points, places; 503 while the first locator loads the map
-  GET  /api/state           robots, people, cameras, places, STOP (the same as the agent tool get_state, plus `now` and `mode`)
-  GET  /api/events          server-sent events: one snapshot, then answer, status and venue events (tracker.py)
+  GET  /api/state           robots, people, cameras, places, STOP (the same as the agent tool get_state, plus `now`, `mode`
+                            and `chat`: true when the dashboard chat reaches the agent)
+  GET  /api/events[?log=1]  server-sent events: one snapshot, then answer, status and venue events (tracker.py);
+                            with log=1 also the event log of the station (journal.py)
   GET  /api/venue3d/<file>  scene.json, lower.splat, upper.splat (built by robomap/mapping/splat_clean.py)
   POST /api/picture?camera=<name>[&wait=1]   one JPEG; with wait=1 the response is the answer of the locator
   POST /api/stop, /api/release               the STOP button
+  POST /api/chat            {"text": "..."}: one message to the OpenClaw agent; the response is {"answer": "..."} (chat.py)
   POST /mcp                 the tools of the agent (Model Context Protocol, streamable HTTP)
 
 On the network (port 8781, only when station.toml has a camera of the kind push):
@@ -22,6 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from robomap.station.agent_tools import Fleet, Refused
+from robomap.station.chat import Chat, ChatRefused
 from robomap.station.settings import DATA
 from robomap.station.tracker import Reply, Tracker, UnknownCamera
 
@@ -39,6 +43,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     tracker: Tracker
     fleet: Fleet
+    chat: Chat
     mode: str
     hosts: set          # the Host values of the loopback server
     token: str | None   # None: the loopback server. A text: the inbox on the network, which takes pictures only
@@ -71,16 +76,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.foreign():
             return
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         if path in PAGES:
             self.reply(200, (WEB / PAGES[path]).read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/venue":
             venue = self.tracker.venue
             self.reply(*((200, venue) if venue else (503, {"error": "the map is still loading"})))
         elif path == "/api/state":
-            self.reply(200, {"now": self.tracker.clock(), "mode": self.mode, **self.fleet.get_state()})
+            self.reply(200, {"now": self.tracker.clock(), "mode": self.mode, "chat": self.chat.available,
+                             **self.fleet.get_state()})
         elif path == "/api/events":
-            self.events()
+            self.events(parse_qs(url.query).get("log") == ["1"])
         elif path.startswith("/api/venue3d/") and path.rsplit("/", 1)[1] in VENUE3D_FILES:
             name = path.rsplit("/", 1)[1]
             if (VENUE3D / name).exists():
@@ -90,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(405 if path == "/mcp" else 404, {"error": "not here"})
 
-    def events(self) -> None:
+    def events(self, log: bool) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -98,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         inbox = self.tracker.listen()
+        if log:
+            self.fleet.journal.listen(inbox)
         try:
             while True:
                 try:
@@ -113,6 +122,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             self.tracker.unlisten(inbox)
+            self.fleet.journal.unlisten(inbox)
 
     # ---- POST ---------------------------------------------------------------------------------------------------
 
@@ -146,10 +156,24 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/release":
             self.fleet.release()
             self.reply(200, self.fleet.get_state())
+        elif url.path == "/api/chat":
+            self.talk(body)
         elif url.path == "/mcp":
             self.rpc(json.loads(body))
         else:
             self.reply(404, {"error": "not here"})
+
+    def talk(self, body: bytes) -> None:
+        try:
+            message = json.loads(body)
+        except ValueError:
+            message = None
+        try:
+            answer = self.chat.ask(message.get("text") if isinstance(message, dict) else None)
+        except ChatRefused as refusal:
+            self.reply(refusal.status, {"error": str(refusal)})
+            return
+        self.reply(200, {"answer": answer})
 
     def picture(self, query: dict, jpeg: bytes, kind: str) -> None:
         camera = query.get("camera", [""])[0]
@@ -201,9 +225,10 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-def serve(tracker: Tracker, fleet: Fleet, mode: str, port: int, inbox: tuple[str, int, str] | None = None) -> list[Server]:
+def serve(tracker: Tracker, fleet: Fleet, chat: Chat, mode: str, port: int,
+          inbox: tuple[str, int, str] | None = None) -> list[Server]:
     """Start the loopback server and, with inbox = (address, port, token), the inbox on the network."""
-    shared = {"tracker": tracker, "fleet": fleet, "mode": mode,
+    shared = {"tracker": tracker, "fleet": fleet, "chat": chat, "mode": mode,
               "hosts": {f"{host}:{port}" for host in ("127.0.0.1", "localhost", "host.docker.internal")}}
     servers = []
     for address, number, token in [("127.0.0.1", port, None), *([inbox] if inbox else [])]:
