@@ -74,9 +74,11 @@ if [ ! -f state/openclaw/openclaw.json ]; then
   ]'
   rm -f state/openclaw/workspace/BOOTSTRAP.md      # the first-chat ritual of OpenClaw; the demo does not need it
 fi
-# At every start: the address of the station tools (the port can change), and the instructions of the agent.
+# At every start: the address of the station tools (the port can change), the chat endpoint that the chat of the
+# dashboard uses (the station passes each message to it with OPENCLAW_GATEWAY_TOKEN), and the instructions of the agent.
 openclaw_once config set --batch-json '[
-  {"path": "mcp.servers.fleet", "value": {"url": "http://host.docker.internal:'"$PORT"'/mcp", "transport": "streamable-http"}}
+  {"path": "mcp.servers.fleet", "value": {"url": "http://host.docker.internal:'"$PORT"'/mcp", "transport": "streamable-http"}},
+  {"path": "gateway.http.endpoints.chatCompletions.enabled", "value": true}
 ]'
 mkdir -p state/openclaw/workspace
 cp AGENTS.md state/openclaw/workspace/AGENTS.md
@@ -84,8 +86,8 @@ cp AGENTS.md state/openclaw/workspace/AGENTS.md
 say "I start the Gateway."
 docker compose up -d --wait
 
-say "Dashboard and STOP:  $STATION/"
-say "Chat with the agent: http://127.0.0.1:18789/"
+say "Dashboard, chat and STOP:  $STATION/"
+say "OpenClaw Control UI:       http://127.0.0.1:18789/"
 if [ "${CLAW_OPEN:-1}" = 1 ]; then
   # A one-time address that signs this browser in to the Gateway.
   open "$(openclaw dashboard --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["browserUrl"])')"
