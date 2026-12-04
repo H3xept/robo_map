@@ -104,9 +104,18 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
 - The **robot arm** stands in one place and has no position. The station runs `devices/arm_sidecar.py` on the
   arm computer over ssh. The sidecar holds the safety rules of the motors and ends a wave when the station is
   silent for 2 s.
+- A **simulated robot** exists only in the station (`station/sim.py`). A person adds it on the dashboard
+  (`POST /api/sim/add`). It walks on random paths when it has no task, and it takes `goto` (one setpoint) and
+  `follow` (points in order). The station plans its way on a grid of the floor plan: cells of 0.15 m, free when
+  no wall is within 0.2 m. A* finds the cells, then the robot goes straight to the farthest point that it sees.
+  The robot gives its position to the tracker 4 times per second while it moves, as an answer with `"source": "sim"` under its
+  own name. So the map, the trail, the 3D view and the agent show it like a camera position, without a new
+  channel. The dashboard sends `goto` and `follow` through the same tools as the agent (`POST /api/command`), so
+  STOP, the refusals and the event log work the same for both.
 
 `station/agent_tools.py` holds this state (the fleet). The dashboard reads it at `GET /api/state`. The agent
-reads the same state with the tool `get_state`, and commands with `wave`, `wait` and `stop`.
+reads the same state with the tool `get_state`, and commands with `wave`, `goto`, `follow`, `wait` and `stop`.
+The tool list stays the same when a person adds a simulated robot, because the agent can read it only once.
 
 STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
 refuses every command.
@@ -145,8 +154,10 @@ The station keeps an event log of the run in memory (`station/journal.py`, the n
 | A chat message and its answer | person → agent, agent → person | `chat.py` |
 | A voice command, and its text to the agent | person → station, station → agent | `voice.py` |
 | A tool call of the agent, and a refusal with its reason | agent → station, station → agent | `Fleet.call` |
+| A goto or follow from the map, and a refusal with its reason | dashboard → station, station → dashboard | `Fleet.call` |
+| A simulated robot added or removed | dashboard → station | `Fleet.add_sim`, `Fleet.remove_sim` |
 | STOP and Release | dashboard → station | `Fleet.press_stop`, `Fleet.release` |
-| A wave or a stop | station → robot | `Fleet.wave`, `Fleet.halt` |
+| A wave, goto, follow or stop | station → robot | `Fleet.wave`, `Fleet.move`, `Fleet.halt` |
 | The end of a task: done, stopped, replaced or failed | robot → station | `Fleet.end` |
 | The report of a failed task to the agent | station → agent | `Fleet.end` |
 
@@ -180,8 +191,8 @@ robomap/
   wire.py            message format between the station and the locate services
   station/           the station (Mac): __main__, settings, tracker, locator, cameras, recording,
                      acceptance, agent_tools, journal (the event log), chat (to the agent), arm, motion (records
-                     the wave), motions/ (the recorded wave), shoulder, voice, server, ssh, board (installs the
-                     snapshot app), web/ (the two dashboard pages)
+                     the wave), motions/ (the recorded wave), shoulder, sim (the simulated robots), voice, server,
+                     ssh, board (installs the snapshot app), web/ (the two dashboard pages)
   voice/             the speech service (Mac): transcriber.py (Parakeet)
   locator/           the locate service (Halo): service.py, localize.py, mount.py
   mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_splat, splat_clean, frames.sh

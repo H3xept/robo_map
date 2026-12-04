@@ -3,12 +3,14 @@
 Each event is a dict with `seq` (1, 2, ...), `t` (station clock, ms) and `kind`. The other keys depend on the kind:
 
   said      who ("person", "agent" or "station"), text      a message of the dashboard chat (chat.py)
-  tool      tool, arguments                                  the agent called a station tool (POST /mcp)
-  refused   tool, reason                                     the station refused that tool call
+  tool      tool, arguments, by ("agent" or "dashboard")      the agent called a station tool (POST /mcp), or the
+                                                             dashboard sent goto or follow (POST /api/command)
+  refused   tool, reason, by                                 the station refused that tool call
   button    button ("stop" or "release")                     a person pressed a button of the dashboard
-  command   robot, command ("wave" or "stop"), detail, task  the station sent a command to a robot
+  command   robot, command ("wave", "goto", "follow" or "stop"), detail, task   the station sent a command to a robot
   task      robot, task, command, target, state, note        a task of a robot ended: done, stopped, replaced or failed
   wake      text                                             the station told the agent about a failed task
+  sim       action ("add" or "remove"), robot, x, y          a person added or removed a simulated robot (sim.py)
 
 The log keeps the newest MAX_EVENTS of this run in memory. The dashboard reads it from the event stream
 (GET /api/events?log=1): first {"type": "log", "events": [...]}, then {"type": "logged", "event": {...}} per event.

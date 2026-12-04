@@ -11,6 +11,10 @@ On the loopback of the Mac (port 8780 by default):
   GET  /api/venue3d/<file>  scene.json, lower.splat, upper.splat (built by robomap/mapping/splat_clean.py)
   POST /api/picture?camera=<name>[&wait=1]   one JPEG; with wait=1 the response is the answer of the locator
   POST /api/stop, /api/release               the STOP button
+  POST /api/sim/add                          a new simulated robot on a random point of the floor (sim.py)
+  POST /api/sim/remove      {"robot": "sim-1"}: remove a simulated robot
+  POST /api/command         {"tool": "goto" or "follow", "arguments": {...}}: the dashboard commands a simulated
+                            robot through the same tool as the agent; the response is the state with `answer`
   POST /api/chat            {"text": "..."}: one message to the OpenClaw agent; the response is {"answer": "..."} (chat.py)
   POST /api/speech          audio of a person (Content-Type audio/...); only with [voice] in station.toml (voice.py)
   POST /mcp                 the tools of the agent (Model Context Protocol, streamable HTTP)
@@ -48,6 +52,15 @@ MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 MAX_BODY = 8_000_000         # bytes; a 1280 x 720 JPEG of the MaixCAM2 has about 300 000, 10 s of WAV 320 000
 ANSWER_WAIT_S = 120
 MAX_AGE_MS = 60_000          # an older snapshot is a mistake of the sender
+DASHBOARD_TOOLS = ("goto", "follow")
+
+
+def json_object(body: bytes) -> dict:
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return {}
+    return message if isinstance(message, dict) else {}
 
 
 def snapshot_of(headers) -> tuple[int, list[float] | None]:
@@ -197,10 +210,37 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, self.fleet.get_state())
         elif url.path == "/api/chat":
             self.talk(body)
+        elif url.path in ("/api/sim/add", "/api/sim/remove"):
+            self.sim(url.path, json_object(body))
+        elif url.path == "/api/command":
+            self.dashboard_command(json_object(body))
         elif url.path == "/mcp":
             self.rpc(json.loads(body))
         else:
             self.reply(404, {"error": "not here"})
+
+    def sim(self, path: str, message: dict) -> None:
+        try:
+            if path == "/api/sim/add":
+                self.fleet.add_sim()
+            else:
+                self.fleet.remove_sim(str(message.get("robot", "")))
+        except Refused as refusal:
+            self.reply(409, {"error": str(refusal)})
+            return
+        self.reply(200, self.fleet.get_state())
+
+    def dashboard_command(self, message: dict) -> None:
+        tool, arguments = message.get("tool"), message.get("arguments")
+        if tool not in DASHBOARD_TOOLS or not isinstance(arguments, dict):
+            self.reply(400, {"error": 'send {"tool": "goto" or "follow", "arguments": {...}}'})
+            return
+        try:
+            answer = self.fleet.call(tool, arguments, by="dashboard")
+        except Refused as refusal:
+            self.reply(409, {"error": str(refusal)})
+            return
+        self.reply(200, {**self.fleet.get_state(), "answer": answer})
 
     def talk(self, body: bytes) -> None:
         try:
