@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang=en>
+<meta charset=utf-8>
+<title>robo_map · Map</title>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<style>
+/* robo_map: the venue floor seen from the control console.
+   Concrete floor with yellow spike-tape marks, machine-green console, a real emergency stop. */
+:root{
+  --enamel:#2C3833; --enamel-2:#35433D; --enamel-line:#46564F;
+  --paint:#E9EDE6; --paint-muted:#A5B3AC;
+  --floor:#C6CBC3; --floor-ink:#222B29;
+  --tape:#F2C100; --estop:#D3261C; --estop-deep:#8E150F;
+  --lamp-ok:#45C27A; --lamp-wait:#F2C100; --lamp-lost:#FF5A4E; --lamp-off:#6E7C76;
+  --old:#858B87;
+  --display:"DIN Condensed","Bahnschrift SemiCondensed","Roboto Condensed","Arial Narrow",sans-serif;
+  --body:"Avenir Next","Avenir","Segoe UI",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --bar:58px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--enamel);color:var(--paint);font:14px/1.45 var(--body);display:flex;flex-direction:column;overflow:hidden}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--tape);outline-offset:3px}
+button{font:inherit;color:inherit;cursor:pointer}
+
+/* ---- top bar: shared with /venue3d ---- */
+.bar{height:var(--bar);flex:none;display:flex;align-items:center;gap:18px;padding:0 10px 0 18px;background:var(--enamel);border-bottom:1px solid var(--enamel-line);position:relative;z-index:5}
+.mark{font:28px/1 var(--display);letter-spacing:.01em;color:var(--paint);text-decoration:none;padding-top:5px;white-space:nowrap}
+.mark b{color:var(--tape);font-weight:inherit}
+.views{display:flex;border:1px solid var(--enamel-line);border-radius:6px;overflow:hidden}
+.views a{font:17px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted);text-decoration:none;padding:9px 14px 6px}
+.views a:hover{color:var(--paint);background:var(--enamel-2)}
+.views a[aria-current=page]{background:var(--paint);color:var(--enamel)}
+.mode{font:12px/1.2 var(--mono);color:var(--paint-muted);white-space:nowrap}
+.mode b{font:17px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint);margin-right:6px;position:relative;top:2px}
+.feed{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--paint-muted);white-space:nowrap;margin-left:auto}
+.lamp{width:10px;height:10px;border-radius:50%;flex:none;background:var(--lamp-off);box-shadow:inset 0 -2px 2px #0004}
+.lamp.ok{background:var(--lamp-ok);box-shadow:0 0 8px #45C27A88,inset 0 -2px 2px #0003}
+.lamp.wait{background:var(--lamp-wait);box-shadow:0 0 8px #F2C10077,inset 0 -2px 2px #0003}
+.lamp.lost{background:var(--lamp-lost);box-shadow:0 0 8px #FF5A4E88,inset 0 -2px 2px #0003}
+.estop{display:flex;align-items:center;gap:10px}
+.release{background:transparent;border:2px solid var(--tape);color:var(--tape);border-radius:6px;font:17px/1 var(--display);letter-spacing:.06em;text-transform:uppercase;padding:9px 12px 5px;white-space:nowrap}
+.release:hover{background:var(--tape);color:var(--floor-ink)}
+.stop{display:flex;align-items:center;gap:8px;background:var(--tape);border:0;border-radius:7px;padding:4px 12px 4px 4px;box-shadow:inset 0 -3px 0 #0003}
+.stop .dome{display:grid;place-items:center;height:40px;min-width:92px;padding:5px 14px 0;border-radius:999px;color:#fff;font:25px/1 var(--display);letter-spacing:.12em;
+  background:radial-gradient(ellipse at 50% 28%,#F2594C 0%,var(--estop) 55%,var(--estop-deep) 100%);box-shadow:0 3px 0 var(--estop-deep),0 4px 6px #0005;transition:transform .08s,box-shadow .08s}
+.stop .key{font:11px/1 var(--mono);color:var(--floor-ink)}
+.stop:hover .dome{filter:brightness(1.08)}
+.stop:active .dome,.stop.pressed .dome{transform:translateY(3px);box-shadow:0 0 0 var(--estop-deep),inset 0 3px 6px #0006;background:radial-gradient(ellipse at 50% 70%,var(--estop) 0%,var(--estop-deep) 100%)}
+.hazard{flex:none;display:flex;justify-content:center;align-items:center;padding:7px 12px;background:repeating-linear-gradient(-45deg,var(--tape) 0 18px,var(--floor-ink) 18px 36px);border-bottom:1px solid var(--floor-ink)}
+.hazard span{background:var(--tape);color:var(--floor-ink);font:19px/1 var(--display);letter-spacing:.04em;padding:7px 14px 4px;border-radius:3px;text-align:center}
+.alerts{position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;z-index:3;pointer-events:none}
+.alert{align-self:flex-start;max-width:640px;background:var(--floor-ink);color:var(--paint);border-left:5px solid var(--lamp-lost);padding:9px 14px;border-radius:4px;box-shadow:0 4px 14px #0003;font-weight:500}
+.alert.warn{border-left-color:var(--tape)}
+
+/* ---- the floor ---- */
+.app{flex:1;min-height:0;display:flex}
+.floor{flex:1;min-width:0;position:relative;background:var(--floor);overflow:hidden}
+.floor canvas,.floor svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.map-wait{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--floor-ink)}
+.map-wait h1{font:34px/1 var(--display);letter-spacing:.03em;margin:0 0 10px}
+.map-wait p{margin:0 auto;max-width:420px}
+.map-wait .tapeline{width:160px;height:10px;margin:0 auto 22px;background:repeating-linear-gradient(-45deg,var(--tape) 0 10px,var(--floor-ink) 10px 20px);background-size:28.28px 10px;animation:crawl 1.2s linear infinite;border-radius:2px}
+@keyframes crawl{to{background-position:28.28px 0}}
+.scale{position:absolute;left:16px;bottom:14px;font:11px/1 var(--mono);color:var(--floor-ink);pointer-events:none}
+.scale i{display:block;height:6px;border:2px solid var(--floor-ink);border-top:0;margin-top:4px}
+.tape-num{font:14px/1 var(--display);fill:var(--floor-ink)}
+.tag-text{font:600 12px/1 var(--body);fill:#fff}
+
+/* ---- the console panel ---- */
+.panel{width:clamp(290px,31vw,370px);flex:none;overflow:auto;border-left:1px solid var(--enamel-line);padding:6px 16px 24px}
+.panel section{padding:14px 0;border-bottom:1px solid var(--enamel-line)}
+.panel h2{display:flex;align-items:baseline;gap:8px;margin:0 0 10px;font:19px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint)}
+.panel h2 small{font:12px/1 var(--mono);letter-spacing:0;color:var(--paint-muted)}
+.empty{margin:0;color:var(--paint-muted);font-size:13px}
+.rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.row{display:grid;grid-template-columns:14px 1fr auto;column-gap:10px;align-items:baseline}
+.row .sw{width:12px;height:12px;border-radius:50%;border:1.5px solid #E9EDE6;align-self:center}
+.row .name{font-weight:600;color:var(--paint);overflow-wrap:anywhere}
+.row .num{font:12px/1.4 var(--mono);color:var(--paint-muted);text-align:right;white-space:nowrap}
+.row .sub{grid-column:2/4;font-size:13px;color:var(--paint-muted);overflow-wrap:anywhere}
+.row .sub b{color:var(--paint);font-weight:600}
+.row .lamp{align-self:center}
+.badge{font:11px/1 var(--mono);text-transform:uppercase;letter-spacing:.04em;padding:3px 6px 2px;border-radius:3px;background:var(--enamel-line);color:var(--paint);margin-left:6px;vertical-align:1px}
+.badge.old{background:var(--old);color:#fff}
+.badge.bad{background:var(--lamp-lost);color:#1b0b0a}
+.card{background:var(--enamel-2);border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.card + .card{margin-top:10px}
+.card header{display:flex;align-items:center;gap:8px}
+.card header .name{font-weight:600}
+.card header .kind{font:15px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted);position:relative;top:2px}
+.card header .link{margin-left:auto;white-space:nowrap;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--paint-muted)}
+.card dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0;font-size:13px}
+.card dt{color:var(--paint-muted)}
+.card dd{margin:0;overflow-wrap:anywhere}
+.card .problem{margin:0;font-size:13px;color:#FFB4AC}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{font:12px/1 var(--mono);border:1px solid var(--enamel-line);border-radius:3px;padding:3px 6px}
+details{padding:14px 0 0}
+summary{cursor:pointer;font:17px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted);padding:4px 0}
+details ul{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--paint-muted)}
+details li + li{margin-top:4px}
+.keylist{list-style:none;padding:0!important}
+.keylist li{display:flex;gap:10px;align-items:center}
+.keylist svg{flex:none}
+
+@media (max-width:1000px){.feed span:last-child{display:none}.mode i{display:none}}
+@media (max-width:760px){
+  body{overflow:auto}
+  .app{flex-direction:column}
+  .floor{flex:none;height:58vh}
+  .panel{width:auto;border-left:0;border-top:1px solid var(--enamel-line);overflow:visible}
+  .bar{gap:10px;padding-left:12px}
+  .mode{display:none}
+  .stop .key{display:none}
+}
+@media (max-width:460px){.views a{padding:9px 9px 6px}.stop .dome{min-width:72px}.release{padding:9px 8px 5px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+
+<header class=bar>
+  <a class=mark href="/" aria-label="robo_map, map view">robo<b>_</b>map</a>
+  <nav class=views aria-label="View"><a href="/" aria-current=page>Map</a><a href="/venue3d">3D</a></nav>
+  <span class=mode id=mode title=""><b>…</b><i></i></span>
+  <span class=feed id=feed><span class=lamp></span><span>Connecting…</span></span>
+  <div class=estop>
+    <button class=release id=release type=button hidden>Release STOP</button>
+    <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop every robot now (Esc)"><span class=dome>STOP</span><span class=key>Esc</span></button>
+  </div>
+</header>
+<div class=hazard id=hazard role=status hidden><span>STOP is pressed. No robot moves until you press Release STOP.</span></div>
+
+<main class=app>
+  <section class=floor id=floor aria-label="Floor plan">
+    <canvas id=plan aria-hidden=true></canvas>
+    <svg id=over role=img aria-label="Floor plan with the positions of the cameras"><g id=marks></g><g id=cams></g></svg>
+    <div class=scale id=scale hidden><span></span><i></i></div>
+    <div class=map-wait id=wait>
+      <div><div class=tapeline></div><h1>Waiting for the map</h1>
+      <p id=wait-text>The first locator is loading the floor plan. It appears here when it is ready.</p></div>
+    </div>
+    <div class=alerts id=alerts aria-live=polite></div>
+  </section>
+  <aside class=panel aria-label="People, robots and cameras">
+    <section><h2>People <small id=people-n></small></h2><ul class=rows id=people></ul></section>
+    <section><h2>Robots <small id=robots-n></small></h2><div id=robots></div></section>
+    <section><h2>Cameras <small id=cameras-n></small></h2><ul class=rows id=cameras></ul></section>
+    <details id=notes-box hidden><summary>Map notes</summary><ul id=notes></ul></details>
+    <details><summary>Key</summary><ul class=keylist>
+      <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><rect x=-9 y=-2 width=18 height=4 fill="#F2C100" stroke="#222B29" stroke-width=.8 transform="rotate(45)"/><rect x=-9 y=-2 width=18 height=4 fill="#F2C100" stroke="#222B29" stroke-width=.8 transform="rotate(-45)"/></svg>Taped point on the floor; the dashed ring is 1 m around it</li>
+      <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><path d="M0 0L10 -6A12 12 0 0 1 10 6Z" fill="#1D4FD8" opacity=.3 /><circle r=5 fill="#1D4FD8" stroke="#fff" stroke-width=2 /></svg>A camera and the way it looks; each camera has its own colour</li>
+      <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><circle r=5 fill="#858B87" stroke="#fff" stroke-width=2 /></svg>Grey: the newest position comes from a picture older than 5 s</li>
+      <li><svg width=22 height=22 viewBox="0 0 22 22" aria-hidden=true><path d="M2 18L9 9L14 13L20 4" fill=none stroke="#1D4FD8" stroke-width=2.5 /></svg>Line: the path of the last 60 s; it fades with age</li>
+    </ul></details>
+  </aside>
+</main>
+
+<script>
+'use strict';
+// ---------------------------------------------------------------------------------------------------------------
+// Shared with venue3d.html: colours, clock, top bar (mode, STOP, Release).
+const PALETTE = ['#1D4FD8', '#C0157A', '#127A3A', '#7340DB', '#00839A', '#8B4A1C'];
+const OLD_COLOUR = '#858B87';
+const OLD_MS = 5000;           // a position from a picture older than this is old (tracker.OLD_MS)
+const TRAIL_MS = 60000;        // the trail (tracker.TRAIL_MS)
+const POLL_MS = 1000;
+const MODES = {live: 'cameras now', replay: 'recorded pictures', playback: 'recorded session'};
+const $ = id => document.getElementById(id);
+
+// Each camera name gets its own colour: the sorted names claim their preferred slot (a hash of the name), so the
+// same cameras get the same colours after a reload, and up to 6 cameras never share one.
+const colourBook = {names: new Set(), map: new Map()};
+function learnNames(names) {
+  let grew = false;
+  for (const name of names) if (name && !colourBook.names.has(name)) { colourBook.names.add(name); grew = true; }
+  if (!grew) return;
+  const used = new Set();
+  colourBook.map.clear();
+  for (const name of [...colourBook.names].sort()) {
+    let hash = 2166136261;
+    for (const ch of name) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
+    let slot = (hash >>> 0) % PALETTE.length;
+    for (let k = 0; k < PALETTE.length && used.has(slot); k++) slot = (slot + 1) % PALETTE.length;
+    used.add(slot);
+    colourBook.map.set(name, PALETTE[slot]);
+  }
+}
+const colourOf = name => colourBook.map.get(name) || OLD_COLOUR;
+
+let clockOffset = 0;           // station clock minus page clock, ms
+const serverNow = () => Date.now() + clockOffset;
+const syncClock = now => { if (typeof now === 'number') clockOffset = now - Date.now(); };
+const ageText = ms => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h`;
+};
+
+function element(tag, className, text, parent) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+const alertsShown = new Map();     // key -> [kind, text]
+function alertSet(key, text, kind = 'err') {
+  if (text) alertsShown.set(key, [kind, text]); else alertsShown.delete(key);
+  $('alerts').replaceChildren(...[...alertsShown.values()].map(([k, t]) => element('div', `alert ${k}`, t)));
+}
+
+function feedShow(kind, text) {
+  const [lamp, label] = $('feed').children;
+  lamp.className = `lamp ${kind}`;
+  label.textContent = text;
+  $('feed').title = text;
+}
+
+function showStop(pressed) {
+  $('hazard').hidden = !pressed;
+  $('release').hidden = !pressed;
+  $('stop').classList.toggle('pressed', pressed);
+  $('stop').firstElementChild.textContent = pressed ? 'STOPPED' : 'STOP';
+  $('stop').setAttribute('aria-pressed', String(pressed));
+}
+
+function showMode(mode) {
+  if (!mode) return;
+  $('mode').firstElementChild.textContent = mode;
+  $('mode').lastElementChild.textContent = MODES[mode] || '';
+  $('mode').title = `Mode: ${mode}${MODES[mode] ? `, ${MODES[mode]}` : ''}`;
+}
+
+async function command(path, verb) {
+  try {
+    const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || `the station answered ${response.status}`);
+    alertSet('command', '');
+    onState(body);
+  } catch (error) {
+    alertSet('command', `${verb} did not reach the station (${error.message}). Press ${verb} again.`);
+  }
+}
+$('stop').onclick = () => command('/api/stop', 'STOP');
+$('release').onclick = () => command('/api/release', 'Release STOP');
+addEventListener('keydown', event => {
+  if (event.key === 'Escape' || (event.key === ' ' && !event.target.closest('button, a, input, summary, select, textarea'))) {
+    event.preventDefault();
+    command('/api/stop', 'STOP');
+  }
+});
+
+let polledAt = 0;
+async function poll() {
+  try {
+    const response = await fetch('/api/state', {cache: 'no-store'});
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    const state = await response.json();
+    polledAt = Date.now();
+    syncClock(state.now);
+    alertSet('poll', '');
+    onState(state);
+  } catch (error) {
+    alertSet('poll', polledAt
+      ? `The station does not answer. The panel shows the state of ${ageText(Date.now() - polledAt)} ago.`
+      : 'The station does not answer. Start it with python3 -m robomap.station.');
+  }
+  setTimeout(poll, POLL_MS);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The map.
+const SVGNS = 'http://www.w3.org/2000/svg';
+const GAP_MS = 5000;          // fixes further apart in time are not joined by the trail: no line through walls
+const MARGIN_M = 1.5;         // metres of floor around the plan
+const EDGE_PX = 26;           // pixels of floor around the fitted plan
+const CONE_PX = 34, CONE_DEG = 28, DOT_PX = 7;
+
+let venue = null, venueLoading = false;
+let view = null;              // {W, H, s, ox, oy, key}
+const cams = new Map();       // camera -> {answers: [{done, fix}], trail: [{x, y, taken}], last, lastFix, seq, g}
+const carriers = new Map();   // camera -> the robot that carries it; its marker shows the name of the robot
+const shownName = camera => carriers.get(camera) || camera;
+const cameraStates = new Map();
+const px = x => view.ox + x * view.s;
+const py = y => view.oy - y * view.s;
+
+function svg(tag, attrs, parent) {
+  const node = document.createElementNS(SVGNS, tag);
+  for (const name in attrs) node.setAttribute(name, attrs[name]);
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+async function loadVenue() {
+  if (venue || venueLoading) return;
+  venueLoading = true;
+  try {
+    const response = await fetch('/api/venue', {cache: 'no-store'});
+    if (response.status === 503) {
+      $('wait-text').textContent = 'The first locator is loading the floor plan. It appears here when it is ready.';
+      return;
+    }
+    if (!response.ok) throw new Error(`the station answered ${response.status}`);
+    venue = await response.json();
+    $('wait').hidden = true;
+    $('scale').hidden = false;
+    const notes = venue.notes || [];
+    $('notes').replaceChildren(...notes.map(note => element('li', '', note)));
+    $('notes-box').hidden = !notes.length;
+    view = null;
+    draw();
+  } catch (error) {
+    $('wait-text').textContent = `The floor plan did not load (${error.message}). The page tries again when the station sends it.`;
+  } finally {
+    venueLoading = false;
+  }
+}
+
+function fitBox() {
+  const [x0, y0, x1, y1] = venue.bounds || [0, 0, 50, 40];
+  const box = {x0, y0, x1, y1};
+  const grow = (x, y) => {
+    box.x0 = Math.min(box.x0, x); box.x1 = Math.max(box.x1, x);
+    box.y0 = Math.min(box.y0, y); box.y1 = Math.max(box.y1, y);
+  };
+  for (const stop of venue.stops || []) grow(...stop.xy);
+  for (const c of cams.values()) {
+    if (c.lastFix) grow(c.lastFix.x, c.lastFix.y);
+    for (const p of c.trail) grow(p.x, p.y);
+  }
+  return box;
+}
+
+function layout() {
+  const rect = $('floor').getBoundingClientRect();
+  const W = Math.max(1, rect.width), H = Math.max(1, rect.height);
+  const b = fitBox();
+  const bw = Math.max(1, b.x1 - b.x0) + 2 * MARGIN_M, bh = Math.max(1, b.y1 - b.y0) + 2 * MARGIN_M;
+  const s = Math.max(0.1, Math.min((W - 2 * EDGE_PX) / bw, (H - 2 * EDGE_PX) / bh));
+  const key = [W, H, b.x0, b.y0, b.x1, b.y1].map(v => v.toFixed(2)).join(' ');
+  if (view && view.key === key) return false;
+  view = {W, H, s, key, ox: W / 2 - s * (b.x0 + b.x1) / 2, oy: H / 2 + s * (b.y0 + b.y1) / 2};
+  return true;
+}
+
+function drawPlan() {
+  const canvas = $('plan'), dpr = devicePixelRatio || 1;
+  canvas.width = Math.round(view.W * dpr);
+  canvas.height = Math.round(view.H * dpr);
+  const pen = canvas.getContext('2d');
+  pen.setTransform(dpr * view.s, 0, 0, -dpr * view.s, dpr * view.ox, dpr * view.oy);
+  pen.lineWidth = 1.3 / view.s;
+  pen.strokeStyle = '#222B29';
+  // short paths: Safari takes seconds to stroke one path of tens of thousands of segments
+  const walls = venue.walls || [];
+  for (let i = 0; i < walls.length; i += 256) {
+    pen.beginPath();
+    for (let j = i; j < Math.min(i + 256, walls.length); j++) {
+      const [x1, y1, x2, y2] = walls[j];
+      pen.moveTo(x1, y1);
+      pen.lineTo(x2, y2);
+    }
+    pen.stroke();
+  }
+
+  // taped points: a cross of floor tape, its number on a tag, the 1 m ring
+  const marks = $('marks');
+  marks.replaceChildren();
+  for (const stop of venue.stops || []) {
+    const x = px(stop.xy[0]), y = py(stop.xy[1]);
+    svg('circle', {cx: x, cy: y, r: view.s, fill: 'none', stroke: '#222B29', 'stroke-opacity': .45, 'stroke-dasharray': '3 4'}, marks);
+    for (const angle of [45, -45]) {
+      svg('rect', {x: x - 8, y: y - 2, width: 16, height: 4, fill: '#F2C100', stroke: '#222B29', 'stroke-width': .8,
+                   transform: `rotate(${angle} ${x} ${y})`}, marks);
+    }
+    const label = String(stop.point);
+    svg('rect', {x: x + 8, y: y - 23, width: 8 + 7 * label.length, height: 16, rx: 2, fill: '#F2C100'}, marks);
+    svg('text', {x: x + 12, y: y - 10.5, class: 'tape-num'}, marks).textContent = label;
+  }
+
+  // scale bar: a round length of about 90 px
+  const metres = [1, 2, 5, 10, 20, 50, 100].find(m => m * view.s >= 70) || 100;
+  $('scale').firstElementChild.textContent = `${metres} m`;
+  $('scale').lastElementChild.style.width = `${metres * view.s}px`;
+}
+
+function camera(name) {
+  let c = cams.get(name);
+  if (!c) {
+    c = {answers: [], trail: [], last: null, lastFix: null, seq: -Infinity, g: null};
+    cams.set(name, c);
+  }
+  return c;
+}
+
+// Takes one answer of a locator.
+function apply(a) {
+  if (!a || !a.camera) return;
+  learnNames([a.camera]);
+  const c = camera(a.camera);
+  if (a.seq <= c.seq) return;
+  c.seq = a.seq;
+  c.last = a;
+  c.answers.push({done: a.done, fix: !!a.fix});
+  if (a.fix && Number.isFinite(a.x) && Number.isFinite(a.y)) {
+    c.lastFix = a;
+    c.trail.push({x: a.x, y: a.y, taken: a.taken});
+  }
+}
+
+function prune(now) {
+  for (const c of cams.values()) {
+    c.trail = c.trail.filter(p => now - p.taken <= TRAIL_MS);
+    c.answers = c.answers.filter(a => now - a.done <= TRAIL_MS);
+  }
+}
+
+// Draws the cameras. Labels take the first free place around their dot, so close people stay readable.
+function drawCams() {
+  if (!venue) return;
+  const now = serverNow();
+  prune(now);
+  if (layout()) drawPlan();
+  const layer = $('cams');
+  const placed = [];
+  const order = [...cams.entries()].filter(([, c]) => c.lastFix)
+    .sort(([, a], [, b]) => a.lastFix.taken - b.lastFix.taken);          // the newest on top
+  for (const [name, c] of cams) if (!c.lastFix && c.g) { c.g.remove(); c.g = null; }
+  for (const [, c] of order) placed.push({x: px(c.lastFix.x) - DOT_PX, y: py(c.lastFix.y) - DOT_PX, w: 2 * DOT_PX, h: 2 * DOT_PX});
+  for (const [name, c] of order) {
+    const colour = colourOf(name), f = c.lastFix;
+    const age = now - f.taken, old = age > OLD_MS, tint = old ? OLD_COLOUR : colour;
+    if (!c.g) {
+      c.g = svg('g', {}, layer);
+      c.trailG = svg('g', {stroke: colour, 'stroke-width': 3, 'stroke-linecap': 'round'}, c.g);
+      c.cone = svg('path', {}, c.g);
+      c.dot = svg('circle', {r: DOT_PX, stroke: '#fff', 'stroke-width': 2.5}, c.g);
+      c.tag = svg('g', {}, c.g);
+      c.tagBox = svg('rect', {rx: 3, height: 20}, c.tag);
+      c.tagText = svg('text', {class: 'tag-text', x: 7, y: 14}, c.tag);
+    }
+    layer.appendChild(c.g);
+    c.trailG.setAttribute('stroke', colour);
+    const lines = [];
+    for (let i = 1; i < c.trail.length; i++) {
+      const p = c.trail[i - 1], q = c.trail[i];
+      if (q.taken - p.taken > GAP_MS) continue;
+      const opacity = 0.12 + 0.6 * Math.max(0, 1 - (now - q.taken) / TRAIL_MS);
+      lines.push(svg('line', {x1: px(p.x).toFixed(1), y1: py(p.y).toFixed(1), x2: px(q.x).toFixed(1), y2: py(q.y).toFixed(1),
+                              'stroke-opacity': opacity.toFixed(2)}));
+    }
+    c.trailG.replaceChildren(...lines);
+
+    const x = px(f.x), y = py(f.y);
+    if (Number.isFinite(f.heading_deg)) {
+      const ray = deg => [x + CONE_PX * Math.cos(deg * Math.PI / 180), y - CONE_PX * Math.sin(deg * Math.PI / 180)];
+      const [ax, ay] = ray(f.heading_deg - CONE_DEG), [bx, by] = ray(f.heading_deg + CONE_DEG);
+      c.cone.setAttribute('d', `M${x.toFixed(1)} ${y.toFixed(1)}L${ax.toFixed(1)} ${ay.toFixed(1)}A${CONE_PX} ${CONE_PX} 0 0 0 ${bx.toFixed(1)} ${by.toFixed(1)}Z`);
+      c.cone.setAttribute('fill', tint);
+      c.cone.setAttribute('fill-opacity', old ? .25 : .3);
+    } else {
+      c.cone.removeAttribute('d');
+    }
+    c.dot.setAttribute('cx', x.toFixed(1));
+    c.dot.setAttribute('cy', y.toFixed(1));
+    c.dot.setAttribute('fill', tint);
+
+    c.tagText.textContent = old ? `${shownName(name)} · ${ageText(age)} old` : shownName(name);
+    const w = c.tagText.getComputedTextLength() + 14, h = 20;
+    c.tagBox.setAttribute('width', w.toFixed(1));
+    c.tagBox.setAttribute('fill', tint);
+    const spots = [[DOT_PX + 6, -h / 2], [-DOT_PX - 6 - w, -h / 2], [-w / 2, -DOT_PX - 8 - h], [-w / 2, DOT_PX + 8],
+                   [DOT_PX + 4, -DOT_PX - 4 - h], [DOT_PX + 4, DOT_PX + 4], [-DOT_PX - 4 - w, -DOT_PX - 4 - h], [-DOT_PX - 4 - w, DOT_PX + 4]];
+    const overlaps = r => placed.some(o => r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h);
+    const inside = r => r.x >= 0 && r.y >= 0 && r.x + r.w <= view.W && r.y + r.h <= view.H;
+    let spot = spots.map(([dx, dy]) => ({x: x + dx, y: y + dy, w, h})).find(r => inside(r) && !overlaps(r));
+    spot = spot || {x: x + DOT_PX + 6, y: y - h / 2 + 22 * (placed.length % 3), w, h};
+    placed.push(spot);
+    c.tag.setAttribute('transform', `translate(${spot.x.toFixed(1)} ${spot.y.toFixed(1)})`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The panel.
+function lampOf(state) {
+  return {ready: 'ok', ok: 'ok', loading: 'wait', lost: 'lost'}[state] || '';
+}
+
+function nearText(place) {
+  return place ? `near ${place.name}, ${place.distance_m.toFixed(1)} m` : 'no named place';
+}
+
+function showPeople(people) {
+  $('people-n').textContent = people.length || '';
+  if (!people.length) {
+    $('people').replaceChildren(element('li', 'empty', 'No one is on the map yet. A person appears when a picture of their camera gets a position.'));
+    return;
+  }
+  $('people').replaceChildren(...people.map(person => {
+    const row = element('li', 'row');
+    const pose = person.pose || {};
+    const ageMs = (pose.age_s || 0) * 1000;
+    const old = !!pose.old;
+    element('span', 'sw', null, row).style.background = old ? OLD_COLOUR : colourOf(person.name);
+    const name = element('span', 'name', person.name, row);
+    if (old) element('span', 'badge old', 'old', name);
+    element('span', 'num', ageText(ageMs), row).title = 'Age of the picture of this position';
+    const sub = element('span', 'sub', null, row);
+    if (person.nearest_place) {
+      sub.append('near ');
+      element('b', '', person.nearest_place.name, sub);
+      sub.append(`, ${person.nearest_place.distance_m.toFixed(1)} m`);
+    } else {
+      sub.textContent = 'no named place';
+    }
+    return row;
+  }));
+}
+
+function showRobots(robots) {
+  $('robots-n').textContent = robots.length || '';
+  if (!robots.length) {
+    $('robots').replaceChildren(element('p', 'empty', 'This station has no robots. Add an [arm] or [shoulder] section to station.toml to connect one.'));
+    return;
+  }
+  $('robots').replaceChildren(...robots.map(robot => {
+    const card = element('article', 'card');
+    const head = element('header', '', null, card);
+    if (robot.camera) {
+      const sw = element('span', 'lamp', null, head);
+      sw.style.cssText = `background:${colourOf(robot.camera)};box-shadow:none;border:2px solid #fff`;
+    }
+    element('span', 'name', robot.robot, head);
+    element('span', 'kind', robot.kind, head);
+    const link = element('span', 'link', null, head);
+    element('span', `lamp ${robot.link === 'ok' ? 'ok' : 'lost'}`, null, link);
+    link.append(robot.link === 'ok' ? 'link ok' : 'link lost');
+    if (robot.problem) element('p', 'problem', robot.problem, card);
+    const list = element('dl', '', null, card);
+    const row = (label, value) => { element('dt', '', label, list); return element('dd', '', value, list); };
+    const task = robot.task;
+    row('task', task ? `${task.id}: ${task.kind} ${task.target}, ${task.state}${task.note ? ` (${task.note})` : ''}` : 'none');
+    if (robot.kind === 'arm') {
+      const joints = robot.joints || [];
+      row('joints', joints.length ? joints.map(j => `${j.name} ${Math.round(j.angle_deg)}°`).join(', ') : 'no report yet');
+      if (joints.some(j => Number.isFinite(j.motor_c))) row('warmest motor', `${Math.max(...joints.map(j => j.motor_c || 0))} °C`);
+    }
+    if (robot.kind === 'shoulder' || 'tracking' in robot) {
+      const t = robot.tracking;
+      row('tracking', t ? `${t.enabled ? 'on' : 'off'}${t.error ? `, error: ${t.error}` : ''}` : 'unknown');
+    }
+    if (robot.camera) {
+      row('position', robot.pose ? `${nearText(robot.nearest_place)}, ${ageText(robot.pose.age_s * 1000)} old` : 'none yet');
+    }
+    const can = row('commands', null);
+    can.className = 'chips';
+    if (robot.can && robot.can.length) for (const name of robot.can) element('span', 'chip', name, can);
+    else can.textContent = 'none: the station only reads it';
+    return card;
+  }));
+}
+
+function showCameras(list) {
+  for (const cam of list) cameraStates.set(cam.name, {state: cam.state, message: cam.message});
+  drawCameraRows();
+}
+
+function drawCameraRows() {
+  const names = [...new Set([...cameraStates.keys(), ...cams.keys()])].sort();
+  $('cameras-n').textContent = names.length || '';
+  if (!names.length) {
+    $('cameras').replaceChildren(element('li', 'empty', 'This station has no cameras. Add a [[camera]] to station.toml.'));
+    return;
+  }
+  const now = serverNow();
+  $('cameras').replaceChildren(...names.map(name => {
+    const info = cameraStates.get(name) || {state: 'unknown', message: ''};
+    const c = cams.get(name);
+    const row = element('li', 'row');
+    element('span', `lamp ${lampOf(info.state)}`, null, row).title = info.state;
+    const head = element('span', 'name', name, row);
+    element('span', `badge${info.state === 'lost' ? ' bad' : ''}`, info.state, head);
+    const answers = c ? c.answers : [];
+    let rate = '–';
+    if (answers.length >= 2) {
+      const span = (answers[answers.length - 1].done - answers[0].done) / 1000;
+      const perS = span > 0 ? (answers.length - 1) / span : 0;
+      rate = perS >= 1 ? `${perS.toFixed(1)}/s` : `${Math.round(perS * 60)}/min`;
+    }
+    element('span', 'num', rate, row).title = 'Answers of the locator, last 60 s';
+    const sub = element('span', 'sub', null, row);
+    const lines = [];
+    if (c && c.last) {
+      const fixes = answers.filter(a => a.fix).length;
+      lines.push(`Last answer ${ageText(now - c.last.done)} ago, ${c.last.fix ? 'fix' : 'no fix'}` +
+                 (answers.length ? `; ${Math.round(100 * fixes / answers.length)} % with a fix` : ''));
+    } else {
+      lines.push('No answer yet');
+    }
+    if (info.message) lines.push(info.message);
+    lines.forEach((line, i) => { if (i) sub.append(document.createElement('br')); sub.append(line); });
+    return row;
+  }));
+}
+
+function onState(state) {
+  showStop(!!state.stop_pressed);
+  if (state.mode) showMode(state.mode);
+  carriers.clear();
+  for (const robot of state.robots || []) if (robot.camera) carriers.set(robot.camera, robot.robot);
+  learnNames([...(state.people || []).map(p => p.name), ...(state.cameras || []).map(c => c.name),
+              ...(state.robots || []).map(r => r.camera).filter(Boolean)]);
+  if (state.people) showPeople(state.people);
+  if (state.robots) showRobots(state.robots);
+  if (state.cameras) showCameras(state.cameras);
+  const lost = (state.cameras || []).filter(c => c.state === 'lost');
+  alertSet('cameras', lost.length ? `${lost.map(c => c.name).join(', ')}: ${lost[0].message || 'the camera is lost'}` : '', 'warn');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The event stream: positions.
+let stream = null;
+function connect() {
+  stream = new EventSource('/api/events');
+  stream.onopen = () => { feedShow('ok', 'Positions live'); alertSet('stream', ''); };
+  stream.onmessage = event => {
+    let m;
+    try { m = JSON.parse(event.data); } catch { return; }
+    if (m.type === 'snapshot') {
+      syncClock(m.now);
+      for (const c of cams.values()) if (c.g) c.g.remove();
+      cams.clear();
+      learnNames([...Object.keys(m.cameras || {}), ...(m.answers || []).map(a => a.camera)]);
+      for (const [name, info] of Object.entries(m.cameras || {})) cameraStates.set(name, info);
+      for (const a of m.answers || []) apply(a);
+      if (m.venue) loadVenue();
+      view = null;
+      drawCams();
+      drawCameraRows();
+    } else if (m.type === 'answer') {
+      apply(m);
+      drawCams();
+    } else if (m.type === 'status') {
+      learnNames(Object.keys(m.cameras || {}));
+      for (const [name, info] of Object.entries(m.cameras || {})) cameraStates.set(name, info);
+      drawCameraRows();
+    } else if (m.type === 'venue') {
+      loadVenue();
+    }
+  };
+  stream.onerror = () => {
+    feedShow('lost', 'Positions: reconnecting…');
+    alertSet('stream', 'The live positions stopped: the event stream of the station broke. Reconnecting…');
+    if (stream.readyState === EventSource.CLOSED) setTimeout(connect, 2000);
+  };
+}
+
+new ResizeObserver(() => { view = null; drawCams(); }).observe($('floor'));
+setInterval(() => { drawCams(); drawCameraRows(); }, 1000);
+loadVenue();
+connect();
+poll();
+</script>
+</html>
