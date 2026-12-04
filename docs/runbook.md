@@ -12,6 +12,7 @@ How to run each part. [architecture.md](architecture.md) explains what the parts
 | Docker Desktop and `OPENROUTER_API_KEY` | The agent |
 | `uv` | The map tools on the Mac (`splat_clean.py`, `fal_*.py`), and `uvx ruff` |
 | `uv` and `ffmpeg` (`brew install ffmpeg`) | Voice commands: the speech service on the Mac |
+| `arduino-cli` with the esp32 core and M5Unified | Flashing the voice stick (M5Stack StickS3) |
 
 ## Settings
 
@@ -196,6 +197,56 @@ curl -s -H 'Content-Type: audio/aiff' --data-binary @/tmp/where.aiff http://127.
 The answer is `{"text": "Where is everyone?", "stopped": false, "sent": true}`. Any format of ffmpeg works: WAV,
 WebM, Ogg, MP4, AIFF.
 
+## The voice stick (M5Stack StickS3)
+
+The stick is a handheld Talk button. Hold the front button (A), speak, and let go. The stick sends the recording
+over WiFi to the inbox of the station, and the station handles it like Talk on the dashboard. The screen shows
+the text that the station heard: green "Sent" when the agent got it, orange "STOPPED" for a stop word, and red
+with the reason for an error. The side button (B) clears the last answer. The answer of the agent is in the chat.
+
+The stick joins 2.4 GHz WiFi only. The stick and the Mac must be on the same network, and the stick must reach
+port 8781 of the Mac.
+
+1. In `station.toml`: add `[voice]`, and an `[inbox]` section with a token (`openssl rand -hex 24`). The station
+   then starts the inbox also without a push camera, and logs `inbox for the voice devices`.
+2. Install the build tools once:
+
+   ```
+   brew install arduino-cli
+   arduino-cli core install esp32:esp32
+   arduino-cli lib install M5Unified
+   ```
+
+3. Connect the stick with USB-C and flash it (about 1 minute):
+
+   ```
+   arduino-cli compile --upload -p /dev/cu.usbmodem101 \
+     --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=8M,PartitionScheme=default_8MB \
+     robomap/devices/stick_voice
+   ```
+
+4. Give the stick the WiFi, the address of the station and the token. The program asks for the WiFi password,
+   and takes the token and the inbox port from `station.toml`:
+
+   ```
+   python3 robomap/devices/stick_setup.py --ssid "<WiFi name>"
+   ```
+
+   The stick keeps these settings in its flash, also through a new firmware. Run the command again when the
+   address of the Mac changes: the stick sends to the address that the Mac had at setup.
+5. Test without a person: the stick records for 4 s while the Mac speaks.
+
+   ```
+   python3 robomap/devices/stick_setup.py --talk 4 & sleep 1; say "Where is everyone?"
+   ```
+
+   The stick prints `[stick] sent ... the station answered 200` with the text. `--show` prints the settings and
+   the WiFi state.
+
+A recording is at most 30 s; at 30 s the stick sends what it has. A press shorter than 0.4 s sends nothing. The
+stick logs the level of each recording (`peak`, `rms`, `clipped`) on its USB serial port: `clipped` above 0 means
+that the person spoke too close or too loud.
+
 ## Record and play back
 
 ```
@@ -282,5 +333,9 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | The agent says that it has no tools | The Gateway has the old tools address | Start with `agent/start.sh`: it sets the address at each start. |
 | No Talk button on the dashboard | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
 | "The agent did not get it: The station has no CLAW_HOOK_TOKEN" | The station did not start through `agent/start.sh` | Start with `agent/start.sh`. A stop word still stops the robots without the agent. |
+| The stick shows "No station" | The stick cannot reach the inbox: another address of the Mac, the station is not running, or the macOS firewall blocks Python | Run `stick_setup.py --ssid ...` again. Check that the station logs `inbox for the voice devices`. |
+| The stick shows "Wrong token" | The token on the stick is not the `[inbox]` token | Run `stick_setup.py --ssid ...` again. |
+| The stick shows "Voice off" | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
+| The status line of the stick says `no <WiFi name>` | The stick does not see the network | The stick joins 2.4 GHz networks only. |
 | "the speech service did not start" | `uv` or `ffmpeg` is missing, or the model download failed | Read the `[voice]` lines of the station log. |
 | `/venue3d` says that the files are missing | `data/venue3d/` does not exist | See "The 3D view". |

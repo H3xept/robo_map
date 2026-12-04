@@ -1,4 +1,4 @@
-"""The HTTP server of the station: the dashboard, the tools of the agent, and the inbox for pictures.
+"""The HTTP server of the station: the dashboard, the tools of the agent, and the inbox for pictures and speech.
 
 On the loopback of the Mac (port 8780 by default):
   GET  /                    the dashboard, 2D view                 GET /venue3d    the dashboard, 3D view
@@ -15,8 +15,10 @@ On the loopback of the Mac (port 8780 by default):
   POST /api/speech          audio of a person (Content-Type audio/...); only with [voice] in station.toml (voice.py)
   POST /mcp                 the tools of the agent (Model Context Protocol, streamable HTTP)
 
-On the network (port 8781, only when station.toml has a camera of the kind push):
-  POST /api/picture?camera=<name>   with the header "Authorization: Bearer <inbox token>"
+On the network (port 8781, only when station.toml has a camera of the kind push, or [voice] and an [inbox] token),
+with the header "Authorization: Bearer <inbox token>":
+  POST /api/picture?camera=<name>   one JPEG of a push camera
+  POST /api/speech                  audio of a voice device, for example the StickS3 (robomap/devices/stick_voice)
 
 A picture may come as a snapshot of a board on WiFi (robomap/devices/maixcam_snapshot.py), with two more headers:
   X-Snapshot-Age-Ms   milliseconds from the moment the camera took the picture to the start of the request
@@ -77,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
     voice: Voice | None  # None: station.toml has no [voice]
     mode: str
     hosts: set          # the Host values of the loopback server
-    token: str | None   # None: the loopback server. A text: the inbox on the network, which takes pictures only
+    token: str | None   # None: the loopback server. A text: the inbox on the network: pictures and speech only
     senders: dict       # camera name -> network address of its last picture; shared by both servers
 
     def log_message(self, *args) -> None:
@@ -104,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.token is not None:
-            self.reply(404, {"error": "this port takes pictures only"})
+            self.reply(404, {"error": "this port takes pictures and speech only"})
             return
         if self.foreign():
             return
@@ -170,10 +172,12 @@ class Handler(BaseHTTPRequestHandler):
         kind = self.headers.get_content_type()
         if self.token is not None:
             sent = self.headers.get("Authorization", "")
-            if url.path != "/api/picture":
-                self.reply(404, {"error": "this port takes pictures only"})
+            if url.path not in ("/api/picture", "/api/speech"):
+                self.reply(404, {"error": "this port takes pictures and speech only"})
             elif not hmac.compare_digest(sent.encode(), f"Bearer {self.token}".encode()):
                 self.reply(401, {"error": "send the inbox token: Authorization: Bearer <token>"})
+            elif url.path == "/api/speech":
+                self.speech(body, kind)
             else:
                 self.picture(parse_qs(url.query), body, kind)
             return
@@ -285,7 +289,7 @@ class Server(ThreadingHTTPServer):
 def serve(tracker: Tracker, fleet: Fleet, chat: Chat, mode: str, port: int,
           inbox: tuple[str, int, str] | None = None, voice: Voice | None = None) -> list[Server]:
     """Start the loopback server and, with inbox = (address, port, token), the inbox on the network. The inbox
-    takes pictures only; the chat and voice commands come through the loopback server."""
+    takes pictures and speech with the token; the chat and everything else come through the loopback server."""
     shared = {"tracker": tracker, "fleet": fleet, "chat": chat, "mode": mode, "voice": voice, "senders": {},
               "hosts": {f"{host}:{port}" for host in ("127.0.0.1", "localhost", "host.docker.internal")}}
     servers = []
