@@ -1,0 +1,50 @@
+# Settings of the station. Copy this file to station.toml (git ignores it) and change it for your devices.
+# Without a station.toml, the station uses one MaixCAM2 on the USB cable and the Halo address below.
+
+[station]
+port = 8780                           # the dashboard and the agent tools, on this Mac only
+gateway = "http://127.0.0.1:18789"    # the OpenClaw Gateway that agent/start.sh starts
+
+[halo]
+host = "pablo@192.168.117.117"        # ssh address; the ssh key of this Mac must log in
+root = "~/venue-loc/m1"               # the data root on the Halo: walk frames, and out/ with the map
+app = "~/venue-loc/app"               # the station copies robomap/ into this folder at each start
+python = "~/venue-loc/.venv/bin/python"
+radius = 8.0                          # metres around the last fix that a locator searches
+
+# One [[camera]] per camera. Each camera gets its own locate service on the Halo.
+# The name shows on the dashboard: 1 to 40 letters, digits, - or _.
+
+[[camera]]
+name = "maixcam"
+kind = "maixcam-usb"                  # the station starts the camera program on the board over ssh
+host = "root@10.15.125.1"             # the board on the USB cable. Its password: MAIXCAM_PASSWORD (default sipeed)
+fps = 2.0
+
+# [[camera]]
+# name = "maixcam-wifi"
+# kind = "push"                       # the device sends each picture to the inbox; docs/runbook.md has the command
+#
+# [[camera]]
+# name = "shoulder-camera"
+# kind = "push"
+
+# The inbox takes the pictures of the push cameras from the network. It starts only when a push camera exists.
+# [inbox]
+# port = 8781
+# bind = "0.0.0.0"
+# token = "change-me"                 # every device sends this token; make one with: openssl rand -hex 24
+
+# The robot arm. The agent can make it wave. Leave this section out when the arm is not there.
+# [arm]
+# host = "root@192.168.116.102"       # the computer of the arm
+# name = "arm"
+# wave = "wave"                       # the motion robomap/station/motions/wave.json (python3 -m robomap.station.motion wave)
+
+# The shoulder robot (Orange Pi with a camera that can yaw and pitch). The station reads its tracking state.
+# [shoulder]
+# host = "orangepi@192.168.117.167"   # ssh address of the Orange Pi; the ssh key of this Mac must log in
+# name = "shoulder"
+# camera = "shoulder-camera"          # the [[camera]] that this robot carries: its position is the robot position
+# dashboard_port = 8765               # port of the robot dashboard on the Orange Pi loopback
+# local_port = 8765                   # the Mac end of the ssh tunnel
