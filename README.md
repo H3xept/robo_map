@@ -44,8 +44,10 @@ agent/start.sh                             # the station and the chat agent (nee
 
 With [just](https://github.com/casey/just): `just demo` runs the whole stack on the sample walk, and `just up`
 runs it with `station.toml`. When the shell has no `OPENROUTER_API_KEY`, both read it from
-`~/.config/zsh-local/secrets.zsh` (or the file in `ROBOMAP_SECRETS`). `just station` runs the station without the
-agent, and `just board install <camera>` puts the snapshot app on a MaixCAM2 that is worn on the body.
+`~/.config/zsh-local/secrets.zsh` (or the file in `ROBOMAP_SECRETS`). When the checkout has a `.venv` (for
+example with `python3 -m venv .venv && .venv/bin/pip install -e '.[lamp]'`), both run in it. `just station` runs the
+station without the agent, and `just board install <camera>` puts the snapshot app on a MaixCAM2 that is worn on the
+body.
 
 [docs/runbook.md](docs/runbook.md) has the steps for each camera and robot, the acceptance test, and how to
 build a map.

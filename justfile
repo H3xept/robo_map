@@ -11,6 +11,10 @@ default:
 up *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    # The project environment has the optional clients, such as the lamp extras ('.[lamp,lamp-imu]').
+    if [ -f .venv/bin/activate ]; then
+      source .venv/bin/activate
+    fi
     if [ -z "${OPENROUTER_API_KEY:-}" ]; then
       OPENROUTER_API_KEY=$(zsh -c 'source "$1" >/dev/null 2>&1; print -rn -- "$OPENROUTER_API_KEY"' _ "{{secrets}}")
       export OPENROUTER_API_KEY
