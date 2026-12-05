@@ -318,7 +318,6 @@ class Handler(BaseHTTPRequestHandler):
             message = json.loads(body)
         except ValueError:
             message = None
-        self.fleet.feedback.close()      # the tool calls for this message are no outcome of the last voice command
         try:
             answer = self.chat.ask(message.get("text") if isinstance(message, dict) else None)
         except ChatRefused as refusal:

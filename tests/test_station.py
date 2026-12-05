@@ -454,16 +454,62 @@ class ChatTest(unittest.TestCase):
     def said(self) -> list:
         return [(e["who"], e["text"]) for e in self.fleet.journal.events() if e["kind"] == "said"]
 
-    def test_messages_go_to_one_agent_session_and_both_sides_are_logged(self):
+    def test_each_message_carries_the_newest_five_exchanges_and_both_sides_are_logged(self):
         self.assertTrue(call(self.port, "/api/state")[1]["chat"])
-        for text in ("where is everyone?", "wave"):
+        texts = [f"message {k}" for k in range(1, 8)]
+        for text in texts:
             self.assertEqual(call(self.port, "/api/chat", json.dumps({"text": text}).encode(), self.JSON),
                              (200, {"answer": f"you said: {text}"}))
-        (path, auth, first), (_, _, second) = self.handler.requests
+        path, auth, first = self.handler.requests[0]
         self.assertEqual((path, auth, first["model"]), ("/v1/chat/completions", "Bearer gateway-token", "openclaw/main"))
-        self.assertEqual(first["user"], second["user"])
-        self.assertEqual(self.said(), [("person", "where is everyone?"), ("agent", "you said: where is everyone?"),
-                                       ("person", "wave"), ("agent", "you said: wave")])
+        self.assertNotIn("user", first)                  # no Gateway session: the station sends the history
+        self.assertEqual(first["messages"], [{"role": "user", "content": "message 1"}])
+        history = [{"role": role, "content": content} for text in texts[1:6]
+                   for role, content in (("user", text), ("assistant", f"you said: {text}"))]
+        self.assertEqual(self.handler.requests[-1][2]["messages"], [*history, {"role": "user", "content": "message 7"}])
+        self.assertEqual(self.said()[-2:], [("person", "message 7"), ("agent", "you said: message 7")])
+
+    def test_a_told_message_waits_for_the_answer_before_it_and_joins_the_conversation(self):
+        self.release.clear()
+        first = threading.Thread(target=call, args=(self.port, "/api/chat", b'{"text": "wave"}', self.JSON), daemon=True)
+        first.start()
+        deadline = time.monotonic() + 5
+        while not self.handler.requests and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.chat.tell("Station: arm did not finish task 1.", from_person=False)
+        self.chat.tell("Voice: wave again")
+        time.sleep(0.1)
+        self.assertEqual(len(self.handler.requests), 1)  # the agent answers one message at a time
+        self.release.set()
+        first.join(5)
+        while len(self.said()) < 5 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.said(), [("person", "wave"), ("agent", "you said: wave"),
+                                       ("agent", "you said: Station: arm did not finish task 1."),
+                                       ("person", "Voice: wave again"), ("agent", "you said: Voice: wave again")])
+        self.assertEqual([m["content"] for m in self.handler.requests[-1][2]["messages"]],
+                         ["wave", "you said: wave", "Station: arm did not finish task 1.",
+                          "you said: Station: arm did not finish task 1.", "Voice: wave again"])
+
+    def test_a_watch_follows_the_turn_of_the_agent_for_a_voice_command(self):
+        self.release.clear()
+        first = threading.Thread(target=call, args=(self.port, "/api/chat", b'{"text": "wave"}', self.JSON), daemon=True)
+        first.start()
+        deadline = time.monotonic() + 5
+        while not self.handler.requests and time.monotonic() < deadline:
+            time.sleep(0.01)
+        watch = self.fleet.feedback.queue()
+        self.chat.tell("Voice: where is the arm?", watch=watch)
+        time.sleep(0.1)
+        self.assertEqual(self.fleet.feedback.report(watch.number)["outcome_text"],
+                         "The agent answers an earlier message first.")
+        self.release.set()
+        first.join(5)
+        while self.fleet.feedback.report(watch.number)["outcome"] == "waiting" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.fleet.feedback.report(watch.number), {
+            "command": watch.number, "outcome": "answered", "outcome_final": True,
+            "outcome_text": "you said: Voice: where is the arm?"})
 
     def test_a_refusal_of_the_gateway_reaches_the_page_and_the_log(self):
         self.handler.status = 405

@@ -8,11 +8,9 @@ call, each button press, each command to a robot and each end of a task to the j
 import itertools
 import json
 import math
-import queue
 import random
 import threading
 import time
-import urllib.request
 from dataclasses import dataclass
 
 from robomap.station import feedback, gorino, lamp_imu, sim, stick_imu
@@ -88,7 +86,7 @@ class Fleet:
         self.floors: dict[float, sim.Floor] = {}  # the free floor for each distance that a robot keeps from the walls
         self.rng = random.Random()
         self.stick = stick_imu.StickImu(monotonic)    # IMU mode: the voice stick steers one robot (Polybot or lamp)
-        self.feedback = feedback.Feedback(monotonic)  # the outcome of the newest voice command, for the voice stick
+        self.feedback = feedback.Feedback()           # the outcome of the newest voice command, for the voice stick
         self.lines: dict[str, list] = {}          # robot name -> the expression calls that wait, the first first
         self.playing: dict[str, list] = {}        # robot name -> [name, start time, seen in the state] of its expression
 
@@ -918,27 +916,3 @@ def near(places: list, position: dict) -> dict | None:
     place = min(places, key=lambda place: math.dist((place["x"], place["y"]), (position["x"], position["y"])))
     return {"name": place["name"],
             "distance_m": round(math.dist((place["x"], place["y"]), (position["x"], position["y"])), 1)}
-
-
-def wake(gateway: str, token: str, text: str) -> None:
-    """Give the agent one message through the wake hook of the OpenClaw Gateway. Raises OSError when the Gateway
-    does not take it. The agent reads the message in its main session: the session of the web chat."""
-    body = json.dumps({"text": text, "mode": "now", "agentId": "main"}).encode()
-    request = urllib.request.Request(f"{gateway}/hooks/wake", body, {
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    urllib.request.urlopen(request, timeout=20).close()
-
-
-def wake_sender(gateway: str, token: str):
-    """Returns a function that gives the agent one message later, from a thread, so that the caller does not wait."""
-    texts: queue.Queue = queue.Queue()
-
-    def send() -> None:
-        while True:
-            try:
-                wake(gateway, token, texts.get())
-            except OSError as error:
-                print(f"[station] the Gateway did not take the report for the agent: {error}", flush=True)
-
-    threading.Thread(target=send, daemon=True).start()
-    return texts.put

@@ -45,7 +45,7 @@ flowchart LR
   stick -- "speech, WAV over WiFi" --> inbox --> speech
   stick -- "orientation, JSON over WiFi (IMU mode)" --> inbox --> fleet
   http <-- "audio / text" --> speech
-  http -. "Voice: text, wake hook" .-> agent
+  http -. "chat, Voice: text, Station: reports, chat completions" .-> agent
 ```
 
 | Part | Runs on | Code | Job |
@@ -175,16 +175,15 @@ service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then a
 
 1. A text that is only one stop word ("stop", "halt" or "freeze") stops every robot at once. This stop does not
    wait for the language model, and it works when the agent is down. A sentence with a stop word goes to the agent.
-2. The station gives the text to the agent as `Voice: <text>`, through the wake hook of the Gateway
-   (`/hooks/wake`). The agent reads it in its main session, the session of the web chat, as a chat message of
-   the person. The agent answers in the chat.
-3. The station collects the outcome of the command for the voice stick (`station/feedback.py`). The wake hook
-   does not return the answer of the agent, so `Fleet.call` reports each tool call of the agent that starts while
-   the command listens: up to 30 s after the text and 15 s after the last tool call, until a new voice command or a
-   message of the dashboard chat. Each call other than `get_state` and `wait` is a step: accepted or refused with
-   the reason. A step that starts a task follows the task to done, failed, stopped or replaced. The answer of
-   `/api/speech` gives the number of the command, and the stick asks for its outcome in its posts to
-   `/api/stick` until the outcome is final.
+2. The station gives the text to the agent as `Voice: <text>`, in its conversation with the agent (see "The chat
+   and the event log" below). The agent handles it as a chat message of the person, and the dashboard chat shows
+   the message and the answer.
+3. The station collects the outcome of the command for the voice stick (`station/feedback.py`). The agent answers
+   one message at a time, so each tool call of the agent between the start and the end of its answer to the voice
+   command belongs to that command (`Fleet.call`). Each call other than `get_state` and `wait` is a step: accepted,
+   or refused with the reason. A step that starts a task follows the task to done, failed, stopped or replaced.
+   Without a step, the outcome is the answer of the agent. The answer of `/api/speech` gives the number of the
+   command, and the stick asks for its outcome in its posts to `/api/stick` until the outcome is final.
 
 A spoken function takes the same way. A person says "draw x squared from minus two to two". The agent turns the
 words into the Python expression `x**2` and the range -2 to 2 (the rules are in `agent/AGENTS.md`), then calls
@@ -195,8 +194,8 @@ The speech service is a child process because Parakeet needs MLX and ffmpeg, and
 library only. It talks in the frames of `wire.py`, like a locate service. It loads the model once, at the start
 of the station (about 5 s). Then a 2 s command takes about 0.1 s on the M5 Max.
 
-The station uses the wake hook, not the agent hook (`/hooks/agent`). The agent hook starts a turn without the
-chat history, marks the text as untrusted outside content, and never returns the answer of the agent.
+Voice commands, chat messages and task reports share one conversation, so the agent can answer "do it again" or
+"what did you just do?".
 
 ## The chat and the event log
 
@@ -205,12 +204,17 @@ station (`station/chat.py`) passes it to the chat completions endpoint of the Ga
 with the Gateway token, and returns the answer of the agent. So the token never reaches the page. `agent/start.sh`
 switches that endpoint on and gives the station the token. A station without the token shows the chat as off.
 
+Voice commands and the reports of failed tasks take the same way, from a thread, one message at a time. Each
+request starts a new agent session, with the newest 5 messages and their answers as text (`HISTORY_TURNS`). The
+agent therefore reads a short history and no old tool results. A long history made each model call slower: 4 to
+5 s at 140,000 tokens against about 2 s at 12,000. The OpenClaw Control UI does not show this conversation.
+
 The station keeps an event log of the run in memory (`station/journal.py`, the newest 2000 events):
 
 | Event | From → to | Written by |
 |---|---|---|
 | A chat message and its answer | person → agent, agent → person | `chat.py` |
-| A voice command, and its text to the agent | person → station, station → agent | `voice.py` |
+| A voice command, and its text to the agent | person → station, person → agent | `voice.py`, `chat.py` |
 | A tool call of the agent, and a refusal with its reason | agent → station, station → agent | `Fleet.call` |
 | A goto or follow from the map, and a refusal with its reason | dashboard → station, station → dashboard | `Fleet.call` |
 | A simulated robot added or removed | dashboard → station | `Fleet.add_sim`, `Fleet.remove_sim` |
