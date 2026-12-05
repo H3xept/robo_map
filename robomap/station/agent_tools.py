@@ -24,7 +24,7 @@ from robomap.station.tracker import Tracker
 TICK_S = 0.1
 MAX_WAIT_S = 45
 STOP_PRESSED = ("A person pressed STOP on the dashboard. No new station control may start until that person "
-                "presses Release STOP. Polybot returns to onboard autonomy; this is not emergency motor-off. "
+                "presses Release STOP. Polybot returns to its selected tracking mode; this is not emergency motor-off. "
                 "Tell the person; do not try again by yourself.")
 EMOTIONS = ("curious", "delighted", "surprised", "love", "sleepy", "angry", "sad", "excited")
 GIMBAL_ACTIONS = ("aim", "release", "resume", "nod", "shake", "scan")
@@ -92,7 +92,7 @@ class Fleet:
              "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
             {"name": "stop",
              "description": "Stop one robot, or all robots, and end its station tasks. Polybot releases station "
-                            "control and cancels dictation, returning to onboard autonomy, not emergency motor-off.",
+                            "control and cancels dictation, returning to the selected tracking mode, not emergency motor-off.",
              "inputSchema": {"type": "object", "required": ["robot"], "additionalProperties": False, "properties": {
                  "robot": {"type": "string", "description": "Exact robot name, as get_state lists it, or all."}}}},
             {"name": "wait",
@@ -125,8 +125,8 @@ class Fleet:
                              "properties": {"robot": robot, "mode": {"type": "string", "enum": list(EMOTIONS)}}}},
             {"name": "gimbal",
              "description": "Control a robot that lists gimbal in can. Aim is a bounded, dead-man hold using "
-                            "normalized integer pan/tilt. Release and resume return to onboard autonomy, not "
-                            "motor-off, and are allowed during STOP. Nod, shake and scan are one-shot gestures. "
+                            "normalized integer pan/tilt. Release and resume return to the selected tracking mode "
+                            "(default static forward), not motor-off, and are allowed during STOP. Nod, shake and scan are one-shot gestures. "
                             "Returns tracker acceptance, not physical completion. Read get_state for status.",
              "inputSchema": {"type": "object", "required": ["robot", "action"], "additionalProperties": False,
                              "properties": {
@@ -142,11 +142,11 @@ class Fleet:
              "inputSchema": {"type": "object", "required": ["robot", "action"], "additionalProperties": False,
                              "properties": {"robot": robot, "action": {"type": "string", "enum": list(PROMPT_ACTIONS)}}}},
             {"name": "face_tracking",
-             "description": "Turn face tracking on or off on a robot that lists face_tracking in can. Off is the "
-                            "default when the onboard tracker starts: the head holds its default position, straight "
-                            "ahead, and the eyes do not follow faces. On runs the onboard face-following behavior "
-                            "(follow, search, ambient head motion). Emotion, gimbal and prompt work in both modes. "
-                            "Returns tracker acceptance; get_state shows face_tracking.",
+             "description": "Select Polybot's onboard tracking mode explicitly. True enables the full behavioral "
+                            "loop; false preempts overrides and returns to calibrated static forward idle, and is "
+                            "allowed during STOP. Starts disabled after every tracker restart. Release/resume/STOP "
+                            "never enable it. Requires an upgraded tracker. Returns actual tracker acceptance, not "
+                            "physical parking completion; read fresh get_state for actual mode and idle pulse targets.",
              "inputSchema": {"type": "object", "required": ["robot", "enabled"], "additionalProperties": False,
                              "properties": {"robot": robot, "enabled": {"type": "boolean"}}}}
         ])
@@ -296,14 +296,15 @@ class Fleet:
             raise Refused(f"action must be one of {', '.join(PROMPT_ACTIONS)}")
         return self.polybot_command(robot, "prompt", action=action)
 
-    def face_tracking(self, robot: str, enabled) -> dict:
+    def face_tracking(self, robot: str, enabled: bool) -> dict:
         if type(enabled) is not bool:
             raise Refused("enabled must be true or false")
         return self.polybot_command(robot, "face_tracking", enabled=enabled)
 
     def polybot_command(self, robot: str, kind: str, **arguments) -> dict:
         safe = ((kind == "gimbal" and arguments["action"] in ("release", "resume"))
-                or (kind == "prompt" and arguments["action"] == "cancel"))
+                or (kind == "prompt" and arguments["action"] == "cancel")
+                or (kind == "face_tracking" and arguments["enabled"] is False))
         with self.changed:
             if not isinstance(robot, str):
                 raise Refused("robot must be an exact robot name")

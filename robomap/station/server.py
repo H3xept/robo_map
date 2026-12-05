@@ -15,7 +15,7 @@ On the loopback of the Mac (port 8780 by default):
   POST /api/stop, /api/release               the STOP button
   POST /api/sim/add                          a new simulated robot on a random point of the floor (sim.py)
   POST /api/sim/remove      {"robot": "sim-1"}: remove a simulated robot
-  POST /api/command         {"tool": "goto", "follow", "emotion", "gimbal" or "prompt", "arguments": {...}}:
+  POST /api/command         {"tool": "goto", "follow", "emotion", "gimbal", "prompt" or "face_tracking", "arguments": {...}}:
                             the same tools as the agent; the response is the state with actual SDK `answer`
   POST /api/chat            {"text": "..."}: one message to the OpenClaw agent; the response is {"answer": "..."} (chat.py)
   POST /api/speech          audio of a person (Content-Type audio/...); only with [voice] in station.toml (voice.py)
@@ -59,7 +59,7 @@ MAX_BODY = 8_000_000         # bytes; a 1280 x 720 JPEG of the MaixCAM2 has abou
 ANSWER_WAIT_S = 120
 MAX_AGE_MS = 60_000          # an older snapshot is a mistake of the sender
 MAX_MOTION = 1_000           # IMU samples in one X-Motion header; the board sends 10 per second
-DASHBOARD_TOOLS = ("goto", "follow", "emotion", "gimbal", "prompt")
+DASHBOARD_TOOLS = ("goto", "follow", "emotion", "gimbal", "prompt", "face_tracking")
 
 
 def json_object(body: bytes) -> dict:
