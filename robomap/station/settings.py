@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]      # the repository
 DATA = ROOT / "data"                            # recordings and build results; git ignores this folder
 NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")     # camera and robot names: safe in a shell command and in a file name
 CAMERA_KINDS = ("maixcam-usb", "push", "gorino")
-GORINO_TARGETS = ("robot", "simulation")
+GORINO_TARGETS = ("robot", "simulation", "m3")
 
 
 class SettingsError(Exception):
@@ -89,7 +89,8 @@ class Gorino:
     console: str                                    # the address of the Onboard Web Console of the robot
     camera: str                                     # the [[camera]] of the kind gorino: the camera in its head
     name: str = "gorino"
-    target: str = "robot"                           # robot: the real robot; simulation: the simulator of Onboard
+    target: str = "robot"                           # robot: the real robot; simulation: the simulator of Onboard;
+    #                                                 m3: a robot with robomap/devices/gorino_sidecar.py
     speed_m_s: float = 0.2                          # the fastest walk, and
     turn_deg_s: float = 20.0                        # the fastest turn that the station asks for
     clearance_m: float = 0.5                        # a way of goto and follow stays this far from the walls
