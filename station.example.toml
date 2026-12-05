@@ -25,6 +25,8 @@ fps = 2.0
 # name = "maixcam-body"
 # kind = "push"                       # the device sends each picture to the inbox; docs/runbook.md has the steps
 # fps = 2.0                           # snapshots per second of the board app (python3 -m robomap.station.board install)
+# fuse_imu = true                     # fuse the steps and turns of the board with the picture positions; false for a
+#                                     # camera on a robot that rolls: it makes no steps
 # [camera.mount]                      # the camera is worn on the body: the dashboard shows the wearer
 # yaw_deg = 0.0                       # where the camera looks, relative to the wearer's forward: 90 = left, -90 = right
 # forward_m = 0.15                    # camera position from the centre of the wearer: metres to the front (chest)

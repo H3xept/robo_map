@@ -174,19 +174,22 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(call(self.inbox, "/api/picture?camera=cam", b"jpeg", right)[0], 202)
         self.assertEqual(self.tracker.waiting["cam"][0], b"jpeg")
 
-    def test_inbox_keeps_the_capture_time_and_gravity_of_a_snapshot(self):
+    def test_inbox_keeps_the_capture_time_gravity_and_odometry_of_a_snapshot(self):
         snapshot = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}", "X-Snapshot-Age-Ms": "250",
-                    "X-Gravity": "0,-3,4"}
+                    "X-Gravity": "0,-3,4", "X-Odometry": "9f3a01bc,12,-37.25,8.5,-6.125"}
         before = self.tracker.clock()
         self.assertEqual(call(self.inbox, "/api/picture?camera=cam", b"jpeg", snapshot)[0], 202)
         picture = self.tracker.waiting["cam"]
         self.assertTrue(before - 250 <= picture.taken <= self.tracker.clock() - 250)
         self.assertEqual(picture.gravity, [0.0, -0.6, 0.8])
+        self.assertEqual(picture.odometry, ("9f3a01bc", 12, -37.25, 8.5, -6.125))
 
     def test_inbox_refuses_a_wrong_snapshot_header(self):
         right = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}"}
         for header, value in [("X-Snapshot-Age-Ms", "-5"), ("X-Snapshot-Age-Ms", "999999"),
-                              ("X-Snapshot-Age-Ms", "soon"), ("X-Gravity", "0,0,0"), ("X-Gravity", "1,2")]:
+                              ("X-Snapshot-Age-Ms", "soon"), ("X-Gravity", "0,0,0"), ("X-Gravity", "1,2"),
+                              ("X-Odometry", "a1,3,10"), ("X-Odometry", "a1,-1,0,0,0"), ("X-Odometry", "a 1,3,0,1,1"),
+                              ("X-Odometry", "a1,2,0,5,0"), ("X-Odometry", "a1,2,nan,1,0")]:
             with self.subTest(header=header, value=value):
                 status, body = call(self.inbox, "/api/picture?camera=cam", b"jpeg", {**right, header: value})
                 self.assertEqual(status, 400)
@@ -209,8 +212,8 @@ class ServerTest(unittest.TestCase):
 
     def test_picture_with_wait_returns_the_answer_of_the_locator(self):
         def locator() -> None:
-            jpeg, taken, reply, _ = self.tracker.take("cam")
-            reply.set(self.tracker.record(fix("cam", float(len(jpeg)), 2.0), taken))
+            picture = self.tracker.take("cam")
+            picture.reply.set(self.tracker.record(fix("cam", float(len(picture.jpeg)), 2.0), picture.taken))
 
         threading.Thread(target=locator, daemon=True).start()
         status, answer = call(self.port, "/api/picture?camera=cam&wait=1", b"12345", self.JPEG)

@@ -5,6 +5,7 @@ import threading
 from collections import deque
 
 from robomap import wire
+from robomap.station.fusion import Fusion
 from robomap.station.settings import ROOT, Halo
 from robomap.station.ssh import Remote, finish, show_lines
 from robomap.station.tracker import Tracker
@@ -88,12 +89,13 @@ class Locator:
 
 class Link(threading.Thread):
     """Keeps the locate service of one camera running, and moves its pictures and answers. `mount` is the body mount
-    of the camera (settings.Mount as a dict): the locate service turns the camera pose into the pose of the wearer."""
+    of the camera (settings.Mount as a dict): the locate service turns the camera pose into the pose of the wearer.
+    `fusion` fuses the steps and turns of the board with each answer (fusion.py); None leaves the answers as they are."""
 
     def __init__(self, tracker: Tracker, halo: Halo, camera: str, forget_focal: bool = False, recorder=None,
-                 mount: dict | None = None):
+                 mount: dict | None = None, fusion: Fusion | None = None):
         super().__init__(daemon=True)
-        self.tracker, self.camera, self.recorder, self.mount = tracker, camera, recorder, mount
+        self.tracker, self.camera, self.recorder, self.mount, self.fusion = tracker, camera, recorder, mount, fusion
         self.locator, self.forget_focal = Locator(halo, camera), forget_focal
 
     def run(self) -> None:
@@ -108,8 +110,10 @@ class Link(threading.Thread):
                     f"{hello['map_frames']} map frames. Saved focal lengths: {hello['cameras'] or 'none yet'}")
                 while (picture := self.tracker.take(self.camera)) is not None:
                     reply = picture.reply
-                    answer = self.tracker.record(self.locator.ask(self.camera, picture.jpeg, self.mount, picture.gravity),
-                                                 picture.taken)
+                    answer = self.locator.ask(self.camera, picture.jpeg, self.mount, picture.gravity)
+                    if self.fusion:
+                        answer = self.fusion.fuse(answer, picture.taken, picture.odometry)
+                    answer = self.tracker.record(answer, picture.taken)
                     if self.recorder:
                         self.recorder.add(answer, picture.jpeg)
                     if reply is not None:

@@ -31,7 +31,7 @@ class TrackerTest(unittest.TestCase):
         self.clock.now += 400
         self.tracker.submit("a", b"new", second)
         self.assertEqual(first.answer, {"camera": "a", "dropped": True})
-        self.assertEqual(self.tracker.take("a"), (b"new", self.clock.now, second, None))
+        self.assertEqual(self.tracker.take("a"), (b"new", self.clock.now, second, None, None))
         self.assertNotIn("a", self.tracker.waiting)
 
     def test_snapshot_keeps_its_capture_time_and_gravity(self):

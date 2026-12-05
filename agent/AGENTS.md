@@ -13,6 +13,8 @@ through the `fleet` tools.
   the nearest place and the distance. You cannot command a person.
 - A position with `"old": true` is not current. Then say how old the position is, for example
   "maixcam was near point 5, 40 seconds ago."
+- A position with `"source": "imu"` comes from the steps of the person since the last picture of the camera
+  that the station could place. It is less sure, up to about 1.5 m off. Say "about" with it.
 - A camera with the state `loading` or `lost` gives no new position. Say that when the person asks about its
   carrier.
 - Positions are in metres on the floor plan. Places have names such as "point 3". Use the names of people,

@@ -9,6 +9,8 @@ import time
 from collections import deque
 from typing import NamedTuple
 
+from robomap.station.fusion import Odometry
+
 TRAIL_MS = 60_000     # the dashboard draws the answers of this time
 OLD_MS = 5_000        # a position older than this is not current
 
@@ -38,6 +40,7 @@ class Picture(NamedTuple):
     taken: int                      # when the camera took it, in station milliseconds
     reply: Reply | None             # the sender waits here for the answer
     gravity: list[float] | None     # the direction of gravity in camera axes, when the board measured it
+    odometry: Odometry | None       # the steps and turns of the board at the picture (fusion.py)
 
 
 class Tracker:
@@ -60,7 +63,7 @@ class Tracker:
             self.cameras[name] = {"state": state, "message": message}
 
     def submit(self, camera: str, jpeg: bytes, reply: Reply | None = None, age_ms: int = 0,
-               gravity: list[float] | None = None) -> None:
+               gravity: list[float] | None = None, odometry: Odometry | None = None) -> None:
         """Give the newest picture of a camera. A picture that still waits for the locator is dropped.
         age_ms: how long before now the camera took the picture (a board on WiFi says it with its snapshot)."""
         with self.lock:
@@ -69,7 +72,7 @@ class Tracker:
             old = self.waiting.get(camera)
             if old and old.reply is not None:
                 old.reply.set({"camera": camera, "dropped": True})
-            self.waiting[camera] = Picture(jpeg, self.clock() - age_ms, reply, gravity)
+            self.waiting[camera] = Picture(jpeg, self.clock() - age_ms, reply, gravity, odometry)
             self.lock.notify_all()
 
     def take(self, camera: str) -> Picture | None:

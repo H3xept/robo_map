@@ -69,13 +69,15 @@ The board runs a snapshot app that starts at boot. It joins the WiFi and posts o
 inbox of the station. Each snapshot is the steadiest frame of its interval: the frame with the smallest turn rate
 of the motion sensor (IMU). The snapshot carries the direction of gravity, and the locate service refuses a pose
 that tilts more than 25° away from that direction. The mount in `station.toml` turns the camera pose into the pose
-of the wearer.
+of the wearer. The snapshot also carries the steps and turns of the wearer. The station fuses them with the
+picture positions: it refuses false matches and fills the pictures without a fix (`docs/architecture.md`).
 
 1. In `station.toml`: add a `[[camera]]` with `kind = "push"` (for example `name = "maixcam-body"`), its
    `[camera.mount]` and `fps`, and an `[inbox]` section with a token (`openssl rand -hex 24`).
    For a camera on the chest that looks forward: `forward_m = 0.15`. The example file explains each key.
    When a robot wears the camera, add `[[robot]]` with `name = "maixcam-body"`: the dashboard and the agent then
-   show the camera as that robot, not as a person.
+   show the camera as that robot, not as a person. When that robot rolls on wheels, also set `fuse_imu = false` in
+   the `[[camera]]`: the fusion counts steps, and a robot on wheels makes none.
 2. Connect the board with the USB cable and install the app. Give `--wifi` the network that the Mac uses:
 
    ```
@@ -103,6 +105,16 @@ Install again after a change of the camera name, the inbox token, the inbox port
 `/maixapp/tmp/robomap_snapshot.log` on the board, one status line per minute. The station stops the app before it
 uses the board as a `maixcam-usb` camera; the app starts again at the next boot.
 
+Check the IMU once on a new board, with the app running and the station started:
+
+1. Wear the board, stand still for 10 s, then walk 20 steps, turn a quarter turn to the left, and stand still.
+2. Read the log (`python3 -m robomap.station.board status` on the USB cable, or over ssh on the WiFi). The next
+   status line has about 20 steps and about +90° of turn more than the line before. A turn to the left counts
+   positive. Steps that stay at 0 while you walk, or -90° for a turn to the left, are a fault of the board app: the
+   station then gets wrong steps and turns. Set `fuse_imu = false` until the app is fixed.
+3. On the dashboard, the camera row says "fix, fused with the steps of the IMU (±0.2 m)" with the uncertainty of
+   the moment, and a dashed ring around the dot shows that uncertainty.
+
 Any other device can be a push camera. It sends one JPEG per request:
 
 ```
@@ -112,13 +124,15 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: image/jpeg" \
 
 The inbox answers 202 when it took the picture, 401 for a missing or wrong token, 404 for a camera name
 that `station.toml` does not have, and 415 for another content type. With `&wait=1` the request waits for the
-position and returns it. Two headers are optional:
+position and returns it. Three headers are optional:
 
 - `X-Snapshot-Age-Ms`: milliseconds from the capture of the picture to the request (0 to 60000). The station
   dates the position at the capture.
 - `X-Gravity`: `x,y,z`, the direction of gravity in camera axes (x right, y down, z forward).
+- `X-Odometry`: `run,steps,yaw_deg,sx,sy`, the steps and the turns of the wearer since the device started
+  (`robomap/station/fusion.py` explains each value). The station fuses them with the picture positions.
 
-The inbox answers 400 for a wrong value of either header.
+The inbox answers 400 for a wrong value of any of these headers.
 
 ## The shoulder robot (Orange Pi)
 

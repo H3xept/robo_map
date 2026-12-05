@@ -26,6 +26,7 @@ from robomap.station.agent_tools import Fleet, wake, wake_sender
 from robomap.station.camera_robot import CameraRobot
 from robomap.station.cameras import MaixcamUsb
 from robomap.station.chat import Chat
+from robomap.station.fusion import Fusion
 from robomap.station.locator import Link, deploy
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
@@ -173,7 +174,7 @@ def main() -> int:
                 camera = settings.camera(name) if mode == "live" else None
                 mount = dataclasses.asdict(camera.mount) if camera and camera.mount else None
                 links.append(Link(tracker, settings.halo, name, forget_focal=mode == "replay", recorder=recorder,
-                                  mount=mount))
+                                  mount=mount, fusion=Fusion() if camera and camera.fuse_imu else None))
                 links[-1].start()
         else:
             say("station.toml has no camera: the dashboard shows the robots only")

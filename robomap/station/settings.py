@@ -39,6 +39,7 @@ class Camera:
     host: str = "root@10.15.125.1"                  # maixcam-usb only
     fps: float = 2.0                                # maixcam-usb, and the board app that robomap.station.board installs
     mount: Mount | None = None                      # [camera.mount]: the camera is worn on the body
+    fuse_imu: bool = True                           # push only: fuse the steps and turns of the board (fusion.py)
 
 
 @dataclass

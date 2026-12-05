@@ -583,7 +583,7 @@ function apply(a) {
   c.seq = a.seq;
   c.sim = a.source === 'sim';
   c.last = a;
-  c.answers.push({done: a.done, fix: !!a.fix});
+  c.answers.push({done: a.done, fix: !!a.fix && a.source !== 'imu'});     // a fix of the picture, not of the steps alone
   if (a.fix && Number.isFinite(a.x) && Number.isFinite(a.y)) {
     c.lastFix = a;
     c.trail.push({x: a.x, y: a.y, taken: a.taken});
@@ -615,6 +615,7 @@ function drawCams() {
     if (!c.g) {
       c.g = svg('g', {}, layer);
       c.trailG = svg('g', {stroke: colour, 'stroke-width': 3, 'stroke-linecap': 'round'}, c.g);
+      c.ring = svg('circle', {fill: 'none', 'stroke-width': 1.5, 'stroke-dasharray': '4 3'}, c.g);
       c.cone = svg('path', {}, c.g);
       c.dot = c.sim ? svg('rect', {width: 2 * DOT_PX + 2, height: 2 * DOT_PX + 2, rx: 3, stroke: '#fff', 'stroke-width': 2.5}, c.g)
                     : svg('circle', {r: DOT_PX, stroke: '#fff', 'stroke-width': 2.5}, c.g);
@@ -635,6 +636,12 @@ function drawCams() {
     c.trailG.replaceChildren(...lines);
 
     const x = px(f.x), y = py(f.y);
+    // the uncertainty of a position that the station fused with the IMU: 1 standard deviation
+    const ring = Number.isFinite(f.sigma_m) ? Math.abs(px(f.x + f.sigma_m) - x) : 0;
+    c.ring.setAttribute('cx', x.toFixed(1));
+    c.ring.setAttribute('cy', y.toFixed(1));
+    c.ring.setAttribute('r', (ring > DOT_PX ? ring : 0).toFixed(1));
+    c.ring.setAttribute('stroke', tint);
     if (Number.isFinite(f.heading_deg)) {
       const ray = deg => [x + CONE_PX * Math.cos(deg * Math.PI / 180), y - CONE_PX * Math.sin(deg * Math.PI / 180)];
       const [ax, ay] = ray(f.heading_deg - CONE_DEG), [bx, by] = ray(f.heading_deg + CONE_DEG);
@@ -787,9 +794,12 @@ function drawCameraRows() {
     const lines = [];
     if (c && c.last) {
       const fixes = answers.filter(a => a.fix).length;
-      const outcome = c.last.fix ? 'fix' : c.last.rejected ? `no fix: ${c.last.rejected}` : 'no fix';
+      const outcome = c.last.source === 'fused' ? `fix, fused with the steps of the IMU (±${c.last.sigma_m} m)`
+        : c.last.source === 'imu' ? `no fix of the picture; position from the steps of the IMU (±${c.last.sigma_m} m)`
+        : c.last.fix ? 'fix' : c.last.rejected ? `no fix: ${c.last.rejected}` : 'no fix';
       lines.push(`Last answer ${ageText(now - c.last.done)} ago, ${outcome}` +
                  (answers.length ? `; ${Math.round(100 * fixes / answers.length)} % with a fix` : ''));
+      if (c.last.refused_fix) lines.push(`The station refused the fix of the picture: ${c.last.refused_fix}`);
     } else {
       lines.push('No answer yet');
     }

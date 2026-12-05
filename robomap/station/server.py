@@ -24,9 +24,10 @@ with the header "Authorization: Bearer <inbox token>":
   POST /api/picture?camera=<name>   one JPEG of a push camera
   POST /api/speech                  audio of a voice device, for example the StickS3 (robomap/devices/stick_voice)
 
-A picture may come as a snapshot of a board on WiFi (robomap/devices/maixcam_snapshot.py), with two more headers:
+A picture may come as a snapshot of a board on WiFi (robomap/devices/maixcam_snapshot.py), with three more headers:
   X-Snapshot-Age-Ms   milliseconds from the moment the camera took the picture to the start of the request
   X-Gravity           "x,y,z": the direction of gravity in camera axes (x right, y down, z forward)
+  X-Odometry          "run,steps,yaw_deg,sx,sy": the steps and turns of the wearer at the picture (fusion.py)
 """
 import hmac
 import json
@@ -39,6 +40,7 @@ from urllib.parse import parse_qs, urlparse
 
 from robomap.station.agent_tools import Fleet, Refused
 from robomap.station.chat import Chat, ChatRefused
+from robomap.station.fusion import Odometry, odometry_of
 from robomap.station.settings import DATA
 from robomap.station.tracker import Reply, Tracker, UnknownCamera
 from robomap.station.voice import SpeechError, Voice
@@ -63,9 +65,11 @@ def json_object(body: bytes) -> dict:
     return message if isinstance(message, dict) else {}
 
 
-def snapshot_of(headers) -> tuple[int, list[float] | None]:
-    """The capture age and the gravity of a snapshot, from its headers. ValueError names a wrong header."""
-    age, gravity = headers.get("X-Snapshot-Age-Ms"), headers.get("X-Gravity")
+def snapshot_of(headers) -> tuple[int, list[float] | None, Odometry | None]:
+    """The capture age, the gravity and the odometry of a snapshot, from its headers. ValueError names a wrong
+    header."""
+    age, gravity, odometry = headers.get("X-Snapshot-Age-Ms"), headers.get("X-Gravity"), headers.get("X-Odometry")
+    odometry = odometry_of(odometry) if odometry is not None else None
     try:
         age_ms = int(age) if age is not None else 0
     except ValueError:
@@ -73,7 +77,7 @@ def snapshot_of(headers) -> tuple[int, list[float] | None]:
     if not 0 <= age_ms <= MAX_AGE_MS:
         raise ValueError(f"X-Snapshot-Age-Ms must be 0 to {MAX_AGE_MS}, not {age_ms}")
     if gravity is None:
-        return age_ms, None
+        return age_ms, None, odometry
     try:
         vector = [float(part) for part in gravity.split(",")]
     except ValueError:
@@ -81,7 +85,7 @@ def snapshot_of(headers) -> tuple[int, list[float] | None]:
     size = math.sqrt(sum(v * v for v in vector)) if len(vector) == 3 else 0.0
     if not math.isfinite(size) or size < 0.1:
         raise ValueError(f"X-Gravity must be three numbers x,y,z that are not all near 0, not {gravity!r}")
-    return age_ms, [round(v / size, 4) for v in vector]
+    return age_ms, [round(v / size, 4) for v in vector], odometry
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -260,13 +264,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(415, {"error": "send the JPEG bytes with Content-Type: image/jpeg"})
             return
         try:
-            age_ms, gravity = snapshot_of(self.headers)
+            age_ms, gravity, odometry = snapshot_of(self.headers)
         except ValueError as error:
             self.reply(400, {"error": str(error)})
             return
         reply = Reply() if query.get("wait", ["0"])[0] == "1" else None
         try:
-            self.tracker.submit(camera, jpeg, reply, age_ms, gravity)
+            self.tracker.submit(camera, jpeg, reply, age_ms, gravity, odometry)
         except UnknownCamera:
             self.reply(404, {"error": f"no camera with the name {camera!r} in station.toml"})
             return

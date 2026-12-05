@@ -56,10 +56,12 @@ flowchart LR
 ## From a picture to a dot
 
 1. A camera takes a picture (1280 x 720 JPEG, 2 per second). A MaixCAM2 on the body sends a snapshot instead: the
-   frame of each interval that its motion sensor found steadiest, with the direction of gravity.
+   frame of each interval that its motion sensor found steadiest, with the direction of gravity, and the steps and
+   turns of the wearer so far.
 2. The picture reaches the station. A MaixCAM2 on the USB cable writes it to the ssh session that the station
    opened. Every other device sends it to the inbox with HTTP POST and the inbox token. The header
-   `X-Snapshot-Age-Ms` dates the picture at its capture, and `X-Gravity` carries the gravity.
+   `X-Snapshot-Age-Ms` dates the picture at its capture, `X-Gravity` carries the gravity, and `X-Odometry` the
+   steps and turns.
 3. The tracker keeps only the newest picture of each camera. A picture that still waits when the next one comes
    is dropped. So a slow locator makes the position less frequent, and never late.
 4. The link of that camera (`station/locator.py`) sends the picture to its locate service over ssh, with the
@@ -70,11 +72,63 @@ flowchart LR
    heading. The answer has `fix` = true when the pose has at least 30 inliers. With gravity, the pose must also
    tilt the camera at most 25° away from it: a false match gives a pose that tilts the camera away. With a mount,
    `locator/mount.py` moves the position and the heading from the camera to the wearer.
-6. The tracker keeps the answers of the last 60 s and the newest fix of each camera. It sends each answer to the
+6. With steps and turns, the link fuses the answer with them (`station/fusion.py`, next section).
+7. The tracker keeps the answers of the last 60 s and the newest fix of each camera. It sends each answer to the
    dashboard pages as a server-sent event.
 
 A position is "old" when its picture is more than 5 s old. The dashboard then draws the dot grey, and the agent
 says the age.
+
+### Fusing the IMU with the picture positions
+
+A picture position is often good to some centimetres, but it has three faults. A false match puts it metres away
+(walk B has one jump of 6 m in 471 fixes). A picture without enough features gives no position. A picture with
+few inliers scatters by up to 0.8 m. The IMU of a worn MaixCAM2 covers all three, because it measures the motion
+between two pictures.
+
+The snapshot app counts the steps of the wearer from the vertical acceleration. It also sums the turn rate of the
+gyroscope around gravity (the yaw). For each step it adds a unit vector towards the yaw of that moment. Each snapshot
+carries these totals, so the station knows the path of the steps between any two pictures, also when the tracker
+dropped the pictures between them:
+
+```
+X-Odometry: <run>,<steps>,<yaw_deg>,<sx>,<sy>       for example 9f3a01bc,412,-131.20,212.531,-87.004
+```
+
+`run` is a new random name at each start of the app; a new run starts every total at 0. `fusion.py` keeps one
+Kalman filter per camera, with five numbers: the position of the wearer, the angle from the yaw of the board to
+the plan, the step length, and the gyroscope bias.
+
+```mermaid
+flowchart LR
+  steps["steps and yaw<br/>since the last picture"] --> predict["predict: move by<br/>step length x step path,<br/>turned by the angle"]
+  predict --> gate{"picture fix within<br/>the uncertainty?"}
+  gate -- yes --> correct["correct position,<br/>angle, step length, bias"]
+  gate -- no --> refuse["refuse the fix:<br/>position from the steps"]
+  correct --> answer["answer: fused pose,<br/>sigma_m"]
+  refuse --> answer
+```
+
+- A picture fix moves the position towards it by its weight. A fix with many inliers weighs more (noise
+  0.15 m + 12 m / inliers).
+- The filter refuses a fix that lies outside 99.9 % of where the steps put the wearer: a false match. Three refused
+  fixes in a row that agree with each other and with the steps between them start the filter again from them,
+  because then the filter was wrong. A filter that started on a false match recovers so.
+- A picture without a fix gets the position from the steps alone, for at most 10 s after the last fix and while the
+  uncertainty stays under 1.5 m.
+- The heading of the answer is the angle plus the yaw. So it follows the gyroscope between two fixes.
+- After 30 s without a fix, or with a new run, the next fix starts the filter again.
+
+A fused answer has `source` = `fused` (a picture fix went in) or `imu` (the steps alone), `sigma_m` (1 standard
+deviation of the position), `step_m` (the learned step length), and `visual` (the pose that the locate service
+found). `refused_fix` says why the filter refused the fix of the picture. The dashboard draws `sigma_m` as a dashed
+ring around the dot. The steps assume a person who walks: set `fuse_imu = false` for a camera on a robot that rolls.
+A camera without `X-Odometry` (on the USB cable, the shoulder robot) keeps the answers of its locate service.
+
+On the simulated walk of tests/test_fusion.py (200 s; noise as on walk B; 5 % false matches 3 to 8 m away; 10 % of
+the pictures without a fix), the fused position is off by 0.17 m (root mean square, the same for four seeds). The
+picture fixes are off by 0.8 to 1.6 m, because of the false matches; without them, by 0.23 m. The fused track also
+has a position for each picture without a fix.
 
 ### Why one locate service per camera
 
@@ -193,10 +247,10 @@ pictures): walk B of the MaixCAM2, located by the Halo.
 ```
 robomap/
   wire.py            message format between the station and the locate services
-  station/           the station (Mac): __main__, settings, tracker, locator, cameras, recording,
-                     acceptance, agent_tools, journal (the event log), chat (to the agent), arm, motion (records
-                     the wave), motions/ (the recorded wave), shoulder, sim (the simulated robots), camera_robot,
-                     voice, server, ssh, board (installs the snapshot app), web/ (the two dashboard pages)
+  station/           the station (Mac): __main__, settings, tracker, locator, fusion (the IMU and the pictures),
+                     cameras, recording, acceptance, agent_tools, journal (the event log), chat (to the agent), arm,
+                     motion (records the wave), motions/ (the recorded wave), shoulder, sim (the simulated robots),
+                     camera_robot, voice, server, ssh, board (installs the snapshot app), web/ (the two dashboard pages)
   voice/             the speech service (Mac): transcriber.py (Parakeet)
   locator/           the locate service (Halo): service.py, localize.py, mount.py
   mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_splat, splat_clean, frames.sh
