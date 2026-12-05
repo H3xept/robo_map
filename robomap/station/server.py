@@ -27,7 +27,8 @@ with the header "Authorization: Bearer <inbox token>":
   POST /api/speech                  audio of a voice device, for example the StickS3 (robomap/devices/stick_voice)
 
 A picture may come as a snapshot of a board on WiFi (robomap/devices/maixcam_snapshot.py), with three more headers:
-  X-Snapshot-Age-Ms   milliseconds from the moment the camera took the picture to the start of the request
+  X-Snapshot-Age-Ms   milliseconds from the moment the camera took the picture to the start of the request. The station
+                      counts on from the arrival of the request headers: a slow WiFi delivers the body seconds later.
   X-Gravity           "x,y,z": the direction of gravity in camera axes (x right, y down, z forward)
   X-Motion            "age_ms,yaw_deg,shake;...": IMU samples of the board since its last snapshot. The tracker fuses
                       them with the camera fixes into the fused path of the camera (fusion.py).
@@ -221,6 +222,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- POST ---------------------------------------------------------------------------------------------------
 
     def do_POST(self) -> None:
+        started = self.tracker.clock()            # before the body, which takes seconds on a slow WiFi
         url = urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_BODY:
@@ -238,12 +240,12 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/speech":
                 self.speech(body, kind)
             else:
-                self.picture(parse_qs(url.query), body, kind)
+                self.picture(parse_qs(url.query), body, kind, started)
             return
         if self.foreign():
             return
         if url.path == "/api/picture":
-            self.picture(parse_qs(url.query), body, kind)
+            self.picture(parse_qs(url.query), body, kind, started)
         elif url.path == "/api/speech":
             self.speech(body, kind)
         elif kind != "application/json":      # a form of another site cannot send this type
@@ -300,7 +302,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.reply(200, {"answer": answer})
 
-    def picture(self, query: dict, jpeg: bytes, kind: str) -> None:
+    def picture(self, query: dict, jpeg: bytes, kind: str, started: int) -> None:
+        """started: the station time at which the headers of the request came. The ages in the headers end there."""
         camera = query.get("camera", [""])[0]
         if kind != "image/jpeg" or not jpeg:      # a page of another site cannot send this type without asking first
             self.reply(415, {"error": "send the JPEG bytes with Content-Type: image/jpeg"})
@@ -308,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
         now = self.tracker.clock()
         try:
             age_ms, gravity = snapshot_of(self.headers)
-            motion = motion_of(self.headers, now)
+            motion = motion_of(self.headers, started)
         except ValueError as error:
             self.reply(400, {"error": str(error)})
             return
@@ -316,7 +319,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if motion:                            # first: the fix of this picture needs the samples up to it
                 self.tracker.move(camera, motion)
-            self.tracker.submit(camera, jpeg, reply, age_ms, gravity)
+            self.tracker.submit(camera, jpeg, reply, age_ms + now - started, gravity)
         except UnknownCamera:
             self.reply(404, {"error": f"no camera with the name {camera!r} in station.toml"})
             return

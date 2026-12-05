@@ -237,6 +237,28 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(before - 250 <= picture.taken <= self.tracker.clock() - 250)
         self.assertEqual(picture.gravity, [0.0, -0.6, 0.8])
 
+    def test_inbox_dates_a_snapshot_at_the_arrival_of_its_headers(self):
+        # a slow WiFi delivers the body seconds after the headers, and the board measured the ages before both
+        now, read = [1_000_000], threading.Event()
+
+        def clock() -> int:
+            value = now[0]
+            read.set()
+            return value
+
+        self.tracker.clock = clock
+        with socket.create_connection(("127.0.0.1", self.inbox), timeout=5) as board:
+            board.sendall(f"POST /api/picture?camera=cam HTTP/1.1\r\nHost: station\r\nContent-Type: image/jpeg\r\n"
+                          f"Authorization: Bearer {self.TOKEN}\r\nX-Snapshot-Age-Ms: 250\r\n"
+                          f"X-Motion: 300,10,0.3;100,10,0.3\r\nContent-Length: 4\r\n\r\n".encode())
+            self.assertTrue(read.wait(5))               # the inbox has the headers
+            now[0] += 3_000
+            board.sendall(b"jpeg")
+            self.assertIn(b" 202 ", board.recv(200))
+        self.assertEqual(self.tracker.waiting["cam"].taken, 1_000_000 - 250)
+        self.tracker.record(fix("cam", 3.0, 4.0), taken=1_000_000 - 200)       # a fix between the two samples
+        self.assertEqual([p["t"] for p in self.tracker.snapshot()["fused"]["cam"]["points"]], [999_800, 999_900])
+
     def test_inbox_refuses_a_wrong_snapshot_header(self):
         right = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}"}
         for header, value in [("X-Snapshot-Age-Ms", "-5"), ("X-Snapshot-Age-Ms", "999999"),
