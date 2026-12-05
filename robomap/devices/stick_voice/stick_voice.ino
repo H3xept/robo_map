@@ -29,6 +29,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <utility>
+#include "lamp_payload.h"
 
 namespace {
 
@@ -78,6 +79,7 @@ String line;                  // the serial command that is coming in
 Mode mode = Mode::Voice;                          // deliberately never loaded from or saved to NVS
 bool lampActive = false, lampArmed = false;
 String lampSession, lampToken, lampProblem;
+String lampRobotJson;
 float lampYaw = 0, lampPitch = 0;
 uint32_t lampFrameUs = 0, lampFreshUs = 0, lampPostMs = 0, lampTokenMs = 0;
 
@@ -230,12 +232,9 @@ String jsonString(const String& value) {
   return out;
 }
 
-String lampMessage(const char* action) {
-  return "{\"robot\":" + jsonString(settings.lamp) + ",\"action\":" + jsonString(action);
-}
 
 // A synchronous exchange is the only outstanding request. Never retry, redirect, or print its secrets.
-bool lampPost(const String& message, String& body, String& problem) {
+bool lampPost(char* message, size_t length, String& body, String& problem) {
   if (WiFi.status() != WL_CONNECTED) {
     problem = "No WiFi. Release A.";
     return false;
@@ -252,7 +251,7 @@ bool lampPost(const String& message, String& body, String& problem) {
   http.addHeader("Content-Type", "application/json");
   http.addHeader("Authorization", "Bearer " + settings.token);
   uint32_t started = millis();
-  int status = http.POST(message);
+  int status = http.POST(reinterpret_cast<uint8_t*>(message), length);
   body = status > 0 ? http.getString() : "";
   http.end();
   M5.update();                                    // check the clutch again before any further sample
@@ -274,10 +273,15 @@ void releaseLamp(const String& problem = "") {
   lampToken = "";
   lampProblem = problem;
   if (lampSession.length()) {
-    String message = lampMessage("release") + ",\"session\":" + jsonString(lampSession) + "}";
+    char message[512];
+    const size_t length = lamp_wire::release(message, sizeof(message), lampRobotJson.c_str(), lampSession.c_str());
     lampSession = "";                            // this release is sent at most once
+    if (!length) {
+      if (!problem.length()) lampProblem = "Release packet invalid; lease expires.";
+      return;
+    }
     String body, error;
-    bool released = lampPost(message, body, error);
+    bool released = lampPost(message, length, body, error);
     if (!problem.length() && (!released || jsonField(body, "state") != "released")) {
       lampProblem = error.length() ? error : "Release not confirmed.";
     }
@@ -296,13 +300,21 @@ void engageLamp() {
     lampProblem = "No IMU. Release A.";
     return;
   }
+  lampRobotJson = jsonString(settings.lamp);
+  char message[512];
+  const size_t length = lamp_wire::engage(message, sizeof(message), lampRobotJson.c_str());
+  if (!length) {
+    lampProblem = "Lamp name too long. Release A.";
+    return;
+  }
   String body, problem;
   lampPostMs = lampTokenMs = millis();
-  bool engaged = lampPost(lampMessage("engage") + "}", body, problem);
+  bool engaged = lampPost(message, length, body, problem);
   // Retain a returned session even on a late response, solely for a best-effort release.
   lampSession = jsonField(body, "session");
   lampToken = jsonField(body, "token");
-  if (!engaged || jsonField(body, "state") != "held" || !lampSession.length() || !lampToken.length()) {
+  if (!engaged || jsonField(body, "state") != "held" ||
+      !lamp_wire::secret(lampSession.c_str()) || !lamp_wire::secret(lampToken.c_str())) {
     releaseLamp(problem.length() ? problem : "Invalid engage reply. Release A.");
     return;
   }
@@ -358,18 +370,22 @@ void updateLamp() {
     releaseLamp("IMU stale. Release A.");
     return;
   }
-  String message = lampMessage("sample") + ",\"session\":" + jsonString(lampSession) +
-                   ",\"token\":" + jsonString(lampToken) + ",\"yaw_deg\":" + String(lampYaw, 4) +
-                   ",\"pitch_deg\":" + String(lampPitch, 4) + ",\"age_ms\":" + String(ageMs) + "}";
+  char message[512];
+  const size_t length = lamp_wire::sample(message, sizeof(message), lampRobotJson.c_str(),
+      lampSession.c_str(), lampToken.c_str(), lampYaw, lampPitch, static_cast<unsigned long>(ageMs));
+  if (!length) {
+    releaseLamp("Lamp packet invalid. Release A.");
+    return;
+  }
   String previousToken = std::move(lampToken);
   lampToken = "";                                 // consume locally before sending; never replay this sample
   lampPostMs = lampTokenMs = millis();
   String body, problem;
-  bool sampled = lampPost(message, body, problem);
+  bool sampled = lampPost(message, length, body, problem);
   String nextToken = jsonField(body, "token");
   String accepted = jsonField(body, "accepted");
   if (!sampled || jsonField(body, "state") != "held" || jsonField(body, "session") != lampSession ||
-      !nextToken.length() || nextToken == previousToken || (accepted != "true" && accepted != "false")) {
+      !lamp_wire::secret(nextToken.c_str()) || nextToken == previousToken || (accepted != "true" && accepted != "false")) {
     releaseLamp(problem.length() ? problem : "Invalid sample reply. Release A.");
     return;
   }

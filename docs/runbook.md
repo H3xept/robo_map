@@ -503,6 +503,8 @@ the folded `body_info` min/max. `joints` names our lease and `within_ms=200`; th
 governs motion. Acceptance is not arrival: read real body state.
 
 Only fresh input (IMU age ≤100 ms, single-use station token younger than 500 ms) renews the short lease.
+Firmware builds complete requests in a fixed 512-byte buffer; overlong packets or malformed session
+challenges are refused, never truncated or sent. Robot JSON quoting is cached per engagement.
 The SDK's auto-renewing lease helper is deliberately not used. Body limits must be known and body state
 younger than 500 ms, including its source UTC timestamp; Mac/lamp clock disagreement fails closed.
 One HTTP request is outstanding, with 200 ms stick connect/read deadlines and no retries. STOP, release,
@@ -521,6 +523,8 @@ performed. The voice mode's earlier hardware test does not verify this IMU mode.
 Final local verification: the four lamp suites above plus `tests.test_station` passed **76 tests**;
 entrypoint/provisioning Python syntax and project/example/private TOML parsing passed. `arduino-cli`
 was not available on PATH, so the sketch was not compiled and no build dependencies were installed.
+The shared packet formatter was separately compiled and executed as native C++11: engage/sample/release
+produced valid JSON, while truncation, malformed secrets and nonfinite samples were rejected.
 
 ## Record and play back
 
