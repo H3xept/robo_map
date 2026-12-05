@@ -216,6 +216,33 @@ class ServerTest(unittest.TestCase):
         status, answer = call(self.port, "/api/picture?camera=cam&wait=1", b"12345", self.JPEG)
         self.assertEqual((status, answer["x"], answer["seq"]), (200, 5.0, 1))
 
+    def test_feed_gives_the_newest_picture_after_the_locator_took_it(self):
+        self.tracker.add_camera("other")
+        events = self.tracker.listen()
+        events.get_nowait()                                                 # the snapshot
+        right = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}"}
+        call(self.inbox, "/api/picture?camera=cam", b"first", right)
+        call(self.inbox, "/api/picture?camera=cam", b"second", {**right, "X-Snapshot-Age-Ms": "300"})
+        taken = self.tracker.take("cam").taken                              # the locator has it: the feed keeps it
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/frame?camera=cam", timeout=5) as response:
+            frame = (response.read(), response.headers["Content-Type"], response.headers["X-Frame-N"],
+                     int(response.headers["X-Frame-Taken"]))
+        self.assertEqual(frame, (b"second", "image/jpeg", "2", taken))
+        sent = [events.get_nowait() for _ in range(events.qsize())]
+        self.assertEqual([(e["type"], e["camera"], e["n"]) for e in sent], [("frame", "cam", 1), ("frame", "cam", 2)])
+        self.assertEqual(sent[1]["taken"], taken)
+        self.assertNotIn("jpeg", sent[1])                                   # the stream carries no pictures
+        self.assertEqual(self.tracker.snapshot()["frames"], {"cam": {"n": 2, "taken": taken}})
+
+        status, answer = call(self.port, "/api/frame?camera=other")
+        self.assertEqual(status, 404)
+        self.assertIn("no picture yet", answer["error"])
+        status, answer = call(self.port, "/api/frame?camera=nobody")
+        self.assertEqual(status, 404)
+        self.assertIn("no camera with the name", answer["error"])
+        self.assertEqual(call(self.inbox, "/api/frame?camera=cam")[0], 404)  # the network port gives no pictures
+
     def test_venue_is_not_there_until_a_locator_loaded_the_map(self):
         self.assertEqual(call(self.port, "/api/venue")[0], 503)
         self.tracker.set_venue(VENUE)
@@ -402,6 +429,30 @@ class RecordingTest(unittest.TestCase):
         self.assertEqual([(e["camera"], e["fix"], e["x"], e["y"]) for e in events],
                          [(a["camera"], a["fix"], a["x"], a["y"]) for a in answers])
         self.assertTrue(all(abs((e["done"] - e["taken"]) - 700) <= 5 for e in events))
+
+    def test_playback_gives_the_recorded_pictures_to_the_feed(self):
+        live = Tracker()
+        live.add_camera("a")
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder) / "session"
+            recorder = recording.Recorder(session)
+            for k in range(3):
+                recorder.add(live.record(fix("a", float(k), 0.0), taken=live.clock() - 400), f"jpeg {k}".encode())
+            recorder.close(VENUE)
+            _, answers = recording.load(session)
+
+            played = Tracker()
+            recording.play(played, answers, speed=1000, folder=session)
+            frame = played.frame("a")
+            self.assertEqual((frame.jpeg, frame.n), (b"jpeg 2", 3))
+            self.assertEqual(frame.taken, played.last_fix["a"]["taken"])        # the picture and its position agree
+
+            for path in (session / "a").iterdir():                            # a session in git keeps no pictures
+                path.unlink()
+            without = Tracker()
+            recording.play(without, answers, speed=1000, folder=session)
+            self.assertIsNone(without.frame("a"))
+            self.assertEqual(without.positions()["a"]["x"], 2.0)
 
     def test_folder_without_a_session_is_refused(self):
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(ValueError):
