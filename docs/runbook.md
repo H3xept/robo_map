@@ -274,7 +274,9 @@ python3 -m robomap.station --record                     # writes data/sessions/<
 python3 -m robomap.station --playback data/sessions/<time> [--speed 2] [--loop]
 ```
 
-To put a session in git, copy only `venue.json` and `answers.jsonl`. `venue/sample-session/` is such a copy.
+To put a session in git, copy only `venue.json` and `answers.jsonl`. `venue/sample-session/` is such a copy. The
+playback of a session with pictures shows them in the Feeds tab of the dashboard; a copy without pictures shows
+none.
 
 ## Acceptance test (replay)
 

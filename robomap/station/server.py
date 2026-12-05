@@ -6,8 +6,10 @@ On the loopback of the Mac (port 8780 by default):
   GET  /api/state           robots, people, cameras, places, STOP (the same as the agent tool get_state, plus `now`, `mode`,
                             `chat`: true when the dashboard chat reaches the agent, and `voice`: true when the station
                             takes voice commands)
-  GET  /api/events[?log=1]  server-sent events: one snapshot, then answer, status and venue events (tracker.py);
+  GET  /api/events[?log=1]  server-sent events: one snapshot, then answer, status, venue and frame events (tracker.py);
                             with log=1 also the event log of the station (journal.py)
+  GET  /api/frame?camera=<name>   the newest picture of a camera (JPEG), for the Feeds tab; the headers X-Frame-N
+                            (its number, from 1) and X-Frame-Taken (when the camera took it, station milliseconds)
   GET  /api/venue3d/<file>  scene.json, lower.splat, upper.splat (built by robomap/mapping/splat_clean.py)
   POST /api/picture?camera=<name>[&wait=1]   one JPEG; with wait=1 the response is the answer of the locator
   POST /api/stop, /api/release               the STOP button
@@ -136,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
                              **self.fleet.get_state()})
         elif path == "/api/events":
             self.events(parse_qs(url.query).get("log") == ["1"])
+        elif path == "/api/frame":
+            self.frame(parse_qs(url.query).get("camera", [""])[0])
         elif path.startswith("/api/venue3d/") and path.rsplit("/", 1)[1] in VENUE3D_FILES:
             name = path.rsplit("/", 1)[1]
             if (VENUE3D / name).exists():
@@ -144,6 +148,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(404, {"error": "the 3D view is not built: run robomap/mapping/splat_clean.py"})
         else:
             self.reply(405 if path == "/mcp" else 404, {"error": "not here"})
+
+    def frame(self, camera: str) -> None:
+        frame = self.tracker.frame(camera)
+        if frame is None:
+            known = self.tracker.camera_state(camera) is not None
+            self.reply(404, {"error": f"camera {camera!r} sent no picture yet" if known else
+                             f"no camera with the name {camera!r}"})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(frame.jpeg)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-N", str(frame.n))
+        self.send_header("X-Frame-Taken", str(frame.taken))
+        self.end_headers()
+        self.wfile.write(frame.jpeg)
 
     def events(self, log: bool) -> None:
         self.send_response(200)
