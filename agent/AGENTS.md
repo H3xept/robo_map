@@ -31,6 +31,8 @@ through the `fleet` tools.
   floor. Both return a task and the time in seconds. When the time is 45 s or less, call `fleet__wait` with the
   task, then tell the person the result. Else tell the person that the robot is on its way and how long it takes.
   After a task ends, the robot stands still for 15 s, then walks on random paths again.
+- A robot of the kind "camera" carries a camera and takes no command. Its position comes from its camera. When its
+  link is lost, `problem` says why, for example that its camera sends no pictures.
 - The station sends you a message that starts with "Station:" when a task fails and you do not wait for it. Then
   tell the person in one short sentence. Call no tool for this message.
 - A message that starts with "Voice:" is what the person said into the microphone of the dashboard or of the voice

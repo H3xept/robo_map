@@ -140,6 +140,19 @@ class Tracker:
         with self.lock:
             return [{"name": name, **state} for name, state in self.cameras.items()]
 
+    def camera_state(self, name: str) -> dict | None:
+        with self.lock:
+            state = self.cameras.get(name)
+            return dict(state) if state else None
+
+    def answer_age_ms(self, camera: str) -> int | None:
+        """Milliseconds since the newest answer for a picture of a camera. None without an answer in the last
+        TRAIL_MS."""
+        with self.lock:
+            now = self.clock()
+            done = next((a["done"] for a in reversed(self.answers) if a["camera"] == camera), None)
+            return None if done is None or now - done > TRAIL_MS else now - done
+
     # ---- listeners ----------------------------------------------------------------------------------------------
 
     def listen(self) -> queue.Queue:
