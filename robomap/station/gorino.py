@@ -20,10 +20,6 @@ the run when the heartbeat of the station stops, for example when the station or
 For goto and follow, the station steers with the position of the camera: it turns the robot on the spot until the
 robot faces the next point of its way, then it walks forward and corrects the direction. Without a current
 position, the robot stands. The station sees the walls of the floor plan only: it sees no furniture and no people.
-
-A straight walk and a circle walk are walk tasks with one speed that also hold a heading: the heading of the robot
-at the start, plus the turn rate times the time. A walk policy turns a little by itself, so the station corrects
-the turn with the heading of the camera. Without a current position, the robot walks on without the correction.
 """
 import math
 import subprocess
@@ -49,12 +45,6 @@ FORWARD_STEP_M_S = 0.02  # the steering changes the forward speed in steps of th
 TURN_STEP_RAD_S = 0.05   # and the turn rate in steps of this size: a smaller change is not worth a request
 ADOPT_WAIT_S = 10.0      # the robot takes the speed of a walk task within this time, or the task fails
 WALK_MAX_S = 30.0        # the longest walk task
-HAND_LEASE_S = 0.6       # a walk by hand ends this long after the newest renewal of the dashboard
-STRAIGHT_MAX_M = 10.0    # the longest straight walk
-RADIUS_M = (0.3, 3.0)    # the smallest and the largest radius of a circle walk
-LAPS_MAX = 3.0           # the most circles of one circle walk
-COURSE_MAX_S = 180.0     # the longest straight or circle walk
-TRIM_GAIN = 0.3          # a straight or circle walk: the trim of its turn grows this much in rad/s per rad·s of error
 FACE_DEG = 30.0          # the robot turns on the spot until it faces its next point within this angle
 TURN_GAIN = 0.6          # turn rate in rad/s per rad of direction error, while the robot walks forward
 REACH_M = 0.3            # the robot is at a point when it is this near
@@ -70,18 +60,12 @@ class Lost(Exception):
 
 @dataclass
 class Walk:
-    """The plan of a walk task: one speed for some seconds. A held walk (straight or circle) also keeps the heading
-    of the robot on its plan: the heading at `since`, plus the turn rate times the time since then."""
+    """The plan of a walk task: one speed for some seconds."""
     forward_m_s: float
     yaw_rad_s: float
     seconds: float
     asked: float                          # time of the tool call
-    hold: bool = False
     since: float | None = None            # time when the robot took the speed
-    heading: float | None = None          # a held walk: the planned heading at `since`, in degrees
-    trim: float = 0.0                     # a held walk: the learned correction of the turn, rad/s
-    held: float | None = None             # a held walk: time of the newest correction with a fix
-    lease: float | None = None            # a walk by hand: it ends at this time, unless the dashboard renews it
 
 
 @dataclass
@@ -130,8 +114,7 @@ class Gorino:
         self.state = "off"                        # off, starting, standing, walking or ending
         self.plan: Walk | Route | None = None     # the task of the robot
         self.ended: tuple[str, str] | None = None     # the end of the task, until the fleet takes it
-        self.live: onboard.Live | None = None     # the walk at the newest read: the speed that the robot follows,
-        #                                           its range and its step
+        self.adopted: tuple[int, int] | None = None   # the speed that the robot follows: (mm/s, mrad/s)
         self.fault = "The station did not reach the Onboard Console of the robot yet."   # a problem with the Console
         self.note = ""                            # why the newest walk run did not start, or how it ended
         # The control thread only:
@@ -163,17 +146,12 @@ class Gorino:
         return (f"{self.name} is not in a walk run (the walk run is {self.state}). A person starts the walk run on "
                 "the dashboard, at the robot.")
 
-    def fix(self) -> dict | None:
-        """The position of the camera from the tracker, when it is current and has a heading."""
+    def pose(self) -> tuple[float, float, float] | None:
+        """x, y in plan metres and the heading in degrees, when the position of the camera is current."""
         position = self.tracker.positions().get(self.camera)
         if position is None or position["age_s"] > POSE_MAX_AGE_S or position["heading_deg"] is None:
             return None
-        return position
-
-    def pose(self) -> tuple[float, float, float] | None:
-        """x, y in plan metres and the heading in degrees, when the position of the camera is current."""
-        position = self.fix()
-        return position and (position["x"], position["y"], position["heading_deg"])
+        return position["x"], position["y"], position["heading_deg"]
 
     def where(self) -> tuple[float, float]:
         """The position from which a goto or follow starts. Raises sim.Unreachable with the reason."""
@@ -195,37 +173,8 @@ class Gorino:
         self.wake.set()
 
     def walk(self, forward_m_s: float, yaw_rad_s: float, seconds: float) -> None:
-        self.go(Walk(forward_m_s, yaw_rad_s, seconds, self.clock()))
-
-    def straight(self, metres: float) -> Walk:
-        """The plan of a walk of `metres` along the heading of the robot, at the speed of the settings; negative
-        walks back. Call it after refusal() said None: it needs the range and the step of the robot."""
-        forward = clamp(self.live, math.copysign(self.speed_m_s, metres), 0.0)[0] / 1000
-        return Walk(forward, 0.0, abs(metres / forward), self.clock(), hold=True)
-
-    def circle(self, radius_m: float, laps: float) -> Walk:
-        """The plan of `laps` circles of about `radius_m`; positive laps turn to the left. Call it after refusal()
-        said None."""
-        forward, yaw = circle_speed(self.live, radius_m, self.speed_m_s, math.copysign(self.turn_rad_s, laps))
-        return Walk(forward / 1000, yaw / 1000, abs(laps) * 2 * math.pi / abs(yaw / 1000), self.clock(), hold=True)
-
-    def go(self, plan: Walk) -> None:
-        self.plan = plan
+        self.plan = Walk(forward_m_s, yaw_rad_s, seconds, self.clock())
         self.wake.set()
-
-    def by_hand(self) -> bool:
-        """True while the robot walks by hand from the dashboard."""
-        return isinstance(self.plan, Walk) and self.plan.lease is not None
-
-    def hand(self, forward_m_s: float, yaw_rad_s: float) -> None:
-        """Walk by hand at this speed for HAND_LEASE_S: a new walk, or the renewal of the walk by hand. Call it
-        after refusal() said None."""
-        now = self.clock()
-        if self.by_hand():
-            self.plan.forward_m_s, self.plan.yaw_rad_s, self.plan.lease = forward_m_s, yaw_rad_s, now + HAND_LEASE_S
-            self.wake.set()
-        else:
-            self.go(Walk(forward_m_s, yaw_rad_s, HAND_LEASE_S, now, lease=now + HAND_LEASE_S))
 
     def halt(self) -> None:
         """End the task: the robot stands. The walk run goes on."""
@@ -239,12 +188,11 @@ class Gorino:
     def describe(self) -> dict:
         lost = self.link() == "lost"
         page = self.console.page
-        adopted = self.live and self.live.adopted
         shown = {"link": "lost" if lost else "ok",
                  "problem": self.problem or ("The station has no link to the Onboard Console of the robot." if lost else None),
                  "run": self.state, "target": self.target, "console": page.backend if page else None,
-                 "speed": adopted and {"forward_m_s": adopted[0] / 1000,
-                                       "turn_deg_s": round(math.degrees(adopted[1] / 1000), 1)}}
+                 "speed": self.adopted and {"forward_m_s": self.adopted[0] / 1000,
+                                            "turn_deg_s": round(math.degrees(self.adopted[1] / 1000), 1)}}
         if isinstance(self.plan, Route):
             shown["route"] = [[round(x, 2), round(y, 2)] for x, y in self.plan.path]
         return shown
@@ -349,8 +297,8 @@ class Gorino:
                     return
             live = run.live
             with lock:
-                target = self.aim(live, now, run.sent)
-                self.live = live
+                target = self.aim(live, now)
+                self.adopted = live.adopted if live else None
                 self.state = "starting" if live is None else "standing" if live.adopted in (None, (0, 0)) else "walking"
                 if live is None and now - run.began > START_WAIT_S:
                     self.note = LATE
@@ -369,29 +317,23 @@ class Gorino:
         with lock:
             self.fault = fault
 
-    def aim(self, live: onboard.Live | None, now: float, sent: float) -> tuple[float, float]:
+    def aim(self, live: onboard.Live | None, now: float) -> tuple[float, float]:
         """The speed that the task wants now: forward in m/s and the turn in rad/s. It ends the task when the task
-        is over. `sent` is the time of the newest speed change. Call it with the lock."""
+        is over. Call it with the lock."""
         plan = self.plan
         if plan is None:
             return 0.0, 0.0
         if live is None:
             self.end_plan("failed", "The robot left the walk: it takes no speed now.")
-        elif isinstance(plan, Walk) and plan.lease is not None:
-            if now < plan.lease:                      # a walk by hand: no adoption time and no correction
-                return plan.forward_m_s, plan.yaw_rad_s
-            self.end_plan("done")
         elif isinstance(plan, Walk):
             if plan.since is None and (live.adopted or (0, 0)) == clamp(live, plan.forward_m_s, plan.yaw_rad_s):
-                # The read saw the speed some time after the robot took it: the robot took it when the station sent
-                # it, or it walked at that speed already when the task came.
-                plan.since = max(plan.asked, sent)
+                plan.since = now
             if plan.since is not None and now - plan.since >= plan.seconds:
                 self.end_plan("done")
             elif plan.since is None and now - plan.asked > ADOPT_WAIT_S:
                 self.end_plan("failed", f"The robot did not take the speed in {ADOPT_WAIT_S:g} s.")
             else:
-                return plan.forward_m_s, self.held_turn(plan, now)
+                return plan.forward_m_s, plan.yaw_rad_s
         else:
             pose = self.pose()
             if pose is None:
@@ -406,26 +348,6 @@ class Gorino:
                     return speed
                 self.end_plan("done")
         return 0.0, 0.0
-
-    def held_turn(self, plan: Walk, now: float) -> float:
-        """The turn rate in rad/s of a walk at its speed. A held walk corrects it with the newest fix of the camera:
-        it compares the fix with the planned heading at the time of the picture, so a late fix does not look like a
-        robot that turns too slowly. The correction has two parts: one grows with the heading error, and the trim
-        grows with the error over time, so it learns the steady turn of the walk policy. Call it with the lock."""
-        position = self.fix() if plan.hold and plan.since is not None else None
-        taken = now - position["age_s"] if position else None
-        if taken is None or taken < plan.since:      # no fix, or the picture is older than the walk at its speed
-            plan.held = None                          # the trim does not grow over a time without a fix
-            return plan.yaw_rad_s
-        turned = math.degrees(plan.yaw_rad_s * (taken - plan.since))
-        if plan.heading is None:                      # the first fix of the walk starts the plan of the heading
-            plan.heading = position["heading_deg"] - turned
-        error = math.radians(sim.wrap(plan.heading + turned - position["heading_deg"]))
-        if plan.held is not None:
-            plan.trim = max(-self.turn_rad_s, min(self.turn_rad_s, plan.trim + TRIM_GAIN * error * (now - plan.held)))
-        plan.held = now
-        correction = round((TURN_GAIN * error + plan.trim) / TURN_STEP_RAD_S) * TURN_STEP_RAD_S
-        return max(-self.turn_rad_s, min(self.turn_rad_s, plan.yaw_rad_s + correction))
 
     def end_plan(self, state: str, note: str = "") -> None:
         self.plan, self.ended = None, (state, note)
@@ -456,7 +378,7 @@ class Gorino:
         """The station does not control the run any more: end it. The motors of the robot switch off."""
         run.ending = True
         with lock:
-            self.wanted, self.state, self.live = False, "ending", None
+            self.wanted, self.state, self.adopted = False, "ending", None
             self.note = f"{why} The station cancels the run: the robot switches its motors off."
             if self.plan is not None:
                 self.end_plan("failed", why)
@@ -467,7 +389,7 @@ class Gorino:
         back. The cancel names the run, so the station sends it again until the Console answers."""
         console, now = self.console, self.clock()
         with lock:
-            self.state, self.live = "ending", None
+            self.state, self.adopted = "ending", None
             if self.plan is not None:
                 self.end_plan("failed", "The walk run ended.")
         if now - run.tried < RETRY_S:
@@ -509,7 +431,7 @@ class Gorino:
         """The walk run is over on the robot."""
         self.run = None
         with lock:
-            self.wanted, self.state, self.live, self.fault = False, "off", None, ""
+            self.wanted, self.state, self.adopted, self.fault = False, "off", None, ""
             self.note = note or self.note
             if self.plan is not None:
                 self.end_plan("failed", note or "The walk run ended.")
@@ -534,24 +456,6 @@ def snap(value: float, limits: tuple[int, int], step: int) -> int:
     if step > 1 and whole:
         whole = int(math.copysign(max(1, abs(whole) // step) * step, whole))
     return max(-(-limits[0] // step) * step, min(limits[1] // step * step, whole))
-
-
-def circle_speed(live: onboard.Live, radius_m: float, speed_m_s: float, turn_rad_s: float) -> tuple[int, int]:
-    """The speed in the units of the Console (mm/s, mrad/s) for a circle of `radius_m`, to the left for a positive
-    `turn_rad_s`. The radius of a speed is forward / turn, and the robot takes only multiples of its step: the
-    station takes the speed with the nearest radius, and of those the fastest. It stays at or below `speed_m_s` and
-    `turn_rad_s`."""
-    (forward_step, yaw_step), best = live.step, None
-    fastest = snap(speed_m_s * 1000, live.forward, forward_step)
-    sharpest = abs(snap(turn_rad_s * 1000, live.yaw, yaw_step))
-    for forward in range(forward_step, fastest + 1, forward_step):
-        exact = forward / radius_m / yaw_step                       # the turn for the radius, in steps
-        for steps in (math.floor(exact), math.ceil(exact)):
-            yaw = min(sharpest, max(yaw_step, steps * yaw_step))
-            rank = (round(abs(forward / yaw - radius_m) / radius_m, 2), -forward)    # a miss below 0.5 % does not count
-            if best is None or rank < best[0]:
-                best = (rank, forward, yaw)
-    return best[1], int(math.copysign(best[2], turn_rad_s))
 
 
 def steer(pose: tuple[float, float, float], path: list, speed_m_s: float, turn_rad_s: float) -> tuple[float, float]:
