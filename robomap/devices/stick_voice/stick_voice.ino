@@ -6,11 +6,18 @@
 // The station turns the speech into text with Parakeet and gives the text to the OpenClaw agent as
 // "Voice: <text>" (robomap/station/voice.py). The screen shows the text and whether the agent got it.
 //
+// IMU mode: the station can let the stick steer the gimbal of a Polybot (robomap/station/stick_imu.py). The stick
+// posts the direction of its back (like the lens of a phone camera) to the inbox, 10 times per second while IMU
+// mode is on and once per second while it is off:
+//   POST http://<Mac>:8781/api/stick   {"yaw_deg": ..., "pitch_deg": ..., "zero": true|false}
+// The answer says whether IMU mode is on. Hold the stick upright with the screen to you; turn and tilt it, and the
+// head follows. The side button (B) makes the present direction the centre.
+//
 // The settings live in the flash of the stick (NVS), not in this file. Set them over USB with
 // robomap/devices/stick_setup.py, or type these lines in a serial monitor:
 //   set ssid <WiFi name>        set password <WiFi password>
 //   set station http://<Mac address>:8781        set token <the [inbox] token of station.toml>
-//   show                        the settings (without the password and the token), WiFi state, address
+//   show                        the settings (without the password and the token), WiFi state, address, IMU
 //   talk <seconds>              record for that time, as if a person held the button, then send
 //   restart
 // Each command answers one line that starts with "ok" or "error".
@@ -37,6 +44,15 @@ constexpr size_t HEADER = 44;                      // bytes of the WAV header in
 constexpr uint32_t ANSWER_TIMEOUT_MS = 60000;      // Parakeet takes 0.1 s, the Gateway up to 20 s
 constexpr uint32_t DIM_AFTER_MS = 30000;
 constexpr uint8_t BRIGHT = 128, DIM = 16;
+constexpr uint32_t IMU_ON_MS = 100;                // a stick post per this time while IMU mode is on
+constexpr uint32_t IMU_OFF_MS = 1000;              // and while it is off: the station turns IMU mode on
+constexpr uint16_t IMU_TIMEOUT_MS = 300;           // a stick post must not hold up the buttons longer
+constexpr float GRAVITY_TAU_S = 0.5f;              // the accelerometer corrects the up direction with this time
+// As robomap/devices/maixcam_snapshot.py: a stick that turns and shakes less than this stands still, and its
+// gyroscope reading moves the gyroscope bias with the time BIAS_TAU_S.
+constexpr float STILL_TURN_DPS = 1.5f;
+constexpr float STILL_SHAKE_G = 0.03f;
+constexpr float BIAS_TAU_S = 5.0f;
 
 enum class State { Idle, Recording, Sending, Answer };
 
@@ -48,6 +64,16 @@ struct Answer {
   uint16_t color;
   String title;   // one or two words in large letters
   String text;    // what the station heard, or the reason of an error
+};
+
+// The orientation of the stick, from its IMU (BMI270). IMU axes: the M5Unified axes of the StickS3.
+struct Orientation {
+  bool ready = false;
+  float up[3] = {0, 0, 1};     // unit vector up
+  float bias[3] = {0, 0, 0};   // the gyroscope reading of a stick that stands still, deg/s
+  float yawDeg = 0;            // the turn about the vertical since the start, counter-clockwise seen from above
+  float pitchDeg = 0;          // the elevation of the back of the stick (IMU -z): 0 when the stick stands upright
+  uint32_t lastUs = 0;
 };
 
 Preferences store;
@@ -65,6 +91,13 @@ State state = State::Idle;
 Answer answer;
 bool dimmed = false;
 String line;                  // the serial command that is coming in
+Orientation orientation;
+bool imuOn = false;           // the last stick post said: IMU mode is on
+bool zeroPending = true;      // the next stick post makes this direction the centre: after the start, and after B
+String imuRobot;              // the robot that the stick steers
+int imuPan = 0, imuTilt = 0;  // the aim of the last stick post, -1000 to 1000
+uint32_t lastImuPostMs = 0;
+HTTPClient imuHttp;           // keeps its connection to the station from one stick post to the next
 
 void say(const String& text) { Serial.println("[stick] " + text); }
 
@@ -240,6 +273,12 @@ void statusBar() {
     screen.drawString(String(battery) + "%", screen.width() - 2, 2);
   }
   screen.drawFastHLine(0, 12, screen.width(), TFT_DARKGREY);
+  if (imuOn) {
+    screen.setTextColor(TFT_ORANGE);
+    screen.setTextDatum(top_center);
+    screen.drawString("IMU", screen.width() / 2, 2);
+    screen.setTextDatum(top_left);
+  }
 }
 
 void title(const String& text, uint16_t background) {
@@ -284,6 +323,13 @@ void draw() {
     screen.setFont(&fonts::efontJA_14);
     screen.setTextColor(TFT_LIGHTGREY);
     wrap("Connect USB and run robomap/devices/stick_setup.py on the Mac.", 4, 60, width);
+  } else if (imuOn) {
+    title("IMU mode", TFT_PURPLE);
+    screen.setFont(&fonts::efontJA_14);
+    screen.setTextColor(TFT_LIGHTGREY);
+    int y = wrap("Turn and tilt the stick to aim " + imuRobot + ". B: centre here. Hold A to speak.", 4, 56, width);
+    screen.setTextColor(TFT_WHITE);
+    wrap("pan " + String(imuPan) + "  tilt " + String(imuTilt), 4, y + 4, width);
   } else {
     title("Hold A", TFT_DARKGREY);
     screen.setFont(&fonts::efontJA_14);
@@ -342,6 +388,82 @@ void finishRecording() {
   state = State::Answer;
 }
 
+// ---- IMU mode ---------------------------------------------------------------------------------------------
+
+// One IMU read: the gyroscope turns the up direction, the accelerometer pulls it toward the measured up, and the
+// turn about up adds to the yaw.
+void updateOrientation() {
+  if (!M5.Imu.update()) return;
+  auto data = M5.Imu.getImuData();
+  uint32_t now = micros();
+  float accel[3] = {data.accel.x, data.accel.y, data.accel.z};   // g; the accelerometer reads up
+  float size = sqrtf(accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2]);
+  Orientation& o = orientation;
+  if (!o.ready) {
+    if (size < 0.5f) return;
+    for (int i = 0; i < 3; i++) o.up[i] = accel[i] / size;
+    o.ready = true;
+    o.lastUs = now;
+    return;
+  }
+  float dt = (now - o.lastUs) / 1e6f;
+  o.lastUs = now;
+  if (dt <= 0 || dt > 0.1f) return;    // the loop waited (a post, a recording): that turn is lost; B centres again
+  float raw[3] = {data.gyro.x, data.gyro.y, data.gyro.z};        // deg/s
+  float gyro[3], w[3];
+  for (int i = 0; i < 3; i++) {
+    gyro[i] = raw[i] - o.bias[i];
+    w[i] = gyro[i] * DEG_TO_RAD;
+  }
+  float* u = o.up;
+  float turned[3] = {u[0] + (u[1] * w[2] - u[2] * w[1]) * dt,     // a fixed direction turns against the stick:
+                     u[1] + (u[2] * w[0] - u[0] * w[2]) * dt,     // d(up)/dt = up x w
+                     u[2] + (u[0] * w[1] - u[1] * w[0]) * dt};
+  float share = size > 0.5f && size < 1.5f ? dt / GRAVITY_TAU_S : 0;   // a hard shake is no measure of up
+  for (int i = 0; i < 3; i++) u[i] = turned[i] + share * (accel[i] / size - turned[i]);
+  float length = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+  for (int i = 0; i < 3; i++) u[i] /= length;
+  o.yawDeg += (gyro[0] * u[0] + gyro[1] * u[1] + gyro[2] * u[2]) * dt;   // right-hand rule about up
+  o.pitchDeg = atan2f(-u[2], sqrtf(u[0] * u[0] + u[1] * u[1])) * RAD_TO_DEG;
+  float turn = sqrtf(gyro[0] * gyro[0] + gyro[1] * gyro[1] + gyro[2] * gyro[2]);
+  if (fabsf(size - 1) < STILL_SHAKE_G && turn < STILL_TURN_DPS) {
+    for (int i = 0; i < 3; i++) o.bias[i] += dt / BIAS_TAU_S * (raw[i] - o.bias[i]);
+  }
+}
+
+// Post the orientation to the station when it is due. The answer turns IMU mode on or off on the stick.
+void postImu() {
+  if (!orientation.ready || !configured() || WiFi.status() != WL_CONNECTED ||
+      millis() - lastImuPostMs < (imuOn ? IMU_ON_MS : IMU_OFF_MS)) {
+    return;
+  }
+  lastImuPostMs = millis();
+  char body[96];
+  snprintf(body, sizeof body, "{\"yaw_deg\":%.2f,\"pitch_deg\":%.2f,\"zero\":%s}", orientation.yawDeg,
+           orientation.pitchDeg, zeroPending ? "true" : "false");
+  imuHttp.setReuse(true);
+  imuHttp.begin(settings.station + "/api/stick");
+  imuHttp.setConnectTimeout(IMU_TIMEOUT_MS);
+  imuHttp.setTimeout(IMU_TIMEOUT_MS);
+  imuHttp.addHeader("Content-Type", "application/json");
+  imuHttp.addHeader("Authorization", "Bearer " + settings.token);
+  int status = imuHttp.POST((uint8_t*)body, strlen(body));
+  String reply = status == 200 ? imuHttp.getString() : "";
+  imuHttp.end();
+  bool was = imuOn;
+  imuOn = status == 200 && jsonField(reply, "imu_mode") == "true";
+  if (status == 200) zeroPending = false;
+  if (imuOn) {
+    imuRobot = jsonField(reply, "robot");
+    imuPan = jsonField(reply, "pan").toInt();
+    imuTilt = jsonField(reply, "tilt").toInt();
+  }
+  if (imuOn != was) {
+    say(imuOn ? "IMU mode on: the stick aims " + imuRobot : "IMU mode off (the station answered " + String(status) + ")");
+    wake();
+  }
+}
+
 // ---- serial commands --------------------------------------------------------------------------------------
 
 void command(String text) {
@@ -371,7 +493,9 @@ void command(String text) {
                    " station=" + settings.station + " token=" + (settings.token.length() ? "set" : "empty") +
                    " wifi=" + (WiFi.status() == WL_CONNECTED ? "connected" : "not connected") +
                    " address=" + WiFi.localIP().toString() + " rssi=" + String(WiFi.RSSI()) +
-                   " psram=" + String(ESP.getPsramSize()));
+                   " psram=" + String(ESP.getPsramSize()) +
+                   " imu=" + (!orientation.ready ? "none" : imuOn ? "on" : "off") +
+                   " yaw=" + String(orientation.yawDeg, 1) + " pitch=" + String(orientation.pitchDeg, 1));
   } else if (verb == "talk") {
     float seconds = rest.toFloat();
     if (seconds <= 0 || seconds > MAX_SECONDS || state == State::Recording || !configured() || !wav) {
@@ -422,6 +546,7 @@ void setup() {
   M5.Mic.begin();                     // the codec needs about 1 s after power-up; keep it on from the start
 
   loadSettings();
+  if (!M5.Imu.isEnabled()) say("no IMU: the stick cannot steer in IMU mode");
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   if (settings.ssid.length()) WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
@@ -433,13 +558,18 @@ void setup() {
 void loop() {
   M5.update();
   readSerial();
+  updateOrientation();
   bool talking = talkUntilMs && (int32_t)(millis() - talkUntilMs) < 0;
   bool held = M5.BtnA.isPressed() || talking;
   bool pressed = M5.BtnA.wasPressed() || talkMs;     // a new press: holding on after a send records nothing
 
   if (pressed) wake();
-  if (M5.BtnB.wasPressed() && state == State::Answer) {   // the side button clears the last answer
-    state = State::Idle;
+  if (M5.BtnB.wasPressed()) {             // the side button clears the last answer, and sets the IMU centre
+    if (state == State::Answer) state = State::Idle;
+    if (imuOn) {
+      zeroPending = true;
+      say("IMU mode: this direction is the centre");
+    }
     wake();
   }
 
@@ -457,6 +587,7 @@ void loop() {
       wake();
     }
   }
+  if (state != State::Recording) postImu();
 
   static uint32_t lastDrawMs = 0;
   uint32_t every = state == State::Recording ? 50 : 500;
