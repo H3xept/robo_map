@@ -336,6 +336,44 @@ A simulated robot needs no hardware. It needs the floor plan only, so the playba
 A point inside a wall becomes the nearest free floor within 1.5 m. The station refuses a point outside the floor
 plan, or a point that walls close off from the robot, and the dashboard shows the reason.
 
+## lampOS (Autonomous lamp)
+
+This is the current Rust lampOS on upstream's **lamp-voice**, not the old V1 OS on its `main`.
+The source contract is pinned to
+[`bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af`](https://github.com/autonomous-ai/lampOS/tree/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS):
+[`wire.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/dev/reference/wire.md),
+[`services.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/dev/reference/services.md),
+and the official [`Python kit`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/dev/python/README.md).
+
+1. Install only the client in the station's Python environment: `python3 -m pip install '.[lamp]'`.
+   This declares the official `lampos-kit` 0.1.51 wheel; do not install or deploy lampOS.
+2. Add `[lamp]`, `name = "lamp"`, `host = "lamp-340d.local"` to private `station.toml`.
+   `340d` is the four-hex **device-label suffix**, not a WiFi password or pairing secret.
+   The source-supported endpoint is `ws://lamp-340d.local:8765`, Foxglove JSON subprotocol
+   `foxglove.websocket.v1`; IDs are discovered per connection by the kit, never hardcoded.
+3. When ready for real hardware, the owner enables **Connect SDK** in the app on the same WiFi.
+   The bridge has no password: any client on that WiFi can reach it while enabled.
+4. Start the station normally. `fleet__get_state` lists the lamp, its link and readback with age/old flags.
+   `body/joint_states` positions are **radians**, not degrees or floor-plan coordinates.
+
+The agent can request `fleet__lamp_gesture` (nod, headshake, greeting, laugh, shy, stretching),
+`fleet__lamp_light` (set or release; ten named colours, integer levels 1–5, .1–30 seconds),
+and `fleet__lamp_say` (exact nonblank text, at most 900 UTF-8 bytes).
+Gestures use `body/mood` at **skill** priority, source `skill:robomap`; `sent: true` is only datagram
+acceptance. Read the `body/gesture` event for what the body reported. Speech returns the actual
+`voice/say` outcome, including refused/dropped/expired, not invented success.
+Lights use the kit's unique borrowed claims and automatic timed return; never write `light/state`,
+the person's setting. `shown: null` means unknown; `light/drawn` is current display, not a promise.
+
+STOP gives back only this station's borrowed light and refuses new commands until the person releases
+dashboard STOP. **The bridge cannot cancel an already accepted gesture or speech**, and stopping the
+client doesn't cancel it. This is not an emergency motor-off. Timeouts mean unknown, never retry or
+raise priority to force an action. Reconnects restore read-only subscriptions, never replay commands.
+The separate Stick IMU mode below uses the paired body's real lease, not bridge gaze.
+
+The integration is source-inferred and offline-fixture tested only. No lamp was contacted, SDK access
+enabled, dependencies installed, or movement/speech verified as part of this change.
+
 ## Voice commands
 
 A person holds **Hold to talk** on the dashboard (or the T key), speaks, and lets go. The station turns the

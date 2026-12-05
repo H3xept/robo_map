@@ -20,6 +20,7 @@ from robomap.station.arm import MAX_WAVES, Arm
 from robomap.station.graph import FUNCTIONS
 from robomap.station.journal import Journal
 from robomap.station.tracker import Tracker
+from robomap.station.lampos import COLOURS as LAMP_COLOURS, GESTURES as LAMP_GESTURES
 
 TICK_S = 0.1
 MAX_WAIT_S = 45
@@ -150,6 +151,27 @@ class Fleet:
              "inputSchema": {"type": "object", "required": ["robot", "enabled"], "additionalProperties": False,
                              "properties": {"robot": robot, "enabled": {"type": "boolean"}}}}
         ])
+        lamps = [name for name, target in self.robots.items() if target.kind == "lampos"]
+        if lamps:
+            lamp_robot = {"type": "string", "enum": lamps}
+            for name, description, required, properties in (
+                ("lamp_gesture", "Request a lamp gesture at skill priority. Acceptance is not completion; "
+                 "read body/gesture in get_state. STOP cannot cancel an accepted bridge gesture.",
+                 ["gesture"], {"gesture": {"type": "string", "enum": list(LAMP_GESTURES)}}),
+                ("lamp_light", "Borrow this station's lamp ring at skill priority for a bounded time, or release "
+                 "only this claim. Never changes the person's light setting. Read light/drawn for actual display.",
+                 ["action"], {"action": {"type": "string", "enum": ["set", "release"]},
+                              "colour": {"type": "string", "enum": list(LAMP_COLOURS), "default": "warm"},
+                              "level": {"type": "integer", "minimum": 1, "maximum": 5, "default": 3},
+                              "seconds": {"type": "number", "minimum": .1, "maximum": 30, "default": 5}}),
+                ("lamp_say", "Ask the lamp to speak exact text. Reports voice/say outcome, not just acceptance. "
+                 "A timeout is unknown: do not resend; bridge STOP cannot cancel accepted speech.",
+                 ["text"], {"text": {"type": "string", "maxLength": 900}}),
+            ):
+                specs.append({"name": name, "description": description,
+                              "inputSchema": {"type": "object", "required": ["robot", *required],
+                                              "additionalProperties": False,
+                                              "properties": {"robot": lamp_robot, **properties}}})
         arms = [name for name, robot in self.robots.items() if "wave" in robot.can]
         if arms:
             specs.append({
@@ -325,6 +347,40 @@ class Fleet:
             raise Refused(str(refusal)) from None
         self.journal.add("command", robot=robot, command=kind, detail=json.dumps(arguments), acceptance=answer)
         return answer
+
+    def lamp_gesture(self, robot: str, gesture: str) -> dict:
+        if gesture not in LAMP_GESTURES:
+            raise Refused("gesture must name one of the listed lamp gestures")
+        return self.lamp_command(robot, "lamp_gesture", gesture=gesture)
+
+    def lamp_light(self, robot: str, action: str, colour="warm", level=3, seconds=5) -> dict:
+        if action not in ("set", "release"):
+            raise Refused("action must be set or release")
+        if (colour not in LAMP_COLOURS or type(level) is not int or not 1 <= level <= 5
+                or type(seconds) not in (int, float) or not math.isfinite(seconds) or not .1 <= seconds <= 30):
+            raise Refused("light needs a listed colour, integer level 1–5 and finite seconds .1–30")
+        return self.lamp_command(robot, "lamp_light", action=action, colour=colour, level=level, seconds=seconds)
+
+    def lamp_say(self, robot: str, text: str) -> dict:
+        if (not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 900
+                or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in text)):
+            raise Refused("text must be nonblank, at most 900 UTF-8 bytes and without control characters")
+        return self.lamp_command(robot, "lamp_say", text=text)
+
+    def lamp_command(self, robot: str, kind: str, **arguments) -> dict:
+        with self.changed:
+            target = self.robot(robot)
+            if target.kind != "lampos" or kind not in target.can:
+                raise Refused(f"{robot} cannot do {kind}")
+            if self.stop_pressed and not (kind == "lamp_light" and arguments["action"] == "release"):
+                raise Refused(STOP_PRESSED)
+            epoch = target.command_epoch
+        try:
+            return target.command(kind, expected_epoch=epoch, **arguments)
+        except Exception as error:
+            # The optional SDK's errors are unavailable when the extra isn't installed.
+            # Never retry a transport error: this request may already have reached the lamp.
+            raise Refused(str(error)) from None
 
     def wait(self, tasks: list, seconds) -> dict:
         with self.changed:
