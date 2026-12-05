@@ -26,7 +26,7 @@ PAN_FULL_DEG = 40.0
 TILT_FULL_DEG = 30.0
 AIM_S = 0.1                 # one aim per this time
 HOLD_S = 0.5                # each aim holds this long: the dead-man of the Polybot helper (devices/polybot_sidecar.py)
-FRESH_S = 0.3               # an older reading of the stick aims nothing
+FRESH_S = 0.6               # an older reading aims nothing; a venue WiFi delays some readings of the stick 0.5 s
 RETRY_S = 0.2               # after a refused or unknown aim, the next aim waits this long
 MAX_YAW_DEG = 1e6
 
