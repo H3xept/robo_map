@@ -22,8 +22,8 @@ On the loopback of the Mac (port 8780 by default):
   POST /api/speech          audio of a person (Content-Type audio/...); only with [voice] in station.toml (voice.py)
   POST /mcp                 the tools of the agent (Model Context Protocol, streamable HTTP)
 
-On the network (port 8781, only when station.toml has a camera of the kind push, or [voice] or [polybot], and an
-[inbox] token), with the header "Authorization: Bearer <inbox token>":
+On the network (port 8781, only when station.toml has a camera of the kind push, or [voice] or [polybot] or
+[lamp] imu, and an [inbox] token), with the header "Authorization: Bearer <inbox token>":
   POST /api/picture?camera=<name>   one JPEG of a push camera
   POST /api/speech                  audio of a voice device, for example the StickS3 (robomap/devices/stick_voice)
   POST /api/stick                   {"yaw_deg", "pitch_deg", "zero"}: the orientation of the voice stick; the answer

@@ -74,6 +74,17 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 #
 # Do not configure the same physical robot under both [polybot] and the read-only [shoulder] adapter below.
 
+# Current Rust lampOS developer bridge (Connect SDK must be on in the owner's app).
+# The four hex characters on the label are a hostname suffix, NOT a password.
+# Install only the client: python3 -m pip install '.[lamp]'
+# [lamp]
+# name = "lamp"
+# host = "lamp-340d.local"             # ws://lamp-340d.local:8765, Foxglove JSON, no password on this WiFi
+# imu = false                         # IMU mode: the voice stick aims the head through a paired body lease
+# pairing = ""                        # optional exact lamp ID in the dedicated private IMU keyring
+# For IMU mode: install '.[lamp,lamp-imu]', set [inbox] token, run python3 -m robomap.station.lamp_pair,
+# then set imu=true. Pairing prompts for the owner's eight-digit code and complete certificate pin.
+
 # The shoulder robot (Orange Pi with a camera that can yaw and pitch). The station reads its tracking state.
 # [shoulder]
 # host = "orangepi@192.168.117.167"   # ssh address of the Orange Pi; the ssh key of this Mac must log in

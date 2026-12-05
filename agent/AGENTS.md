@@ -52,15 +52,25 @@ through the `fleet` tools.
   false preempts overrides and parks at the calibrated boot home. Every tracker restart starts disabled.
   Read fresh state_live status for actual face_tracking_enabled and idle_pan_us/idle_tilt_us. Missing mode means
   unsupported tracker, not disabled. Acceptance never proves physical parking completed. Never enable implicitly.
-- `fleet__imu_mode` with enabled true lets the voice stick steer the Polybot head with its motion sensor, until
-  imu_mode with enabled false, gimbal release or resume, face_tracking false, or STOP. Turn it on only when the
-  person asks for IMU mode or for the stick to steer the head. While it is on, the station refuses gimbal aims:
-  tell the person, and do not turn IMU mode off unless the person asks. An emotion, nod, shake or scan pauses the
-  stick until it ends; IMU mode stays on. Read `imu_mode` in
-  `fleet__get_state` for the stick state and the last aim.
+- `fleet__imu_mode` with enabled true lets the voice stick steer the head of one robot that lists imu_mode in
+  `can` (the Polybot or the lamp), until imu_mode with enabled false or STOP; for the Polybot also gimbal release
+  or resume, or face_tracking false. It steers one robot at a time: turn it off on one robot before turning it on
+  for another. Turn it on only when the person asks for IMU mode or for the stick to steer the head. While it is
+  on, the station refuses gimbal aims (Polybot) and lamp_gesture (lamp): tell the person, and do not turn IMU
+  mode off unless the person asks. A Polybot emotion, nod, shake or scan pauses the stick until it ends; IMU mode
+  stays on. A lamp refusal or a lost link turns IMU mode off. Read `imu_mode` in `fleet__get_state` for the
+  stick state and the last aim.
 - `fleet__prompt` controls the existing onboard microphone: start begins dictation, finish accepts/submits it,
   cancel discards it. Never start recording without the person's request. Finish is not agent-task completion.
   Status is read-only in `fleet__get_state`; do not start recording just to find its status.
+- A robot of kind `lampos` is the Autonomous lamp (current Rust lampOS), with no known floor-plan position.
+  Use `fleet__lamp_gesture`, `fleet__lamp_light`, `fleet__lamp_say` only when listed in `can`.
+  Gesture `sent: true` is acceptance, not completion: read `readback["body/gesture"]`, checking age and source.
+  Joint readback is radians. Speech returns the voice's outcome: refused/expired/dropped is not spoken.
+  Borrow the ring with light `action: set` (named colour, level 1–5, seconds .1–30); release gives back
+  only this station's claim. Never change the person's setting or raise priority. `shown: null` is unknown.
+  Bridge STOP cannot cancel accepted gestures or speech; say so. Never retry an unknown outcome.
+  IMU mode moves the lamp head through the station's own paired body lease, never through bridge gaze.
 - A robot of the kind "sim" is a simulated robot on the floor plan. A person adds it on the dashboard; its
   position is simulated, not measured. It walks on random paths when it has no task. It takes two commands:
   `fleet__goto` sends it to one point (a place, or x and y), and `fleet__follow` makes it walk through a list of

@@ -81,6 +81,14 @@ class Polybot:
 
 
 @dataclass
+class Lamp:
+    host: str = "lamp-340d.local"                    # public label suffix, not an SDK password
+    name: str = "lamp"
+    imu: bool = False                               # IMU mode: the voice stick aims the head through a paired body lease
+    pairing: str = ""                               # optional exact paired lamp ID; otherwise match host
+
+
+@dataclass
 class Robot:
     """[[robot]]: a robot that carries a camera and takes no command. robomap/station/camera_robot.py uses it."""
     name: str
@@ -110,6 +118,7 @@ class Settings:
     arm: Arm | None = None
     shoulder: Shoulder | None = None
     polybot: Polybot | None = None
+    lamp: Lamp | None = None
     robots: list[Robot] = field(default_factory=list)
     voice: Voice | None = None
 
@@ -161,7 +170,7 @@ def parse(text: str) -> Settings:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"not valid TOML: {error}") from None
-    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder", "polybot", "robot", "voice"})
+    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder", "polybot", "lamp", "robot", "voice"})
     if unknown:
         raise SettingsError(f"unknown sections {unknown}")
     station = build(Station, raw.get("station", {}), "station")
@@ -171,6 +180,7 @@ def parse(text: str) -> Settings:
                         arm=build(Arm, raw["arm"], "arm") if "arm" in raw else None,
                         shoulder=build(Shoulder, raw["shoulder"], "shoulder") if "shoulder" in raw else None,
                         polybot=build(Polybot, raw["polybot"], "polybot") if "polybot" in raw else None,
+                        lamp=build(Lamp, raw["lamp"], "lamp") if "lamp" in raw else None,
                         robots=[robot_of(table) for table in raw.get("robot", [])],
                         voice=build(Voice, raw["voice"], "voice") if "voice" in raw else None)
     check(settings)
@@ -179,7 +189,7 @@ def parse(text: str) -> Settings:
 
 def check(settings: Settings) -> None:
     names = [camera.name for camera in settings.cameras]
-    robots = [robot.name for robot in (settings.arm, settings.shoulder, settings.polybot, *settings.robots) if robot]
+    robots = [robot.name for robot in (settings.arm, settings.shoulder, settings.polybot, settings.lamp, *settings.robots) if robot]
     for name in names + robots:
         if not NAME.match(name):
             raise SettingsError(f"the name {name!r} must be 1 to 40 letters, digits, - or _")
@@ -203,6 +213,10 @@ def check(settings: Settings) -> None:
         raise SettingsError("a camera of the kind push needs [inbox] token: the devices send it with each picture")
     carried = [(f"[shoulder] camera = {settings.shoulder.camera!r}", settings.shoulder.camera)] \
         if settings.shoulder and settings.shoulder.camera else []
+    if settings.lamp and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", settings.lamp.host):
+        raise SettingsError("[lamp] host must be a hostname or IPv4 address, without a URL, password or port")
+    if settings.lamp and settings.lamp.imu and not settings.inbox.token:
+        raise SettingsError("[lamp] imu needs [inbox] token: the voice stick sends its readings to the inbox")
     if settings.polybot:
         if not settings.polybot.host or settings.polybot.host.startswith("-") or re.search(r"[\x00-\x20\x7f]", settings.polybot.host):
             raise SettingsError("[polybot] host must be one SSH destination, such as orangepi@192.168.117.167")
