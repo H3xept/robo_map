@@ -164,6 +164,13 @@ supervised hardware deployment: the head may return to its calibrated default. I
 It does not restart the camera, record speech, or modify the S3. The helper still uses the tracker's existing
 guarded PWM/eye ownership rather than writing actuators itself.
 
+The tracker also sets the camera controls for its mode. With face tracking on it uses gain 50, brightness 12 and
+backlight compensation 2: the face detector needs them in a dim room. In forward idle it uses the camera
+defaults (gain 0, brightness 0, backlight compensation 1), because the sensitive settings clip a bright hall to
+white and the station then cannot locate the robot. The installer removes the older drop-in
+`robot-control-gui.service.d/camera-sensitivity.conf`, which set the sensitive values at each start of the robot
+dashboard, and keeps a copy with the other previous files.
+
 Face tracking is **disabled on every tracker start, restart and boot**. The idle head holds the calibrated boot
 home reported by `gimbal-hardware-pwm home` (the commissioned robot: pan 1500 µs, tilt 900 µs). Face steering,
 face greetings, random expressions/search and camera cutaways stay off. Explicit gimbal, emotion and prompt
@@ -264,6 +271,9 @@ The shoulder robot is a camera on a gimbal (yaw and pitch) that a person wears. 
    The calibrated focal length of this camera is 513 px at 640x480: `focal_px = 513.0` in its `[[camera]]`.
    It comes from a 4-minute walk on 2026-12-05. A new camera or a new picture size needs its own value: see
    [Calibrate a camera](#calibrate-a-camera).
+
+   The pictures of this camera give 10 to 20 inliers where a MaixCAM2 gives 50 to 100. Set `min_inliers = 12` in
+   its `[[camera]]`, and read [No fix for a camera](#no-fix-for-a-camera).
 3. The station opens an ssh tunnel to the Pi and reads `GET /gimbal/tracking/state`. The dashboard shows the
    robot at the position of its camera, with the tracking state.
 
@@ -518,6 +528,24 @@ A focal length in pixels holds for one picture size. Measure it again after a ch
 
 Calibrated values: MaixCAM2 at 1280x720 745 px (USB stream) and 748 px (body snapshots); the Polybot camera
 through its dashboard stream at 640x480 513 px.
+
+### No fix for a camera
+
+The dashboard shows the inliers and the matches of each answer. A fix needs a pose with at least `min_inliers`
+inliers (`station.toml`, default 30).
+
+- Matches under 12: the locate service solves no pose, and `min_inliers` changes nothing. The picture shares too
+  little with the map. Point the camera at fixed parts of the venue (walls, signs, shelves). People, chair backs
+  and the ceiling give no matches. A lower limit than 12 is not safe: false matches then give poses with up to 50
+  inliers that are kilometres from the venue.
+- Matches of 12 to 40 and inliers of 12 to 29: the pose is correct, and the limit of 30 rejects it. Set
+  `min_inliers = 12` for that camera. On walk B the poses with 12 to 29 inliers were 0.1 to 1.2 m from their
+  neighbours, and the poses with 30 or more were 0.2 m (median). Keep 30 for a MaixCAM2.
+- The Polybot camera with the settings for face tracking (gain 50, brightness 12, backlight compensation 2)
+  clips the bright parts of the hall to white, and gives 0 to 5 matches. The camera defaults gave 4 to 17 matches
+  on the same view. The tracker sets the defaults in forward idle, so turn face tracking off for a fix. A robot
+  with an older tracker keeps the sensitive settings: run the installer of the
+  [Polybot section](#polybot-controllable-shoulderbot) again.
 
 ## Build a map
 
