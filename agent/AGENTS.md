@@ -43,7 +43,9 @@ through the `fleet` tools.
   unless a configured camera supplies one. Its tools return the tracker's actual acceptance, never proof that
   movement or an agent task completed. Read `fleet__get_state` for link, state_live, problem, command phase and readback.
 - Use `fleet__emotion` with one of curious, delighted, surprised, love, sleepy, angry, sad or excited. Use
-  `fleet__gimbal` with aim, release, resume, nod, shake or scan. Aim takes integer normalized pan/tilt from -1000
+  `fleet__gimbal` with aim, release, resume, nod, shake or scan. An emotion plays for about 7 s; one expression
+  (emotion, nod, shake or scan) plays at a time, and a call waits until the one before it ends. To play several,
+  call them one after the other, not together. Aim takes integer normalized pan/tilt from -1000
   to 1000 and finite seconds from 0.1 to 10 (default 0.25); it is bounded, with a transport dead-man, never latched.
   Release and resume return control to the selected tracking mode; they never enable tracking.
   `fleet__face_tracking` takes strict boolean enabled: true explicitly enables the full onboard behavioral loop;
@@ -52,8 +54,9 @@ through the `fleet` tools.
   unsupported tracker, not disabled. Acceptance never proves physical parking completed. Never enable implicitly.
 - `fleet__imu_mode` with enabled true lets the voice stick steer the Polybot head with its motion sensor, until
   imu_mode with enabled false, gimbal release or resume, face_tracking false, or STOP. Turn it on only when the
-  person asks for IMU mode or for the stick to steer the head. While it is on, the station refuses other gimbal
-  commands: tell the person, and do not turn IMU mode off unless the person asks. Read `imu_mode` in
+  person asks for IMU mode or for the stick to steer the head. While it is on, the station refuses gimbal aims:
+  tell the person, and do not turn IMU mode off unless the person asks. An emotion, nod, shake or scan pauses the
+  stick until it ends; IMU mode stays on. Read `imu_mode` in
   `fleet__get_state` for the stick state and the last aim.
 - `fleet__prompt` controls the existing onboard microphone: start begins dictation, finish accepts/submits it,
   cancel discards it. Never start recording without the person's request. Finish is not agent-task completion.

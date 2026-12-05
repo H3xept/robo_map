@@ -24,6 +24,7 @@ class PolybotDouble:
         self.name = name
         self.can = ["emotion", "gimbal", "prompt", "face_tracking", "imu_mode"]
         self.problem = ""
+        self.expression = None          # the expression that the state of the tracker names
         self.link_state = "ok"
         self.face_tracking_enabled = False
         self.command_epoch = 0
@@ -43,13 +44,14 @@ class PolybotDouble:
     def describe(self):
         return {"link": self.link(), "problem": self.problem or None, "command_phase": "idle",
                 "transport_hold": False, "tracker_available": True, "state_live": self.link() == "ok",
-                "face_tracking_enabled": self.face_tracking_enabled, "idle_pan_us": 1500, "idle_tilt_us": 900}
+                "face_tracking_enabled": self.face_tracking_enabled, "idle_pan_us": 1500, "idle_tilt_us": 900,
+                "expression": self.expression}
 
     def command(self, kind, *, expected_epoch=None, **arguments):
         if self.before_admit:
             self.before_admit()
         with self.lock:
-            if expected_epoch != self.command_epoch:
+            if expected_epoch is not None and expected_epoch != self.command_epoch:
                 raise ValueError("Polybot command was invalidated by STOP or release.")
             if self.failure:
                 raise self.failure
@@ -60,7 +62,7 @@ class PolybotDouble:
         if self.answer_gate:
             if not self.answer_gate.wait(3):
                 raise OSError("test acknowledgment timed out")
-            if expected_epoch != self.command_epoch:
+            if expected_epoch is not None and expected_epoch != self.command_epoch:
                 raise OSError("STOP interrupted command; outcome unknown")
         return self.acceptance
 
@@ -241,6 +243,22 @@ class PolybotFleetTest(unittest.TestCase):
         self.assertEqual(self.robot.sent, [])
         self.assertEqual(errors, ["Polybot command was invalidated by STOP or release."])
 
+    def test_a_second_expression_waits_until_the_first_ends(self):
+        now = [100.0]
+        fleet = Fleet(Tracker(), [self.robot], monotonic=lambda: now[0])
+        fleet.call("emotion", {"robot": "polybot", "mode": "love"})
+        done = threading.Event()
+        worker = threading.Thread(target=lambda: (fleet.call("gimbal", {"robot": "polybot", "action": "nod"}),
+                                                  done.set()), daemon=True)
+        worker.start()
+        self.robot.expression = "love"          # the tracker plays love
+        self.assertFalse(done.wait(0.3))
+        self.assertEqual(self.robot.sent, [("emotion", {"mode": "love"})])
+        self.robot.expression = None            # love ended
+        self.assertTrue(done.wait(2))
+        self.assertEqual([kind for kind, _ in self.robot.sent], ["emotion", "gimbal"])
+        self.assertEqual(self.robot.sent[1][1]["action"], "nod")
+
 
 class PolybotImuTest(unittest.TestCase):
     """IMU mode: the voice stick steers the gimbal (stick_imu.py)."""
@@ -268,12 +286,14 @@ class PolybotImuTest(unittest.TestCase):
     def imu_state(self):
         return self.fleet.get_state()["robots"][0]["imu_mode"]
 
-    def test_stick_turn_right_and_back_up_aim_right_and_up_from_the_first_reading(self):
-        self.assertEqual(self.read(10, 5), {"imu_mode": False})
+    def test_flat_stick_aims_forward_and_turn_right_and_front_up_aim_right_and_up(self):
+        self.assertEqual(self.read(10, 0), {"imu_mode": False})
         self.on()
-        self.assertEqual(self.read(10, 5), {"imu_mode": True, "robot": "polybot", "pan": 0, "tilt": 0})
-        # 30° clockwise seen from above (yaw down) is right; the back 10° up is tilt up (negative).
-        self.assertEqual(self.read(-20, 15), {"imu_mode": True, "robot": "polybot", "pan": 750, "tilt": -333})
+        # The first reading is the centre of the pan only: a stick tilted at the start still aims up.
+        self.assertEqual(self.read(10, 15), {"imu_mode": True, "robot": "polybot", "pan": 0, "tilt": -500})
+        self.assertEqual(self.read(10, 0)["tilt"], 0)
+        # 30° clockwise seen from above (yaw down) is right; the front end 10° up is tilt up (negative).
+        self.assertEqual(self.read(-20, 10), {"imu_mode": True, "robot": "polybot", "pan": 750, "tilt": -333})
         self.tick()
         self.assertEqual(self.robot.sent[-1], ("gimbal", {"action": "aim", "pan": 750, "tilt": -333,
                                                           "seconds": stick_imu.HOLD_S}))
@@ -332,13 +352,12 @@ class PolybotImuTest(unittest.TestCase):
         self.tick()
         self.assertEqual((self.aims(), self.imu_state()), ([], None))
 
-    def test_other_gimbal_commands_are_refused_while_on_and_release_or_resume_end_it(self):
+    def test_gimbal_aims_are_refused_while_on_and_release_or_resume_end_it(self):
         for action in ("release", "resume"):
             with self.subTest(action=action):
                 self.on()
-                for refused in ({"action": "aim", "pan": 10}, {"action": "nod"}):
-                    with self.assertRaisesRegex(Refused, "IMU mode steers the gimbal of polybot"):
-                        self.fleet.call("gimbal", {"robot": "polybot", **refused})
+                with self.assertRaisesRegex(Refused, "IMU mode steers the gimbal of polybot"):
+                    self.fleet.call("gimbal", {"robot": "polybot", "action": "aim", "pan": 10})
                 self.assertEqual(self.robot.sent, [])
                 self.fleet.call("gimbal", {"robot": "polybot", "action": action})
                 self.assertIsNone(self.imu_state())
@@ -346,6 +365,25 @@ class PolybotImuTest(unittest.TestCase):
         self.on()
         self.fleet.call("face_tracking", {"robot": "polybot", "enabled": False})
         self.assertIsNone(self.imu_state())
+
+    def test_an_emotion_pauses_the_aims_until_it_ends(self):
+        self.on()
+        self.read(0, 0)
+        self.tick()
+        self.fleet.call("emotion", {"robot": "polybot", "mode": "love"})
+        # The tracker refuses an emotion while an aim holds: the release comes first.
+        self.assertEqual(self.robot.sent[1:], [("gimbal", {"action": "release"}), ("emotion", {"mode": "love"})])
+        self.assertTrue(self.imu_state()["paused"])
+        self.robot.expression = "love"
+        for _ in range(5):
+            self.read(0, 0)
+            self.tick()
+        self.assertEqual(len(self.aims()), 1)
+        self.robot.expression = None
+        self.read(-4, 0)
+        self.tick()
+        self.assertEqual(self.aims(), [(0, 0), (100, 0)])
+        self.assertFalse(self.imu_state()["paused"])
 
     def test_one_stick_steers_one_robot(self):
         self.on()

@@ -7,17 +7,19 @@
 // "Voice: <text>" (robomap/station/voice.py). The screen shows the text and whether the agent got it.
 //
 // IMU mode: the station can let the stick steer the gimbal of a Polybot (robomap/station/stick_imu.py). The stick
-// posts the direction of its back (like the lens of a phone camera) to the inbox, 10 times per second while IMU
-// mode is on and once per second while it is off:
+// posts the direction of its front end (the top of the screen) to the inbox, 10 times per second while IMU mode is
+// on and once per second while it is off:
 //   POST http://<Mac>:8781/api/stick   {"yaw_deg": ..., "pitch_deg": ..., "zero": true|false}
-// The answer says whether IMU mode is on. Hold the stick upright with the screen to you; turn and tilt it, and the
-// head follows. The side button (B) makes the present direction the centre.
+// The answer says whether IMU mode is on. Hold the stick flat, with the screen up and the front end toward the
+// head's forward: the head looks forward. Turn and tilt the stick, and the head follows. The side button (B) makes
+// the present turn the centre of the pan.
 //
 // The settings live in the flash of the stick (NVS), not in this file. Set them over USB with
 // robomap/devices/stick_setup.py, or type these lines in a serial monitor:
 //   set ssid <WiFi name>        set password <WiFi password>
 //   set station http://<Mac address>:8781        set token <the [inbox] token of station.toml>
 //   show                        the settings (without the password and the token), WiFi state, address, IMU
+//                               (yaw, pitch, and up: the up direction in IMU axes)
 //   talk <seconds>              record for that time, as if a person held the button, then send
 //   restart
 // Each command answers one line that starts with "ok" or "error".
@@ -68,12 +70,13 @@ struct Answer {
 };
 
 // The orientation of the stick, from its IMU (BMI270). IMU axes: the M5Unified axes of the StickS3.
+constexpr float FRONT[3] = {0, 1, 0};   // the front end of the stick (the top of the screen), in IMU axes
 struct Orientation {
   bool ready = false;
   float up[3] = {0, 0, 1};     // unit vector up
   float bias[3] = {0, 0, 0};   // the gyroscope reading of a stick that stands still, deg/s
   float yawDeg = 0;            // the turn about the vertical since the start, counter-clockwise seen from above
-  float pitchDeg = 0;          // the elevation of the back of the stick (IMU -z): 0 when the stick stands upright
+  float pitchDeg = 0;          // the elevation of the front end: 0 when the stick lies flat, 90 when it points up
   uint32_t lastUs = 0;
 };
 
@@ -433,7 +436,8 @@ void updateOrientation() {
   float length = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
   for (int i = 0; i < 3; i++) u[i] /= length;
   o.yawDeg += (gyro[0] * u[0] + gyro[1] * u[1] + gyro[2] * u[2]) * dt;   // right-hand rule about up
-  o.pitchDeg = atan2f(-u[2], sqrtf(u[0] * u[0] + u[1] * u[1])) * RAD_TO_DEG;
+  float rise = FRONT[0] * u[0] + FRONT[1] * u[1] + FRONT[2] * u[2];   // the sine of the elevation of the front
+  o.pitchDeg = atan2f(rise, sqrtf(fmaxf(0.0f, 1 - rise * rise))) * RAD_TO_DEG;
   float turn = sqrtf(gyro[0] * gyro[0] + gyro[1] * gyro[1] + gyro[2] * gyro[2]);
   if (fabsf(size - 1) < STILL_SHAKE_G && turn < STILL_TURN_DPS) {
     for (int i = 0; i < 3; i++) o.bias[i] += dt / BIAS_TAU_S * (raw[i] - o.bias[i]);
@@ -531,7 +535,9 @@ void command(String text) {
                    " address=" + WiFi.localIP().toString() + " rssi=" + String(WiFi.RSSI()) +
                    " psram=" + String(ESP.getPsramSize()) +
                    " imu=" + (!orientation.ready ? "none" : imuOn ? "on" : "off") +
-                   " yaw=" + String(orientation.yawDeg, 1) + " pitch=" + String(orientation.pitchDeg, 1));
+                   " yaw=" + String(orientation.yawDeg, 1) + " pitch=" + String(orientation.pitchDeg, 1) +
+                   " up=" + String(orientation.up[0], 2) + "," + String(orientation.up[1], 2) + "," +
+                   String(orientation.up[2], 2));
   } else if (verb == "talk") {
     float seconds = rest.toFloat();
     if (seconds <= 0 || seconds > MAX_SECONDS || state == State::Recording || !configured() || !wav) {
