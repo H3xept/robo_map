@@ -16,6 +16,8 @@ radius = 8.0                          # metres around the last fix that a locato
 # The name shows on the dashboard: 1 to 40 letters, digits, - or _.
 # focal_px is the calibrated focal length of the camera, in pixels at the size of the pictures that it sends. The
 # locate service uses it as it is and learns nothing. docs/runbook.md ("Calibrate a camera") measures it.
+# min_inliers is the fewest inliers of a pose for a fix (default 30, at least 12). A lower value gives a weak camera
+# more fixes, with errors of 1 to 2 m. docs/runbook.md ("No fix for a camera") tells when to lower it.
 
 [[camera]]
 name = "maixcam"
@@ -38,6 +40,7 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # name = "shoulder-camera"
 # kind = "push"
 # focal_px = 513.0                    # the Polybot camera through its dashboard stream, 640x480
+# min_inliers = 12                    # its pictures give 10 to 20 inliers where a MaixCAM2 gives 50 to 100
 
 # The inbox takes pictures, speech and stick readings from the network, with the token. It starts when a push
 # camera exists, or when [voice] or [polybot] exists and the inbox has a token: then a voice stick

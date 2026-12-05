@@ -585,6 +585,7 @@ class SettingsTest(unittest.TestCase):
             '[[camera]]\nname = "a"\nkind = "push"\nfocal_px = 500': "token",
             '[[camera]]\nname = "a"\nkind = "push"\n[inbox]\ntoken = "t"': "focal_px",
             '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 0': "focal_px must be",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\nmin_inliers = 11': "min_inliers must be",
             '[[camera]]\nname = "a"\nkind = "usb"\nfocal_px = 500': "kind must be one of",
             '[[camera]]\nname = "a b"\nkind = "maixcam-usb"\nfocal_px = 500': "letters, digits",
             '[halo]\nhots = "x"': "hots",
