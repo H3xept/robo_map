@@ -675,8 +675,8 @@ What the station does with the text:
   before the agent reads the text. A sentence with a stop word, such as "Halt the arm." or "sing Don't Stop
   Believing", goes to the agent as a normal request. This stop is the same as the agent tool `stop`: it does not
   press the STOP button of the dashboard.
-- The station gives the text to the agent as the message `Voice: <text>`, through the wake hook of the Gateway.
-  The answer of the agent is in the chat at http://127.0.0.1:18789/.
+- The station gives the text to the agent as the message `Voice: <text>`, after the message that the agent answers
+  now. The dashboard chat shows the message and the answer of the agent.
 - The dashboard shows the text that the station heard, and whether the agent got it.
 
 Without a microphone, send a recording:
@@ -694,7 +694,18 @@ WebM, Ogg, MP4, AIFF.
 The stick is a handheld Talk button. Hold the front button (A), speak, and let go. The stick sends the recording
 over WiFi to the inbox of the station, and the station handles it like Talk on the dashboard. The screen shows
 the text that the station heard: green "Sent" when the agent got it, orange "STOPPED" for a stop word, and red
-with the reason for an error. The side button (B) clears the last answer. The answer of the agent is in the chat.
+with the reason for an error. The side button (B) clears the last answer. The full answer of the agent is in the
+chat.
+
+After "Sent", the screen shows the outcome of the command. "The agent answers an earlier message first" means
+that the agent still works on an older message. Then the screen shows each station tool that the agent called for
+the command, and whether the station took it. Green "Accepted" means that the station or the robot took every
+command; green "Done" means that every task (a wave, a graph, a goto, a follow or a walk) ended well. Red "Refused"
+and "Failed" give the reason, and orange "Stopped" means that STOP or a new task ended a task. Grey "Answered"
+shows the answer of the agent when it called no robot tool, for example because it answered a question. Red "No
+answer" means that the agent did not answer. The station counts a tool call for a voice command while the agent
+answers that command (`station/feedback.py`). The stick asks for the outcome in its posts to `POST /api/stick`, so
+it shows a change within about 1 s; it needs its IMU for these posts.
 
 The stick joins 2.4 GHz WiFi only. The stick and the Mac must be on the same network, and the stick must reach
 port 8781 of the Mac.

@@ -491,6 +491,26 @@ class ChatTest(unittest.TestCase):
                          ["wave", "you said: wave", "Station: arm did not finish task 1.",
                           "you said: Station: arm did not finish task 1.", "Voice: wave again"])
 
+    def test_a_watch_follows_the_turn_of_the_agent_for_a_voice_command(self):
+        self.release.clear()
+        first = threading.Thread(target=call, args=(self.port, "/api/chat", b'{"text": "wave"}', self.JSON), daemon=True)
+        first.start()
+        deadline = time.monotonic() + 5
+        while not self.handler.requests and time.monotonic() < deadline:
+            time.sleep(0.01)
+        watch = self.fleet.feedback.queue()
+        self.chat.tell("Voice: where is the arm?", watch=watch)
+        time.sleep(0.1)
+        self.assertEqual(self.fleet.feedback.report(watch.number)["outcome_text"],
+                         "The agent answers an earlier message first.")
+        self.release.set()
+        first.join(5)
+        while self.fleet.feedback.report(watch.number)["outcome"] == "waiting" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.fleet.feedback.report(watch.number), {
+            "command": watch.number, "outcome": "answered", "outcome_final": True,
+            "outcome_text": "you said: Voice: where is the arm?"})
+
     def test_a_refusal_of_the_gateway_reaches_the_page_and_the_log(self):
         self.handler.status = 405
         status, answer = call(self.port, "/api/chat", b'{"text": "wave"}', self.JSON)

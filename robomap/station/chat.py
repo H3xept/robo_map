@@ -41,7 +41,7 @@ class Chat:
         self.gateway, self.token, self.journal = gateway.rstrip("/"), token, journal
         self.turn = threading.Lock()                      # held while the agent answers one message
         self.history: deque = deque(maxlen=HISTORY_TURNS)  # (message, answer), the oldest first; guarded by turn
-        self.later: queue.Queue = queue.Queue()            # (message, from_person) for tell
+        self.later: queue.Queue = queue.Queue()            # (message, from_person, watch) for tell
         if token:
             threading.Thread(target=self.send_later, daemon=True).start()
 
@@ -64,19 +64,26 @@ class Chat:
         finally:
             self.turn.release()
 
-    def tell(self, text: str, from_person: bool = True) -> None:
+    def tell(self, text: str, from_person: bool = True, watch=None) -> None:
         """Pass one message to the agent later, after the message that the agent answers now. The journal shows the
-        message as said by the person when from_person, and the answer always."""
-        self.later.put((text, from_person))
+        message as said by the person when from_person, and the answer always. A watch (feedback.py) learns when the
+        agent starts and ends its answer."""
+        self.later.put((text, from_person, watch))
 
     def send_later(self) -> None:
         while True:
-            text, from_person = self.later.get()
+            text, from_person, watch = self.later.get()
             with self.turn:
+                if watch:
+                    watch.started()
+                answer, refusal = None, None
                 try:
-                    self.exchange(text, from_person)
-                except ChatRefused as refusal:
+                    answer = self.exchange(text, from_person)
+                except ChatRefused as error:
+                    refusal = str(error)
                     print(f"[station] the agent did not get {text!r}: {refusal}", flush=True)
+                if watch:
+                    watch.ended(answer, refusal)
 
     def exchange(self, text: str, from_person: bool) -> str:
         """One message and its answer, with self.turn held. Raises ChatRefused."""
