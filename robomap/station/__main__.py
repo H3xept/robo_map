@@ -112,11 +112,13 @@ def main() -> int:
         arm_robot = arm.Arm(settings.arm) if settings.arm else None     # loads the recorded wave
         shoulder_robot = shoulder.Shoulder(settings.shoulder) if settings.shoulder else None
         polybot_robot = polybot.Polybot(settings.polybot) if settings.polybot else None
-        lamp_imu = None
-        if settings.lamp and settings.lamp.imu:
-            from robomap.station.lamp_imu import Service
-            lamp_imu = Service(settings.lamp)
-        lamp_robot = lampos.Lamp(settings.lamp, imu=lamp_imu) if settings.lamp else None
+        lamp_control = None
+        if settings.lamp and settings.lamp.control:
+            from robomap.station.lamp_control import Service
+            lamp_control = Service(settings.lamp)
+        # IMU mode of the lamp needs the inbox: the voice stick sends its readings there.
+        lamp_robot = (lampos.Lamp(settings.lamp, control=lamp_control, imu=bool(settings.inbox.token))
+                      if settings.lamp else None)
     except config.SettingsError as error:
         print(f"[station] {error}", file=sys.stderr)
         return 2
@@ -157,7 +159,7 @@ def main() -> int:
         pictures = mode == "live" and bool(settings.push_cameras)
         speech = bool(voice and settings.inbox.token)       # voice devices, for example the StickS3
         # IMU mode: the StickS3 steers the Polybot gimbal or the lamp head
-        stick = bool((polybot_robot or lamp_imu) and settings.inbox.token)
+        stick = bool((polybot_robot or (lamp_robot and "imu_mode" in lamp_robot.can)) and settings.inbox.token)
         inbox = settings.inbox if pictures or speech or stick else None
         servers = serve(tracker, fleet, chat, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token),
                         voice, recorder)

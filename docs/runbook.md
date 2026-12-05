@@ -215,7 +215,8 @@ robot's physical/operator safety controls for an emergency. The transport-inhibi
 ### IMU mode: the voice stick steers the head
 
 In IMU mode, the [voice stick](#the-voice-stick-m5stack-sticks3) aims the Polybot head with its motion sensor. It
-can aim the lamp head instead ([IMU mode of the lamp](#imu-mode-of-the-lamp)); IMU mode steers one robot at a time.
+can aim the lamp head instead ([paired control of the lamp](#paired-control-of-the-lamp-moves-and-imu-mode)); IMU
+mode steers one robot at a time.
 The stick needs the `[inbox]` token of `station.toml`; the station then logs `inbox for the IMU mode of the voice stick`.
 
 1. Press **IMU mode on** on the dashboard, or ask the agent. The agent calls `imu_mode` with
@@ -589,36 +590,56 @@ STOP gives back only this station's borrowed light and refuses new commands unti
 dashboard STOP. **The bridge cannot cancel an already accepted gesture or speech**, and stopping the
 client doesn't cancel it. This is not an emergency motor-off. Timeouts mean unknown, never retry or
 raise priority to force an action. Reconnects restore read-only subscriptions, never replay commands.
-IMU mode ([below](#imu-mode-of-the-lamp)) uses the real lease of the paired body, not bridge gaze.
+Moves and IMU mode ([below](#paired-control-of-the-lamp-moves-and-imu-mode)) use the real lease of the paired
+body, not bridge gaze.
 
 The integration is source-inferred and offline-fixture tested only. No lamp was contacted, SDK access
 enabled, dependencies installed, or movement/speech verified as part of this change.
 
-### IMU mode of the lamp
+### Paired control of the lamp: moves and IMU mode
 
-In IMU mode, the voice stick can also aim the lamp head. The command is the same as for the Polybot:
-`imu_mode` with `{"robot":"lamp","enabled":true}`, or **IMU mode on** on the dashboard. IMU mode steers one
-robot at a time: the station refuses `imu_mode` on the lamp while it steers the Polybot, and the reverse.
+With the paired control link, the agent can move the lamp (`fleet__lamp_move`), and the voice stick can aim
+the lamp head in IMU mode.
 
-The developer bridge has no cancellable body lease, so IMU mode uses the **current Rust lamp-control** protocol
-v1: [`control.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/docs/control.md)
+The developer bridge has no cancellable body lease, so the control link uses the **current Rust lamp-control**
+protocol v1: [`control.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/docs/control.md)
 and the [`lampos` SDK](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/sdk/python/README.md).
 The endpoint is `wss://<lamp host>:7731/v1`, with certificate pinning and owner pairing. There is no
 bridge gaze, SSH or direct servo fallback.
 
-1. Run `python3 -m pip install -e '.[lamp,lamp-imu]'` in the station environment.
+1. Run `python3 -m pip install -e '.[lamp,lamp-control]'` in the station environment.
 2. In the owner app, enable developer access and request an **owner pairing with the body grant**. Then run
    `python3 -m robomap.station.lamp_pair --config station.toml`. Type the eight-digit one-time code and the
    64-hex certificate fingerprint at its private prompts, never in shell history or TOML. The command pairs
-   only; it sends no motion. The private identity is in `~/.config/robomap/lamp-imu/`. If more than one
+   only; it sends no motion. The private identity is in `~/.config/robomap/lamp-control/`. If more than one
    pairing matches the host, set `[lamp] pairing` to the exact lamp ID.
-3. Set `[lamp] imu = true` and an `[inbox]` token in `station.toml`, and start the station. The lamp then
-   lists `imu_mode` in `can`. Startup and status never pair, move or take a lease.
-4. Turn IMU mode on. The station connects with the pairing and checks that the body knows its limits.
-   A missing pairing refuses the command with `unpaired` and the setup command. Connecting sends no motion.
-5. Aim with the stick as for the Polybot: turn it for yaw, tilt the top of the screen for pitch, and press B
-   to centre the yaw again.
-6. Turn IMU mode off: **IMU mode off**, `imu_mode` with `enabled: false`, or STOP.
+3. Set `[lamp] control = true` in `station.toml`, and start the station. The lamp then lists `lamp_move` in
+   `can`; with an `[inbox]` token it also lists `imu_mode`. Startup and status never pair, move or take a lease.
+   The first move or IMU mode on connects with the pairing and checks that the body knows its limits. A missing
+   pairing refuses the command with `unpaired` and the setup command. Connecting sends no motion.
+
+#### Moves
+
+Ask the agent, for example "lamp, look to your left, then up". The agent calls `fleet__lamp_move` with one to
+six poses: `yaw_deg` from -30 to 30 (positive is the lamp's own right) and `pitch_deg` from -15 to 15 (positive
+looks up), in degrees from the standing pose, and `hold_s` from 0 to 2 for each pose. The lampos SDK turns the
+poses into one `move` that eases through them and back to the standing pose, within the speeds of the body. A
+move lasts 1.5 to 10 s; the SDK refuses longer poses before anything is sent. The body still holds each joint
+to its own reach.
+
+The station takes its own body lease for the length of the move, sends the move, waits for the `done` of the
+body, and releases the lease. The call answers how the move ended: `finished`, `cut_short` or `dropped`. A lamp
+that does not report the end gets the length of the move as its wait. The station refuses a move during STOP,
+while IMU mode is on, and while another move plays; it refuses `lamp_gesture` while a move plays. STOP sends
+the lamp-control `stop` op, which ends the station's own move at once, and closes the link.
+
+#### IMU mode
+
+The command is the same as for the Polybot: `imu_mode` with `{"robot":"lamp","enabled":true}`, or **IMU mode
+on** on the dashboard. IMU mode steers one robot at a time: the station refuses `imu_mode` on the lamp while it
+steers the Polybot, and the reverse. Aim with the stick as for the Polybot: turn it for yaw, tilt the top of
+the screen for pitch, and press B to centre the yaw again. Turn IMU mode off: **IMU mode off**, `imu_mode` with
+`enabled: false`, or STOP.
 
 The first fresh aim takes this station's own 500 ms body lease and captures the live head pose as the centre;
 it sends no target. Each later aim renews the lease and sends a `joints` target. A full stick aim (pan or tilt
@@ -630,12 +651,12 @@ When the stick is silent for 0.5 s, or body state is older than 0.5 s, the stati
 lamp then returns to its own pose and life. IMU mode stays on, and the next fresh aim takes a new lease around
 the new live pose. A refusal (for example `busy` from another operator), a transport failure, or the loss of
 the lease ends the link, and the station turns IMU mode off. Nothing is retried or replayed, and the station
-never takes or releases another operator's lease. While IMU mode is on, the station refuses `lamp_gesture`;
-speech and lights still work. STOP releases the lease and ends IMU mode. Release is **not emergency
-motor-off**. The robot state shows the link as `imu_link`.
+never takes or releases another operator's lease. While IMU mode is on, the station refuses `lamp_gesture` and
+`lamp_move`; speech and lights still work. STOP releases the lease and ends IMU mode. Release is **not
+emergency motor-off**. The robot state shows the link as `control_link`.
 
-Offline checks: `python3 -m unittest tests.test_lampos tests.test_lamp_imu tests.test_lamp_imu_mode tests.test_lamp_pair`.
-IMU mode of the lamp is fixture-tested only; it was not tested on a lamp.
+Offline checks: `python3 -m unittest tests.test_lampos tests.test_lamp_control tests.test_lamp_fleet tests.test_lamp_pair`.
+Moves and IMU mode of the lamp are fixture-tested only; they were not tested on a lamp.
 
 ## Voice commands
 
