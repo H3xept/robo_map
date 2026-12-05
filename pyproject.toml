@@ -7,6 +7,8 @@ name = "robomap"
 version = "0.1.0"
 description = "Live venue map: where each camera and each robot is, for a dashboard and an OpenClaw agent"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 # The default station and device programs use the standard library; optional clients are below.
 dependencies = []
 

@@ -47,7 +47,7 @@ WiFi was measured and rejected: WiFi alone gives 8.5 m median error, because mos
 
 | Machine | Role | Access |
 |---|---|---|
-| Mac (Leo's laptop) | Runs the page and the relay | Working directory `/Users/leo/Desktop/experiments/openclaw-hackathon/network` |
+| Mac (Leo's laptop) | Runs the page and the relay | Working directory: the root of this repository |
 | MaixCAM2 board `maixcam2-fef5` | Camera | USB cable to the Mac, address `10.15.125.1`, user `root`, password `sipeed` (the public default). Python 3 with the `maix` package. No battery: the Mac powers it. |
 | Halo (`amd-halo`) | Holds the map, finds positions | `ssh pablo@192.168.117.117`. The Mac logs in with its ssh key (checked 2026-12-05), so no password is needed. Python environment `~/venue-loc/.venv` (Python 3.13, pycolmap 4.2.1). |
 
