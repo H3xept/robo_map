@@ -12,6 +12,7 @@ How to run each part. [architecture.md](architecture.md) explains what the parts
 | Docker Desktop and `OPENROUTER_API_KEY` | The agent |
 | `uv` | The map tools on the Mac (`splat_clean.py`, `fal_*.py`), and `uvx ruff` |
 | `uv` and `ffmpeg` (`brew install ffmpeg`) | Voice commands: the speech service on the Mac |
+| `ffmpeg` | The camera of a Gorino, when its Console sends raw pictures (NV12) |
 | `arduino-cli` with the esp32 core and M5Unified | Flashing the voice stick (M5Stack StickS3) |
 
 ## Settings
@@ -25,6 +26,8 @@ Each `[[camera]]` gets its own locate service on the Halo. Camera kinds:
   and starts it.
 - `push`: the device sends its pictures to the inbox of the station. A MaixCAM2 on a battery gets its program
   from `python3 -m robomap.station.board install`; on other devices you start the program yourself.
+- `gorino`: the camera in the head of the Gorino robot. The station reads its pictures from the Onboard Web
+  Console that `[gorino]` names.
 
 ## Start
 
@@ -366,6 +369,84 @@ A simulated robot needs no hardware. It needs the floor plan only, so the playba
 A point inside a wall becomes the nearest free floor within 1.5 m. The station refuses a point outside the floor
 plan, or a point that walls close off from the robot, and the dashboard shows the reason.
 
+## Gorino (a robot that walks on two legs)
+
+The Gorino M3 walks on two legs and has a camera in its head. Its Onboard software serves the Onboard Web Console
+(<https://mimicverse.github.io/gorino/onboard.html>). The station uses that Console: it reads the pictures of the
+camera, and it sends the walk speed. The Console has no interface for other programs, so the station sends the
+same requests as the page of the Console, as release `m3-linux-v0.2.1` has them. After an update of Onboard, check
+the steps below with the robot on its stand.
+
+**State: the station part passes its tests against a fake Console. Nobody tested it on the robot yet.** For the
+first sessions, keep the robot on its stand or on its safety line, and keep a person at the robot.
+
+### Set it up
+
+1. Start Onboard on the robot. Open the Console in a browser on the Mac. When the browser warns about the
+   certificate, the station refuses the Console too: save the certificate of the Console as a file, and give the
+   file as `ca_file`.
+2. Add the camera and the robot to `station.toml`:
+   ```toml
+   [[camera]]
+   name = "gorino-head"
+   kind = "gorino"
+   focal_px = 600.0                      # measure it: see "Calibrate a camera"
+
+   [gorino]
+   console = "https://gorino.local:8443"   # the address of the Console, without a path
+   camera = "gorino-head"
+   ```
+   `station.example.toml` lists the other settings: the speed (0.2 m/s), the turn rate (20 degrees per second) and
+   the distance from the walls (0.5 m).
+3. Start the station. The card of the robot shows `link ok` and `console: Board runtime`. The Feeds tab shows the
+   pictures of the head camera. The station sends no motion yet.
+4. Measure `focal_px` with a recorded walk ("Calibrate a camera"). Carry the robot, or move it on its stand, for
+   that walk: the station does not need a walk run for the pictures.
+
+### Walk
+
+1. Prepare the robot for the walk skill (`bipedal_walk`) as the Onboard documentation says. Keep free floor around
+   the robot.
+2. Press **Start walk run** on the card of the robot and confirm. The robot takes its own weight and stands. The
+   card shows `walk run: stands, ready for a task` within 30 s.
+3. Press **Go to**, then click the floor. Or press **Draw path**, click the points in order, and press **Send
+   path**. A dashed line shows the way. The agent sends the same commands (`goto`, `follow`), and `walk` for a
+   short move, for example "gorino, two steps forward".
+4. **STOP**, a spoken "stop" and the stop tool make the robot stand. The robot keeps its balance and the walk run
+   goes on. After Release STOP, the robot takes the next task.
+5. To end, hold the robot or put it on its stand. Then press **End walk run** and confirm. The robot switches its
+   motors off. The card shows `walk run: not started` when the robot confirmed it.
+
+### What ends a walk run
+
+The end of a walk run switches the motors of the robot off: the robot does not balance any more. These things end
+a walk run:
+
+| Cause | Who ends it |
+|---|---|
+| A person presses End walk run | The station cancels the run at the Console |
+| The station stops (Ctrl-C) | The station cancels the run, and waits up to 15 s until the robot confirms |
+| The Console started again, or the Console closed the session of the station | The station cancels the run: it does not control the run any more |
+| The answer to the start of the run did not arrive | The station cancels the run: it does not know if the robot has the run |
+| The station crashed, the Mac sleeps, or the network broke | The Console cancels the run when the heartbeat of the station stops |
+| Cancel skill in the Console, or a fault of the robot | The Console or the robot |
+
+So put the robot on its stand before you stop the station, and keep the Mac awake and on a stable network.
+
+### Limits
+
+- The station sees the walls of the floor plan only. It sees no furniture, no people and no stairs. A person
+  watches the robot and presses STOP.
+- The position of the robot is the position of its head camera. The station steers only with a position that is
+  younger than 2.5 s. Without one, the robot stands. After 20 s without one, the task fails.
+- The robot turns on the spot until it faces the next point within 30 degrees, then it walks forward. It stops
+  within 0.3 m of the end point.
+- The Console gives the range of the speed that the robot takes. The station keeps each speed inside that range
+  and inside the settings.
+- To try the station without the robot, run Onboard with its MuJoCo simulator and set `target = "simulation"`.
+  The simulator has no position in your venue, so `goto` and `follow` are refused: use `walk`. The station
+  starts no walk run when the Console is not the one that `target` names.
+
 ## Voice commands
 
 A person holds **Hold to talk** on the dashboard (or the T key), speaks, and lets go. The station turns the
@@ -517,7 +598,7 @@ A focal length in pixels holds for one picture size. Measure it again after a ch
    when M is at least 50.
 
 Calibrated values: MaixCAM2 at 1280x720 745 px (USB stream) and 748 px (body snapshots); the Polybot camera
-through its dashboard stream at 640x480 513 px.
+through its dashboard stream at 640x480 513 px. The head camera of the Gorino has no calibrated value yet.
 
 ## Build a map
 
@@ -561,4 +642,9 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | The status line of the stick says `no <WiFi name>` | The stick does not see the network | The stick joins 2.4 GHz networks only. |
 | The stick does not show "IMU mode" after IMU mode on | The station has no `[inbox]` token, or the stick runs older firmware | Add the token, start the station again, and flash the stick. |
 | "the speech service did not start" | `uv` or `ffmpeg` is missing, or the model download failed | Read the `[voice]` lines of the station log. |
+| Gorino card: "does not answer as expected" or link lost | The Mac does not reach the Console, or does not trust its certificate | Open the address of `[gorino] console` in a browser on the Mac. Set `ca_file`. |
+| Gorino card: the Console says 'MuJoCo simulation' | The Console runs the simulator, but `target = "robot"` | Start Onboard with the robot, or set `target = "simulation"`. |
+| Gorino card: "The walk run did not start" | The Console refused the run, for example an older run is not over | Read the reason on the card. End the older run with Cancel skill in the Console. |
+| Gorino card: "did not confirm the end of the walk run" | The robot did not give its motors back in 30 s | Look at the robot, and at Run details in the Console. The station asks again. |
+| Camera of the Gorino is `lost`: "gives no picture" | The Console has no camera stream, or the Mac has no `ffmpeg` | Check the camera in the Console. `brew install ffmpeg`. |
 | `/venue3d` says that the files are missing | `data/venue3d/` does not exist | See "The 3D view". |

@@ -579,6 +579,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual((everything.shoulder.camera, everything.arm.host), ("shoulder-camera", "root@192.168.116.102"))
         self.assertEqual(everything.robots, [settings.Robot(name="maixcam-body", camera="maixcam-body")])
         self.assertEqual(everything.voice, settings.Voice())     # the example shows the defaults
+        self.assertEqual(everything.gorino, settings.Gorino(console="https://gorino.local:8443", camera="gorino-head"))
 
     def test_mistakes_are_named(self):
         cases = {
