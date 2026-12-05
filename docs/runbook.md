@@ -261,9 +261,9 @@ The shoulder robot is a camera on a gimbal (yaw and pitch) that a person wears. 
    The face tracker of the robot holds the USB camera, so the sender reads the stream of the robot dashboard.
    That stream is 640x480, and `--width` and `--height` do not change it.
 
-   The Halo keeps the focal length of this camera in `~/venue-loc/live/shoulder-camera.json`: 513 px at 640x480,
-   learned from a 4-minute walk on 2026-12-05. Keep that file. A new camera or a new picture size starts at 1.2 times
-   the picture width (768 px at 640x480) and needs a walk through the mapped venue first.
+   The calibrated focal length of this camera is 513 px at 640x480: `focal_px = 513.0` in its `[[camera]]`.
+   It comes from a 4-minute walk on 2026-12-05. A new camera or a new picture size needs its own value: see
+   [Calibrate a camera](#calibrate-a-camera).
 3. The station opens an ssh tunnel to the Pi and reads `GET /gimbal/tracking/state`. The dashboard shows the
    robot at the position of its camera, with the tracking state.
 
@@ -495,11 +495,29 @@ The tests need no hardware and no network.
   hand: the map tools make it.
 - Python environment: `~/venue-loc/.venv` (pycolmap, numpy, OpenCV).
 - Code: the station copies `robomap/` to `~/venue-loc/app` at each start. Do not edit there.
-- State of each locate service: `~/venue-loc/live/<camera>.json` (the focal lengths that it learned) and
-  `<camera>.pid`. A service that finds a live process in its pid file ends that process first.
-- Focal lengths of the old live map are in `~/venue-loc/live/cameras.json`. A new service learns its focal
-  length again in the first pictures. To keep the old value, copy the entry of the camera to
-  `~/venue-loc/live/<camera>.json`.
+- State of each locate service: `~/venue-loc/live/<camera>.pid`. A service that finds a live process in its pid
+  file ends that process first.
+- The locate service uses the calibrated focal length that the station gives it (`focal_px` of the camera in
+  `station.toml`) and learns nothing. The `<camera>.json` files in `~/venue-loc/live` hold the focal estimates of
+  the old learning services; no service reads them.
+
+### Calibrate a camera
+
+A focal length in pixels holds for one picture size. Measure it again after a change of camera, lens or size.
+
+1. Walk through the mapped venue with the camera. `python3 -m robomap.station --record` keeps every picture of a
+   live session in `data/sessions/<time>/` on the Mac. Copy the pictures to a folder under the Halo data root, for
+   example `walk-c/frames/<camera>`.
+2. On the Halo, run the batch locate on that folder:
+   ```
+   cd ~/venue-loc/app && ~/venue-loc/.venv/bin/python -m robomap.mapping.pipeline locate \
+     --root ~/venue-loc/m1 --frames walk-c/frames/<camera>
+   ```
+3. The line `[locate] focal length: ... estimated <N> px from <M> frames` gives the value. Use it as `focal_px`
+   when M is at least 50.
+
+Calibrated values: MaixCAM2 at 1280x720 745 px (USB stream) and 748 px (body snapshots); the Polybot camera
+through its dashboard stream at 640x480 513 px.
 
 ## Build a map
 
