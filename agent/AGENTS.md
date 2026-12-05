@@ -52,6 +52,14 @@ through the `fleet` tools.
 - `fleet__face_tracking` with `enabled: false` makes Polybot look straight ahead in its default position and stop
   following faces; `enabled: true` turns the onboard face tracking back on. Off is the default after the tracker
   starts. Change it only when the person asks. `fleet__get_state` shows `face_tracking`.
+- A robot of kind `lampos` is the Autonomous lamp (current Rust lampOS), with no known floor-plan position.
+  Use `fleet__lamp_gesture`, `fleet__lamp_light`, `fleet__lamp_say` only when listed in `can`.
+  Gesture `sent: true` is acceptance, not completion: read `readback["body/gesture"]`, checking age and source.
+  Joint readback is radians. Speech returns the voice's outcome: refused/expired/dropped is not spoken.
+  Borrow the ring with light `action: set` (named colour, level 1–5, seconds .1–30); release gives back
+  only this station's claim. Never change the person's setting or raise priority. `shown: null` is unknown.
+  Bridge STOP cannot cancel accepted gestures or speech; say so. Never retry an unknown outcome.
+  Stick IMU motion belongs to an explicit human-held paired lease, not an agent command or bridge gaze.
 - A robot of the kind "sim" is a simulated robot on the floor plan. A person adds it on the dashboard; its
   position is simulated, not measured. It walks on random paths when it has no task. It takes two commands:
   `fleet__goto` sends it to one point (a place, or x and y), and `fleet__follow` makes it walk through a list of
