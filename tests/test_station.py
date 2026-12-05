@@ -240,12 +240,23 @@ class ServerTest(unittest.TestCase):
     def test_inbox_refuses_a_wrong_snapshot_header(self):
         right = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}"}
         for header, value in [("X-Snapshot-Age-Ms", "-5"), ("X-Snapshot-Age-Ms", "999999"),
-                              ("X-Snapshot-Age-Ms", "soon"), ("X-Gravity", "0,0,0"), ("X-Gravity", "1,2")]:
+                              ("X-Snapshot-Age-Ms", "soon"), ("X-Gravity", "0,0,0"), ("X-Gravity", "1,2"),
+                              ("X-Motion", "100,5"), ("X-Motion", "100,5,0.1;-3,6,0.1"), ("X-Motion", "100,nan,0.1"),
+                              ("X-Motion", "100,5,-1")]:
             with self.subTest(header=header, value=value):
                 status, body = call(self.inbox, "/api/picture?camera=cam", b"jpeg", {**right, header: value})
                 self.assertEqual(status, 400)
                 self.assertIn(header, body["error"])
         self.assertNotIn("cam", self.tracker.waiting)
+
+    def test_inbox_gives_the_imu_samples_of_a_snapshot_to_the_fused_path(self):
+        snapshot = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}", "X-Motion": "300,10,0.3;200,10,0.3;100,10,0.3"}
+        self.assertEqual(call(self.inbox, "/api/picture?camera=cam", b"jpeg", snapshot)[0], 202)
+        self.tracker.record(fix("cam", 3.0, 4.0), taken=self.tracker.clock() - 250)   # a fix between the samples
+        path = self.tracker.snapshot()["fused"]["cam"]
+        self.assertEqual(len(path["points"]), 3)       # the fix, then the samples 200 and 100 ms old
+        self.assertEqual((path["points"][0]["x"], path["points"][0]["y"]), (3.0, 4.0))
+        self.assertEqual(path["refused"], [])
 
     def test_inbox_refuses_an_unknown_camera_and_everything_but_pictures(self):
         right = {**self.JPEG, "Authorization": f"Bearer {self.TOKEN}"}
@@ -473,16 +484,35 @@ class RecordingTest(unittest.TestCase):
                 time.sleep(0.002)
             recorder.close(VENUE)
             self.assertEqual((Path(folder) / "session" / "a" / "000001.jpg").read_bytes(), b"jpeg")
-            venue, answers = recording.load(Path(folder) / "session")
+            venue, answers, motion = recording.load(Path(folder) / "session")
 
         played = Tracker()
         inbox = played.listen()
-        recording.play(played, answers, speed=1000)
+        recording.play(played, answers, motion, speed=10)
         events = [inbox.get_nowait() for _ in range(inbox.qsize())][1:]      # without the snapshot
-        self.assertEqual(venue, VENUE)
+        self.assertEqual((venue, motion), (VENUE, []))
         self.assertEqual([(e["camera"], e["fix"], e["x"], e["y"]) for e in events],
                          [(a["camera"], a["fix"], a["x"], a["y"]) for a in answers])
-        self.assertTrue(all(abs((e["done"] - e["taken"]) - 700) <= 5 for e in events))
+        self.assertTrue(all(abs((e["done"] - e["taken"]) - 70) <= 5 for e in events))    # 700 ms at speed 10
+
+    def test_playback_gives_the_recorded_imu_samples_to_the_fused_path(self):
+        live = Tracker()
+        live.add_camera("a")
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = recording.Recorder(Path(folder) / "session", pictures=False)
+            now = live.clock()
+            recorder.add_motion("a", now, [(now - 300, 0.0, 0.3), (now - 200, 0.0, 0.3)])
+            recorder.add(live.record(fix("a", 1.0, 2.0), taken=now - 250))
+            recorder.add_motion("a", now + 100, [(now - 100, 0.0, 0.3), (now, 0.0, 0.3)])
+            recorder.close(VENUE)
+            _, answers, motion = recording.load(Path(folder) / "session")
+
+        played = Tracker()
+        played.add_camera("a")                  # as __main__ does for each camera of the session
+        recording.play(played, answers, motion)
+        points = played.snapshot()["fused"]["a"]["points"]
+        self.assertEqual((points[0]["x"], points[0]["y"]), (1.0, 2.0))      # the path starts at the fix
+        self.assertEqual([p["t"] - points[0]["t"] for p in points], [0, 50, 150, 250])   # then each later sample
 
     def test_playback_gives_the_recorded_pictures_to_the_feed(self):
         live = Tracker()
@@ -493,10 +523,10 @@ class RecordingTest(unittest.TestCase):
             for k in range(3):
                 recorder.add(live.record(fix("a", float(k), 0.0), taken=live.clock() - 400), f"jpeg {k}".encode())
             recorder.close(VENUE)
-            _, answers = recording.load(session)
+            _, answers, motion = recording.load(session)
 
             played = Tracker()
-            recording.play(played, answers, speed=1000, folder=session)
+            recording.play(played, answers, motion, speed=1000, folder=session)
             frame = played.frame("a")
             self.assertEqual((frame.jpeg, frame.n), (b"jpeg 2", 3))
             self.assertEqual(frame.taken, played.last_fix["a"]["taken"])        # the picture and its position agree
@@ -504,7 +534,7 @@ class RecordingTest(unittest.TestCase):
             for path in (session / "a").iterdir():                            # a session in git keeps no pictures
                 path.unlink()
             without = Tracker()
-            recording.play(without, answers, speed=1000, folder=session)
+            recording.play(without, answers, motion, speed=1000, folder=session)
             self.assertIsNone(without.frame("a"))
             self.assertEqual(without.positions()["a"]["x"], 2.0)
 
