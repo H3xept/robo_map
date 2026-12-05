@@ -86,7 +86,8 @@ says the age.
 
 A locate service handles one picture at a time. With one service for all cameras, each camera would wait for
 the pictures of the others. With one service each, the cameras do not wait for each other. A service also keeps
-state per camera: the last fix (to search near it) and the focal length that it learned.
+the last fix of its camera, to search near it. The station gives each service the calibrated focal length of its
+camera (`focal_px` in `station.toml`); the service does not change it.
 
 The services share the processor of the Halo, so they slow each other down. Measured with the replay of walk B
 (1280 x 720 pictures, median time of the locate service per picture):
@@ -98,8 +99,8 @@ The services share the processor of the Halo, so they slow each other down. Meas
 
 One shared service would give 3 cameras a position every 2.9 s (3 x 0.98 s).
 
-Each service has a name (`--instance`, the camera name). Its memory copy of the map (`/dev/shm/venue-live-<name>`),
-its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry that name.
+Each service has a name (`--instance`, the camera name). Its memory copy of the map (`/dev/shm/venue-live-<name>`)
+and its process id file (`~/venue-loc/live/<name>.pid`) carry that name.
 
 ## People and robots
 
