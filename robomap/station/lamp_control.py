@@ -1,8 +1,14 @@
-"""IMU mode of the lamp: the voice stick aims the lamp head through the current Rust lamp-control API.
+"""The paired control link of the lamp: agent moves (lamp_move) and IMU mode, through the current Rust lamp-control API.
 
 Pinned upstream bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af:
-lampOS/docs/control.md and sdk/python/src/lampos/{client,keys}.py.
+lampOS/docs/control.md and sdk/python/src/lampos/{client,keys,moves}.py.
 The developer bridge has no cancellable body lease. Never substitute gaze or recorded moves for this path.
+Degrees follow control.md: yaw is positive to the right, pitch positive up.
+
+lamp_move (agent_tools.py) plays poses as one `move`: the SDK turns poses, in degrees from the standing pose, into
+frames that pass the body's own move check (1.5 to 10 s, each joint within its reach and speed). The controller
+takes our own body lease for the length of the move, sends it, waits for its `done`, and releases the lease. STOP
+sends the `stop` op, which ends this client's own move at once.
 
 imu_mode on (agent_tools.py) starts the controller: it connects with the dedicated owner pairing and checks that
 the body knows its limits. The fleet then gives it each fresh aim of the stick (stick_imu.py): pan and tilt from
@@ -31,7 +37,14 @@ REQUEST_S = .3
 SAMPLE_S = .2               # at most five renewals and targets per second
 SPEED_DEG_S = 4.
 SPAN = {'yaw': 10., 'pitch': 5.}  # station envelope, NOT a claim about a lamp's calibrated reach
-PAIRING_HOME = Path.home() / '.config' / 'robomap' / 'lamp-imu'
+MOVE_STEP_MS = 50                 # the SDK's step for a move from poses
+MOVE_SPAN = {'yaw': 30., 'pitch': 15.}   # station envelope of a move, from the standing pose; the body may cut more
+MOVE_POSES = 6
+MOVE_HOLD_S = 2.
+MOVE_BEGIN_S = 12.                # the body drops a move that has not begun within 10 s (control.md, a motion's done)
+MOVE_LEASE_MARGIN_MS = 2000       # the lease outlasts the move a little; we release it as soon as the move ends
+MOVE_CALL_S = 10 + MOVE_BEGIN_S + 3
+PAIRING_HOME = Path.home() / '.config' / 'robomap' / 'lamp-control'
 
 
 async def connect(config):
@@ -40,7 +53,7 @@ async def connect(config):
         from lampos import Lamp
         from lampos.keys import Keyring
     except ImportError:
-        raise RuntimeError("unpaired: install '.[lamp-imu]', then python3 -m robomap.station.lamp_pair") from None
+        raise RuntimeError("unpaired: install '.[lamp-control]', then python3 -m robomap.station.lamp_pair") from None
     # Dedicated identity: unrelated SDK programs must not share this client's lease.
     keyring = Keyring(PAIRING_HOME)
     matches = [p for p in keyring.pairings().values()
@@ -58,11 +71,19 @@ def finite(value):
         return False
 
 
+def poses_to_frames(poses, hold_ms):
+    """The frames of one move through `poses`, by the SDK's rules: the body's own move check (lampos/moves.py)."""
+    from lampos.moves import poses_to_frames as frames
+    return frames(poses, step_ms=MOVE_STEP_MS, hold_ms=hold_ms)
+
+
 class Controller:
-    def __init__(self, config, *, clock=time.monotonic, connect=None):
+    def __init__(self, config, *, clock=time.monotonic, connect=None, frames=None):
         self.config = config
         self.clock = clock
         self.connect = connect or globals()['connect']
+        self.frames = frames or poses_to_frames
+        self._moving = None           # an asyncio.Event while a move plays; STOP sets it
         self._lock = asyncio.Lock()
         self._client = None
         self._lease = None
@@ -126,21 +147,67 @@ class Controller:
     async def start(self):
         """Connect the paired control link. Takes no lease and sends no motion."""
         async with self._lock:
-            if self._client:
-                return
-            self._epoch += 1
-            self._body, self._body_at = {}, -math.inf
+            await self._connect()
+
+    async def _connect(self):
+        """Connect when not connected. Call with self._lock held. RuntimeError names why the link cannot connect."""
+        if self._client:
+            return
+        self._epoch += 1
+        self._body, self._body_at = {}, -math.inf
+        try:
+            self._client = await asyncio.wait_for(self.connect(self.config), 5)
+            await asyncio.wait_for(self._client.on('body.state', self._state), REQUEST_S)
+            await asyncio.wait_for(self._client.on('lease', self._lease_event), REQUEST_S)
+            info = await asyncio.wait_for(self._client.body_info(), REQUEST_S)
+            if not info.get('known'):
+                raise RuntimeError('body limits/pose unknown; no lease or motion')
+        except Exception as error:
+            await self._close(str(error), 'unpaired' if 'unpaired' in str(error) else 'refused')
+            raise RuntimeError(str(error)) from None
+        self._state_name, self.problem = 'ready', ''
+
+    async def move(self, poses, hold_ms, *, expected_epoch=None):
+        """Play `poses` (degrees from the standing pose) as one move under our own body lease, and wait for its end.
+        Returns how it ended. ValueError: the body's move check refuses the poses; nothing was sent. RuntimeError:
+        STOP, a refusal or a lost link; the link ends."""
+        try:
+            frames = self.frames(poses, hold_ms)
+        except Exception as error:      # the SDK's bad_request: poses that the body would refuse
+            raise ValueError(str(error)) from None
+        seconds = (len(frames) - 1) * MOVE_STEP_MS / 1000
+        async with self._lock:
+            if expected_epoch is not None and expected_epoch != self._epoch:
+                raise RuntimeError('STOP invalidated this move')
+            if self._lease:
+                raise RuntimeError('IMU mode holds the lamp body; no move')
+            await self._connect()
+            epoch, ended = self._epoch, asyncio.Event()
+            self._moving = ended
             try:
-                self._client = await asyncio.wait_for(self.connect(self.config), 5)
-                await asyncio.wait_for(self._client.on('body.state', self._state), REQUEST_S)
-                await asyncio.wait_for(self._client.on('lease', self._lease_event), REQUEST_S)
-                info = await asyncio.wait_for(self._client.body_info(), REQUEST_S)
-                if not info.get('known'):
-                    raise RuntimeError('body limits/pose unknown; no IMU lease or motion')
+                reply = await self._request('lease.take', parts=['body'], why='robomap agent lamp_move',
+                                            for_ms=int(seconds * 1000) + MOVE_LEASE_MARGIN_MS)
+                self._lease, self._state_name = reply['lease'], 'moving'
+                if epoch != self._epoch:
+                    raise RuntimeError('STOP ended the move before it was sent')
+                done = await asyncio.wait_for(self._client.move(frames, MOVE_STEP_MS, wait=True),
+                                              seconds + MOVE_BEGIN_S)
+                if 'how' not in done:
+                    # A lamp without motion_done answers when the body has the move: it plays for `seconds`.
+                    try:
+                        await asyncio.wait_for(ended.wait(), seconds)
+                    except asyncio.TimeoutError:
+                        pass
+                    done = ({'how': 'finished', 'why': 'this lamp does not report the end; the station waited'}
+                            if epoch == self._epoch else {'how': 'cut_short', 'why': 'STOP'})
             except Exception as error:
-                await self._close(str(error), 'unpaired' if 'unpaired' in str(error) else 'refused')
+                await self._close(str(error), 'refused')
                 raise RuntimeError(str(error)) from None
-            self._state_name, self.problem = 'ready', ''
+            finally:
+                self._moving = None
+            await self._release()
+            self._state_name = 'ready'
+            return {'how': done.get('how'), 'why': done.get('why'), 'seconds': seconds}
 
     async def aim(self, pan, tilt, *, expected_epoch=None):
         """One fresh aim of the stick. True when it sent a joints target."""
@@ -168,8 +235,8 @@ class Controller:
                 if now - self._last_motion + 1e-9 < SAMPLE_S:
                     return False          # too fast: cannot renew the lamp lease
                 elapsed = min(now - self._last_motion, SAMPLE_S)
-                # Pan + is right and tilt + is down (stick_imu.py); lamp yaw + is counter-clockwise and pitch + is up.
-                desired = {'yaw': self._center['yaw'] - pan / 1000 * SPAN['yaw'],
+                # Pan + is right and tilt + is down (stick_imu.py); lamp yaw + is right and pitch + is up (control.md).
+                desired = {'yaw': self._center['yaw'] + pan / 1000 * SPAN['yaw'],
                            'pitch': self._center['pitch'] - tilt / 1000 * SPAN['pitch']}
                 target = {axis: max(-180., min(180., old + max(-SPEED_DEG_S * elapsed,
                            min(SPEED_DEG_S * elapsed, desired[axis] - old)))) for axis, old in self._target.items()}
@@ -210,6 +277,14 @@ class Controller:
 
     async def stop(self, reason='', *, failed=False):
         self.interrupt()
+        moving = self._moving
+        if moving is not None:
+            moving.set()
+            try:
+                # The stop op ends this client's own move now; the move then releases our lease.
+                await asyncio.wait_for(self._client.stop(), REQUEST_S)
+            except Exception:
+                pass
         async with self._lock:
             if self._client:              # an ended link keeps the reason it ended with
                 await self._close(reason, 'refused' if failed else 'off')
@@ -251,16 +326,22 @@ class Service:
         except concurrent.futures.TimeoutError:
             self.halt()
             future.cancel()
-            raise RuntimeError('lamp control timed out; outcome unknown, IMU mode ends') from None
+            raise RuntimeError('lamp control timed out; outcome unknown, the control link ends') from None
 
     def start(self):
-        """Connect the paired control link. RuntimeError names why the lamp cannot take IMU mode."""
+        """Connect the paired control link. RuntimeError names why the lamp cannot take control."""
         self._call(self.controller.start(), 7)
 
     def aim(self, pan, tilt, *, epoch):
         if epoch != self.controller._epoch:
             raise RuntimeError('STOP invalidated this aim')
         return self._call(self.controller.aim(pan, tilt, expected_epoch=epoch), 2)
+
+    def move(self, poses, hold_ms, *, epoch):
+        """Play one move and wait for its end. ValueError: the poses fail the body's move check."""
+        if epoch != self.controller._epoch:
+            raise RuntimeError('STOP invalidated this move')
+        return self._call(self.controller.move(poses, hold_ms, expected_epoch=epoch), MOVE_CALL_S)
 
     @property
     def epoch(self):

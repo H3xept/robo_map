@@ -6,7 +6,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from robomap.station import lamp_pair
-from robomap.station.lamp_imu import PAIRING_HOME
+from robomap.station.lamp_control import PAIRING_HOME
 from robomap.station.settings import Lamp
 
 
