@@ -17,8 +17,8 @@ On the loopback of the Mac (port 8780 by default):
   POST /api/sim/remove      {"robot": "sim-1"}: remove a simulated robot
   POST /api/gorino/run      {"robot": "gorino", "action": "start" or "end"}: start the walk run of a robot that walks
                             on two legs, or end it; the end switches the motors of the robot off (gorino.py)
-  POST /api/command         {"tool": "goto", "follow", "walk", "emotion", "gimbal", "prompt", "face_tracking" or
-                            "imu_mode", "arguments": {...}}:
+  POST /api/command         {"tool": "goto", "follow", "walk", "walk_straight", "walk_circle", "emotion", "gimbal",
+                            "prompt", "face_tracking" or "imu_mode", "arguments": {...}}:
                             the same tools as the agent; the response is the state with actual SDK `answer`
   POST /api/chat            {"text": "..."}: one message to the OpenClaw agent; the response is {"answer": "..."} (chat.py)
   POST /api/speech          audio of a person (Content-Type audio/...); only with [voice] in station.toml (voice.py)
@@ -67,7 +67,8 @@ MAX_BODY = 8_000_000         # bytes; a 1280 x 720 JPEG of the MaixCAM2 has abou
 ANSWER_WAIT_S = 120
 MAX_AGE_MS = 60_000          # an older snapshot is a mistake of the sender
 MAX_MOTION = 1_000           # IMU samples in one X-Motion header; the board sends 10 per second
-DASHBOARD_TOOLS = ("goto", "follow", "walk", "emotion", "gimbal", "prompt", "face_tracking", "imu_mode")
+DASHBOARD_TOOLS = ("goto", "follow", "walk", "walk_straight", "walk_circle", "emotion", "gimbal", "prompt", "face_tracking",
+                   "imu_mode")
 INBOX_PATHS = ("/api/picture", "/api/speech", "/api/stick")
 
 
@@ -276,6 +277,8 @@ class Handler(BaseHTTPRequestHandler):
             self.sim(url.path, json_object(body))
         elif url.path == "/api/gorino/run":
             self.walk_run(json_object(body))
+        elif url.path == "/api/gorino/drive":
+            self.drive(json_object(body))
         elif url.path == "/api/command":
             self.dashboard_command(json_object(body))
         elif url.path == "/mcp":
@@ -301,6 +304,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(409, {"error": str(refusal)})
             return
         self.reply(200, self.fleet.get_state())
+
+    def drive(self, message: dict) -> None:
+        try:
+            self.fleet.drive(str(message.get("robot", "")), message.get("forward"), message.get("turn"))
+        except Refused as refusal:
+            self.reply(409, {"error": str(refusal)})
+            return
+        self.reply(200, {})
 
     def dashboard_command(self, message: dict) -> None:
         tool, arguments = message.get("tool"), message.get("arguments")

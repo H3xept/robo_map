@@ -50,7 +50,7 @@ constexpr uint32_t MAX_SECONDS = 30;
 constexpr size_t MAX_SAMPLES = RATE * MAX_SECONDS;  // 960 000 bytes of PSRAM
 constexpr uint32_t MIN_MS = 400;                   // a shorter press is a mistake, not a command
 constexpr size_t HEADER = 44;                      // bytes of the WAV header in front of the samples
-constexpr uint32_t ANSWER_TIMEOUT_MS = 60000;      // Parakeet takes 0.1 s, the Gateway up to 20 s
+constexpr uint32_t ANSWER_TIMEOUT_MS = 60000;      // the station answers after Parakeet (0.1 s); the agent runs later
 constexpr uint32_t DIM_AFTER_MS = 30000;
 constexpr uint8_t BRIGHT = 128, DIM = 16;
 constexpr uint32_t IMU_ON_MS = 100;                // a stick post per this time while IMU mode is on
@@ -119,6 +119,17 @@ int imuPan = 0, imuTilt = 0;  // the aim of the last answer, -1000 to 1000
 uint32_t awaited = 0;         // 0: the stick waits for no outcome
 String outcome, outcomeText;  // for example "refused" and "wave arm: refused: arm is busy ..."
 bool outcomeChanged = false;  // the post task got a new outcome: the loop shows it
+bool radioAwake = false;      // modem sleep is off (setAwake); the start of the WiFi has it on
+
+// Modem sleep wakes the radio only at the beacons of the access point, so each packet to the stick comes up to 900 ms
+// late (330 ms on average). A speech upload waits for an ACK every 5.7 KB (the lwIP send buffer of the core), so in
+// sleep it took about 2 s per second of audio. IMU mode, an upload and the wait for its outcome need the radio awake;
+// the rest of the time, sleep saves the battery. Call with imuLock held.
+void setAwake(bool awake) {
+  if (awake == radioAwake) return;
+  WiFi.setSleep(!awake);
+  radioAwake = awake;
+}
 
 void say(const String& text) { Serial.println("[stick] " + text); }
 
@@ -436,11 +447,15 @@ void finishRecording() {
       String((int)sqrt(energy / max(queued, (size_t)1))) + ", clipped " + String(clipped) + " samples");
   state = State::Sending;
   draw();
+  xSemaphoreTake(imuLock, portMAX_DELAY);
+  setAwake(true);                       // for the upload, and then for the wait for the outcome
+  xSemaphoreGive(imuLock);
   answer = send(queued);
   xSemaphoreTake(imuLock, portMAX_DELAY);
   awaited = answer.awaits;              // the post task asks for the outcome of this command, if any
   outcome = outcomeText = "";
   outcomeChanged = false;
+  setAwake(imuOn || awaited);
   xSemaphoreGive(imuLock);
   state = State::Answer;
 }
@@ -552,14 +567,12 @@ void imuTask(void*) {
         imuOn = false;           // the station refused the post (for example a wrong token), or it is gone
       }
       bool on = imuOn;
+      setAwake(on || awaited);   // the outcome of a voice command became final, or IMU mode changed
       String robot = imuRobot;
       if (on != was) imuChanged = true;
       xSemaphoreGive(imuLock);
       if (heardOutcome.length()) say("command " + String(asked) + ": " + heardOutcome);
       if (on != was) {
-        // In modem sleep, the radio wakes only at the beacons of the access point: each answer comes up to 300 ms
-        // late. IMU mode needs the answers at once; outside IMU mode, sleep saves the battery.
-        WiFi.setSleep(!on);
         say(on ? "IMU mode on: the stick aims " + robot : "IMU mode off (the station answered " + String(status) + ")");
       }
     }
