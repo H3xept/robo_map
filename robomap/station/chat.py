@@ -1,24 +1,31 @@
-"""The chat of the dashboard with the OpenClaw agent.
+"""The conversation of the station with the OpenClaw agent: the dashboard chat, voice commands and task reports.
 
-The dashboard sends a message to the station (POST /api/chat). The station passes it to the chat completions
-endpoint of the OpenClaw Gateway (POST /v1/chat/completions) and waits for the answer of the agent. So the
-Gateway token stays in the station, and the page talks only to the station. agent/start.sh switches that
+Three kinds of message go to the agent:
+  - a message of the dashboard chat (POST /api/chat): the station waits for the answer and returns it to the page;
+  - a voice command, "Voice: <text>" (voice.py), and
+  - a report of a failed task, "Station: ..." (agent_tools.py): the station sends these two later, from a thread.
+
+The station passes each message to the chat completions endpoint of the OpenClaw Gateway (POST
+/v1/chat/completions) with the Gateway token, so the token never reaches the page. agent/start.sh switches that
 endpoint on and gives the station the token (OPENCLAW_GATEWAY_TOKEN).
 
-The station writes the message and the answer to the journal (journal.py). One conversation per station run: the
-Gateway keeps one agent session for the `user` value of this run.
+Each request is a new agent session. The station sends the newest HISTORY_TURNS messages and their answers with
+it, as text, and nothing older: a long history makes each model call slower (4 to 5 s at 140,000 tokens, about
+2 s at 12,000). The station writes each message and each answer to the journal (journal.py).
 """
 import json
+import queue
 import threading
-import time
 import urllib.error
 import urllib.request
+from collections import deque
 
 from robomap.station.journal import Journal
 
 MAX_TEXT = 4000           # characters of one message
 ANSWER_WAIT_S = 180       # a wave and the wait for its end take about 1 minute
 AGENT = "openclaw/main"   # the agent that agent/start.sh sets up
+HISTORY_TURNS = 5         # earlier messages, with their answers, that the agent reads with a new message
 
 
 class ChatRefused(Exception):
@@ -32,42 +39,62 @@ class ChatRefused(Exception):
 class Chat:
     def __init__(self, gateway: str, token: str | None, journal: Journal):
         self.gateway, self.token, self.journal = gateway.rstrip("/"), token, journal
-        self.conversation = f"robomap-dashboard-{int(time.time())}"
-        self.lock = threading.Lock()
-        self.busy = False
+        self.turn = threading.Lock()                      # held while the agent answers one message
+        self.history: deque = deque(maxlen=HISTORY_TURNS)  # (message, answer), the oldest first; guarded by turn
+        self.later: queue.Queue = queue.Queue()            # (message, from_person) for tell
+        if token:
+            threading.Thread(target=self.send_later, daemon=True).start()
 
     @property
     def available(self) -> bool:
         return bool(self.token)
 
     def ask(self, text) -> str:
-        """Pass one message to the agent and return its answer. Raises ChatRefused."""
+        """Pass one message of the dashboard chat to the agent and return its answer. Raises ChatRefused."""
         if not self.available:
             raise ChatRefused(503, "The chat needs the OpenClaw agent. Start the station with agent/start.sh.")
         if not isinstance(text, str) or not text.strip():
             raise ChatRefused(400, "send the message as {\"text\": \"...\"}")
         if len(text) > MAX_TEXT:
             raise ChatRefused(400, f"a message has at most {MAX_TEXT} characters")
-        with self.lock:
-            if self.busy:
-                raise ChatRefused(409, "The agent still answers the last message. Wait for its answer.")
-            self.busy = True
+        if not self.turn.acquire(blocking=False):
+            raise ChatRefused(409, "The agent still answers the last message. Wait for its answer.")
         try:
-            self.journal.add("said", who="person", text=text.strip())
-            try:
-                answer = self.complete(text.strip())
-            except ChatRefused as refusal:
-                self.journal.add("said", who="station", text=str(refusal))
-                raise
-            self.journal.add("said", who="agent", text=answer)
-            return answer
+            return self.exchange(text.strip(), from_person=True)
         finally:
-            with self.lock:
-                self.busy = False
+            self.turn.release()
+
+    def tell(self, text: str, from_person: bool = True) -> None:
+        """Pass one message to the agent later, after the message that the agent answers now. The journal shows the
+        message as said by the person when from_person, and the answer always."""
+        self.later.put((text, from_person))
+
+    def send_later(self) -> None:
+        while True:
+            text, from_person = self.later.get()
+            with self.turn:
+                try:
+                    self.exchange(text, from_person)
+                except ChatRefused as refusal:
+                    print(f"[station] the agent did not get {text!r}: {refusal}", flush=True)
+
+    def exchange(self, text: str, from_person: bool) -> str:
+        """One message and its answer, with self.turn held. Raises ChatRefused."""
+        if from_person:
+            self.journal.add("said", who="person", text=text)
+        try:
+            answer = self.complete(text)
+        except ChatRefused as refusal:
+            self.journal.add("said", who="station", text=str(refusal))
+            raise
+        self.journal.add("said", who="agent", text=answer)
+        self.history.append((text, answer))
+        return answer
 
     def complete(self, text: str) -> str:
-        body = json.dumps({"model": AGENT, "user": self.conversation,
-                           "messages": [{"role": "user", "content": text}]}).encode()
+        messages = [{"role": role, "content": content} for message, answer in self.history
+                    for role, content in (("user", message), ("assistant", answer))]
+        body = json.dumps({"model": AGENT, "messages": [*messages, {"role": "user", "content": text}]}).encode()
         request = urllib.request.Request(f"{self.gateway}/v1/chat/completions", body, {
             "Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
         try:

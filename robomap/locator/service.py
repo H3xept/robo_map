@@ -12,9 +12,10 @@ with the ssh session. The messages are those of robomap/wire.py:
            mount and gravity are optional. mount: the body mount of the camera (locator/mount.py). gravity: the
            direction of gravity in camera axes (x right, y down, z forward), measured by the board for this picture.
   answer   {"camera", "fix", "x", "y", "heading_deg", "camera_x", "camera_y", "camera_heading_deg", "tilt_error_deg",
-            "inliers", "matches", "searched", "seconds"}, and "rejected" for a refused pose.
-           camera_x, camera_y in plan metres (null without a pose). fix = at least --min-inliers inliers, and a tilt
-           error of at most --max-tilt-error degrees.
+            "inliers", "matches", "searched", "seconds"}, "rejected" for a refused pose, and "kept" for a kept fix.
+           camera_x, camera_y in plan metres (null without a pose). fix = at least --min-inliers inliers (a strong
+           fix), or a pose with fewer inliers that agrees with the last strong fix of the camera (a kept fix,
+           locator/keep.py). Both need a tilt error of at most --max-tilt-error degrees.
            camera_heading_deg: direction of the optical axis on the floor, in degrees from plan +x towards plan +y
            (0 = +x, 90 = +y, range -180 to 180; counter-clockwise on the page, which draws +y upwards).
            x, y, heading_deg: the pose of the wearer, from the camera pose and the mount. Without a mount, the same as
@@ -46,6 +47,7 @@ import numpy as np
 import pycolmap
 
 from robomap import wire
+from robomap.locator.keep import KEEP_MIN_MATCHES, keeps_fix
 from robomap.locator.localize import (
     POSE_MIN_MATCHES,
     correspondences,
@@ -114,7 +116,7 @@ class Locator:
         shutil.copy(root / "out" / "map.db", self.db)
         self.forget()                                          # keep only features: the match tables hold one picture
 
-        self.cameras: dict[str, dict] = {}                     # per camera name: last fix (plan metres), misses
+        self.cameras: dict[str, dict] = {}     # per camera name: last strong fix (camera x, y, heading), misses
         self.count = 0
 
     def hello(self) -> dict:
@@ -125,10 +127,10 @@ class Locator:
                 "focal": self.focal}
 
     def candidates(self, state: dict) -> list:
-        """All map frames, or only those near the last fix while the camera keeps getting fixes."""
+        """All map frames, or only those near the last strong fix while the camera keeps getting fixes."""
         if state["last"] is None or state["misses"] >= FULL_SEARCH_AFTER:
             return self.frames
-        near = np.linalg.norm(self.frame_xy - state["last"], axis=1) <= self.radius
+        near = np.linalg.norm(self.frame_xy - np.array(state["last"][:2]), axis=1) <= self.radius
         return [m for m, keep in zip(self.frames, near) if keep] or self.frames
 
     def locate(self, name: str, jpeg: bytes, mount: dict | None = None, gravity: list[float] | None = None) -> dict:
@@ -156,7 +158,7 @@ class Locator:
             camera = database.read_camera(query.camera_id)
         self.forget(query.image_id)
 
-        result = self.pose(camera, p2d, p3d)
+        result = self.pose(camera, p2d, p3d, POSE_MIN_MATCHES if state["last"] is None else KEEP_MIN_MATCHES)
         inliers = int(result["num_inliers"]) if result else 0
         cx = cy = heading = tilt = None
         if result:
@@ -167,28 +169,34 @@ class Locator:
             heading = round(float(np.degrees(np.arctan2(axis[1], axis[0]))), 1)
             if gravity is not None:
                 tilt = round(tilt_error_deg(gravity, (pose.rotation.matrix() @ self.model_down).tolist()), 1)
-        fix = inliers >= self.min_inliers
+        strong = inliers >= self.min_inliers
+        fix = strong or (result is not None and keeps_fix(state["last"], cx, cy, heading, inliers))
         rejected = None
         if fix and tilt is not None and tilt > self.max_tilt_error:
             fix, rejected = False, f"the pose tilts {tilt:.0f}° away from the gravity that the board measured"
         x, y, wearer_heading = cx, cy, heading
         if mount and cx is not None:
             x, y, wearer_heading = wearer_pose(cx, cy, heading, mount)
-        state["last"], state["misses"] = (np.array([cx, cy]), 0) if fix else (state["last"], state["misses"] + 1)
+        if fix and strong:                                     # a kept fix does not move the place it is compared with
+            state["last"] = (cx, cy, heading)
+        state["misses"] = 0 if fix else state["misses"] + 1
         answer = {"camera": name, "fix": fix, "x": x, "y": y, "heading_deg": wearer_heading, "camera_x": cx,
                   "camera_y": cy, "camera_heading_deg": heading, "tilt_error_deg": tilt, "inliers": inliers,
                   "matches": len(p2d), "searched": len(frames), "seconds": round(time.time() - start, 3)}
         if rejected:
             answer["rejected"] = rejected
+        if fix and not strong:
+            answer["kept"] = True
         return answer
 
-    def pose(self, camera, p2d: np.ndarray, p3d: np.ndarray):
-        """Pose of one picture with the calibrated focal length. Changes `camera` to that focal length: the camera
-        that the feature extraction made for the picture starts at 1.2 times the picture width."""
+    def pose(self, camera, p2d: np.ndarray, p3d: np.ndarray, fewest: int):
+        """Pose of one picture with the calibrated focal length, from at least `fewest` matches. Changes `camera` to
+        that focal length: the camera that the feature extraction made for the picture starts at 1.2 times the
+        picture width."""
         params = camera.params.copy()
         params[0] = self.focal
         camera.params = params
-        return solve(p2d, p3d, camera, free_focal=False) if len(p2d) >= POSE_MIN_MATCHES else None
+        return solve(p2d, p3d, camera, free_focal=False) if len(p2d) >= fewest else None
 
     def forget(self, image_id: int | None = None) -> None:
         """Empty the match tables and drop the features of the located picture, so the copy does not grow.
