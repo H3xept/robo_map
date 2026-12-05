@@ -389,10 +389,14 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 
 ## The 3D view
 
-1. Train the splat on fal.ai: `uv run --python 3.10 robomap/mapping/fal_splat.py` (needs `FAL_KEY` in `.env`).
+1. Upload the inputs to fal storage once per map: `out/model` of the Halo as `/data/venue/model.tar`, and every
+   frame folder that the model places as `/data/venue/frames.tar` (paths as in the model, for example
+   `walk-a/frames/loop1/00001.jpg`). Upload with `fal files upload <file> /data/venue/<name>`; fal refuses to
+   overwrite, so move the old file first with `fal files mv`. Portrait videos are fine: the trainer turns them.
+2. Train the splat on fal.ai: `uv run --python 3.10 robomap/mapping/fal_splat.py` (needs `FAL_KEY` in `.env`).
    The result goes to `data/splat/<run>/`.
-2. Build the files of the view: `uv run robomap/mapping/splat_clean.py`. They go to `data/venue3d/` (62 MB).
-3. Open `http://127.0.0.1:8780/venue3d`. The page loads three.js and Spark from a CDN, so the browser needs the
+3. Build the files of the view: `uv run robomap/mapping/splat_clean.py`. They go to `data/venue3d/` (62 MB).
+4. Open `http://127.0.0.1:8780/venue3d`. The page loads three.js and Spark from a CDN, so the browser needs the
    internet.
 
 ## When something fails

@@ -7,9 +7,10 @@
   uv run --python 3.10 robomap/mapping/fal_splat.py --smoke     short run (300 steps) that checks the setup
   uv run --python 3.10 robomap/mapping/fal_splat.py             full run, then downloads the result to data/splat/
 
-Needs FAL_KEY in .env and the uploads /data/venue/model.tar (out/model of the Halo) and
-/data/venue/walk-a-frames.tar (walk-a/frames/loop1..3). The splat stays in the coordinates of the COLMAP map,
-so floor.json turns it into plan metres exactly as it does for the live positions.
+Needs FAL_KEY in .env and the uploads /data/venue/model.tar (out/model of the Halo) and /data/venue/frames.tar
+(every frame folder that the model places, for example walk-a/frames/loop1 and walk-c/frames/p1). Portrait frames
+are turned to landscape, with their camera, because training needs one picture size. The splat stays in the
+coordinates of the COLMAP map, so floor.json turns it into plan metres exactly as it does for the live positions.
 
 Two aids against the floaters of a single walked path:
   depth     Depth Anything V2 (Base, Apache-2.0) gives a dense relative depth per frame; a scale and shift per
@@ -67,7 +68,7 @@ def train(run: str, steps: int, sh_degree: int, holdout_every: int) -> dict:
     device = torch.device("cuda")
     work, out = Path("/tmp/venue"), Path("/data/venue/splat") / run
     (out / "views").mkdir(parents=True, exist_ok=True)
-    for name in ("model.tar", "walk-a-frames.tar"):
+    for name in ("model.tar", "frames.tar"):
         with tarfile.open(f"/data/venue/{name}") as tar:
             tar.extractall(work)
     print(f"[splat] unpacked in {time.time() - t_start:.0f} s on {torch.cuda.get_device_name()}", flush=True)
@@ -87,7 +88,10 @@ def train(run: str, steps: int, sh_degree: int, holdout_every: int) -> dict:
     images = [i for i in images if depth[i.image_id] >= 0.15 * typical]
     print(f"[splat] left out {len(close)} close-up frames (Mac screen), for example {close[:3]}", flush=True)
     holdout = set(range(0, len(images), holdout_every))
-    viewmats, Ks, maps, forwards = [], [], {}, []
+    # A portrait frame turns 90 degrees clockwise after undistortion: pixel (u, v) goes to (h - 1 - v, u), so the
+    # camera axes become x' = -y, y' = x. QUARTER applies that turn to the camera pose.
+    QUARTER = np.array([[0, -1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=float)
+    viewmats, Ks, maps, forwards, portrait = [], [], {}, [], set()
     for image in images:
         camera = model.cameras[image.camera_id]
         f, cx, cy, k = camera.params
@@ -98,9 +102,14 @@ def train(run: str, steps: int, sh_degree: int, holdout_every: int) -> dict:
         pose = image.cam_from_world()
         view = np.eye(4)
         view[:3, :3], view[:3, 3] = pose.rotation.matrix(), pose.translation
+        if camera.height > camera.width:
+            portrait.add(camera.camera_id)
+            K = np.array([[f, 0, camera.height - 1 - cy], [0, f, cx], [0, 0, 1]])
+            view = QUARTER @ view
         viewmats.append(view)
         forwards.append(view[2, :3])        # the camera z axis (viewing direction) in map coordinates
         Ks.append(K)
+    map_views = np.array(viewmats)          # cam_from_world in map units, after the portrait turn: for the depth fit
     # Train in a normalised world (cameras around the origin, farthest camera at distance 1), as gsplat's own
     # trainer does: its learning rates and size thresholds assume that size. The export goes back to map coordinates.
     viewmats = np.array(viewmats)
@@ -110,11 +119,16 @@ def train(run: str, steps: int, sh_degree: int, holdout_every: int) -> dict:
     viewmats[:, :3, 3] = (np.einsum("nij,j->ni", viewmats[:, :3, :3], middle) + viewmats[:, :3, 3]) / size
     viewmats = torch.tensor(viewmats, dtype=torch.float32, device=device)
     Ks = torch.tensor(np.array(Ks), dtype=torch.float32, device=device)
-    width, height = model.cameras[images[0].camera_id].width, model.cameras[images[0].camera_id].height
+    sizes = {tuple(sorted((model.cameras[i.camera_id].width, model.cameras[i.camera_id].height), reverse=True))
+             for i in images}
+    if len(sizes) != 1:
+        raise SystemExit(f"training needs one picture size, the model has {sizes}")
+    width, height = sizes.pop()
 
     def load(image) -> np.ndarray:
         picture = cv2.imread(str(work / image.name))[:, :, ::-1]
-        return cv2.remap(np.ascontiguousarray(picture), *maps[image.camera_id], cv2.INTER_LINEAR)
+        picture = cv2.remap(np.ascontiguousarray(picture), *maps[image.camera_id], cv2.INTER_LINEAR)
+        return cv2.rotate(picture, cv2.ROTATE_90_CLOCKWISE) if image.camera_id in portrait else picture
 
     with ThreadPoolExecutor(16) as pool:
         pictures = torch.from_numpy(np.stack(list(pool.map(load, images)))).to(device)   # [N, H, W, 3] uint8
@@ -163,8 +177,7 @@ def train(run: str, steps: int, sh_degree: int, holdout_every: int) -> dict:
                 xyz = np.array([model.points3D[p.point3D_id].xyz for p in image.points2D if p.has_point3D()])
                 if len(xyz) < 50:
                     continue
-                pose = image.cam_from_world()
-                camera_xyz = xyz @ pose.rotation.matrix().T + pose.translation
+                camera_xyz = xyz @ map_views[index, :3, :3].T + map_views[index, :3, 3]
                 uv = camera_xyz @ Ks[index].cpu().numpy().T
                 z = camera_xyz[:, 2]
                 u, v = (uv[:, 0] / z).round().astype(int), (uv[:, 1] / z).round().astype(int)

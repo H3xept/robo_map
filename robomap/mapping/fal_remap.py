@@ -15,7 +15,7 @@ Usage (on the Mac, FAL_KEY in ./.env):
 Input on fal storage: /data/venue/walk-a-frames.tar (walk-a/frames/loop1..3/*.jpg).
 Output on fal storage, folder /data/venue/remap/:
   features.db           CPU SIFT features, same settings as pipeline.extract
-  matched.db            features + verified matches (becomes map.db)
+  matched.db            features + verified matches (renamed to map.db by hand after mapping)
   model-<mapper>.tar    the map of one mapper (folder model-<mapper>/)
   summary-<mapper>.json frames placed, pieces, mean reprojection error, timings
 
