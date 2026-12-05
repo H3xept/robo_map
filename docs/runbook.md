@@ -217,7 +217,7 @@ The stick needs the `[inbox]` token of `station.toml`; the station then logs `in
    face tracking disable, or STOP.
 
 A turn of 40° to one side aims at pan ±1000, and an elevation of 30° aims at tilt ∓1000. Each aim holds
-0.5 s. When the stick is silent for 0.3 s, the station sends no more aims, and the head returns to its selected
+0.5 s. When the stick is silent for 0.6 s, the station sends no more aims, and the head returns to its selected
 mode after the hold. IMU mode stays on, and the next reading aims again. While IMU mode is on, the station refuses
 other gimbal commands, and an emotion or a prompt can get the answer busy. `imu_mode` in the robot state shows the
 stick (`live` or `silent`), the last accepted aim and the last problem. The stick drifts slowly about the vertical:
@@ -446,8 +446,11 @@ stick logs the level of each recording (`peak`, `rms`, `clipped`) on its USB ser
 that the person spoke too close or too loud.
 
 The stick also steers the Polybot head in [IMU mode](#imu-mode-the-voice-stick-steers-the-head). For this, it
-posts its orientation to `POST /api/stick` on the inbox: once per second while IMU mode is off, and 10 times per
-second while it is on. `--show` prints `imu=on|off` and the turn and elevation of the stick.
+posts its orientation to `POST /api/stick` on the inbox: once per second while IMU mode is off, and up to 10 times
+per second while it is on. Each post waits for the answer, so the WiFi sets the rate: on MUSZ_Welcome, a ping to
+the stick takes 160 ms on average, and the stick sends about 5 readings per second. While IMU mode is on, the WiFi
+of the stick does not sleep, so the battery lasts less. `--show` prints `imu=on|off` and the turn and elevation of
+the stick.
 
 ## Record and play back
 
@@ -560,5 +563,6 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | The stick shows "Voice off" | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
 | The status line of the stick says `no <WiFi name>` | The stick does not see the network | The stick joins 2.4 GHz networks only. |
 | The stick does not show "IMU mode" after IMU mode on | The station has no `[inbox]` token, or the stick runs older firmware | Add the token, start the station again, and flash the stick. |
+| IMU mode is on, but the head moves late or `imu_mode` shows `stick: silent` | The WiFi delays the posts of the stick (USB log: `IMU mode off (the station answered -11)`) | Move the stick nearer to the access point. `ping <address of the stick>` should average below 200 ms. |
 | "the speech service did not start" | `uv` or `ffmpeg` is missing, or the model download failed | Read the `[voice]` lines of the station log. |
 | `/venue3d` says that the files are missing | `data/venue3d/` does not exist | See "The 3D view". |
