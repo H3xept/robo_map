@@ -4,11 +4,13 @@ camera picture to the inbox of the station.
   python3 -u camera_push.py --post "http://<Mac>:8781/api/picture?camera=<name>" --token <token>
                             [--device 0] [--fps 2] [--width 1280 --height 720]
 
---device is a camera number, a device path (/dev/video1) or a video file. A video file plays once, one frame per
-sent picture: use it to test the way from this device to the dashboard without a camera.
+--device is a camera number, a device path (/dev/video1), the address of a video stream or a video file. A video
+file plays once, one frame per sent picture: use it to test the way from this device to the dashboard without a
+camera.
 
-A picture that the station does not take is dropped: the next picture is newer. Only one program can open a
-camera: this program fails at the start when another program holds the device.
+Each sent picture is the frame that the camera gives at that moment, also when the picture before it took seconds
+to reach the station. A picture that the station does not take is dropped: the next picture is newer. Only one
+program can open a camera: this program fails at the start when another program holds the device.
 Needs OpenCV (python3-opencv). Stops on SIGTERM, SIGHUP and Ctrl-C.
 """
 import argparse
@@ -24,7 +26,7 @@ import cv2
 parser = argparse.ArgumentParser()
 parser.add_argument("--post", required=True, help="address of the station inbox, with the camera name")
 parser.add_argument("--token", required=True, help="the inbox token of the station")
-parser.add_argument("--device", default="0", help="camera number, device path or video file")
+parser.add_argument("--device", default="0", help="camera number, device path, stream address or video file")
 parser.add_argument("--fps", type=float, default=2.0, help="pictures per second")
 parser.add_argument("--width", type=int, default=1280)
 parser.add_argument("--height", type=int, default=720)
@@ -68,6 +70,47 @@ class Inbox:
             self.connection = None
 
 
+class Live(threading.Thread):
+    """Takes every frame from a camera or stream at once, and gives the frame of the moment when the sender asks.
+
+    A camera or stream keeps the frames that nobody took and gives the oldest first. The stream of the robot
+    dashboard has about 90 frames per second, and a picture needs 0.5 s or more to reach the station on a weak
+    WiFi. A sender that takes one frame per picture then gets frames that are a minute old, with a picture that
+    almost stands. So this thread takes the frames also while a picture is on its way."""
+
+    def __init__(self, cam):
+        super().__init__(daemon=True)
+        self.cam, self.turn = cam, threading.Condition()    # turn guards the three values below
+        self.wanted, self.frame, self.ended = False, None, False
+
+    def run(self) -> None:
+        while not stop.is_set():
+            ok = self.cam.grab()                # waits for the next frame of the camera
+            with self.turn:
+                if ok and not self.wanted:
+                    continue                    # nobody sends this frame: drop it without making a picture of it
+                if ok:
+                    ok, self.frame = self.cam.retrieve()
+                self.wanted, self.ended = False, not ok
+                self.turn.notify()
+            if not ok:
+                return
+
+    def next(self):
+        """The first frame that the camera gives from now on. None when the camera gives no picture, and at a stop."""
+        with self.turn:
+            self.wanted = True
+            while self.frame is None and not self.ended and not stop.is_set():
+                self.turn.wait(0.2)
+            frame, self.frame = self.frame, None
+            return frame
+
+
+def next_of_file():
+    ok, frame = cam.read()
+    return frame if ok else None
+
+
 for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(sig, lambda *_: stop.set())
 
@@ -75,23 +118,28 @@ cam = cv2.VideoCapture(int(args.device) if args.device.isdigit() else args.devic
 if not cam.isOpened():
     sys.exit(f"[camera] cannot open the camera {args.device}. Does another program hold it?")
 recording = cam.get(cv2.CAP_PROP_FRAME_COUNT) > 0      # a file has a frame count, a camera does not
+live = None
 if not recording:
     cam.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
     cam.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
     cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    live = Live(cam)
+    live.start()
+take = live.next if live else next_of_file              # a file has no clock: one frame per sent picture
 inbox = Inbox(args.post, args.token)
 log(f"sending {args.fps:g} pictures per second to {args.post}")
 due = time.monotonic()
-while not stop.is_set():
-    ok, frame = cam.read()      # a camera waits for its next frame here; reading every frame keeps the picture fresh
-    if not ok:
-        log("the video ended" if recording else "the camera gives no picture")
+while not stop.wait(max(0.0, due - time.monotonic())):
+    frame = take()
+    if frame is None:
+        if not stop.is_set():
+            log("the video ended" if recording else "the camera gives no picture")
         break
-    if recording and stop.wait(max(0.0, due - time.monotonic())):   # a file has no clock: one frame per sent picture
-        break
-    now = time.monotonic()
-    if now >= due:
-        due = max(due + 1 / args.fps, now)
-        inbox.send(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes())
-cam.release()
+    due = max(due + 1 / args.fps, time.monotonic())
+    inbox.send(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes())
+stop.set()
+if live:
+    live.join(2)
+if not (live and live.is_alive()):      # a thread that still waits for a frame must keep its camera
+    cam.release()
 log("stopped")
