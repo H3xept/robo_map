@@ -151,7 +151,7 @@ host_key_alias = "10.72.138.143"  # its existing trusted host key, if known unde
 The Mac and Pi must be reachable on the same network, currently MUSZ_Welcome. SSH uses your existing key and
 strict host-key checking; no Pi password or signing key belongs in `station.toml` or this repository.
 
-Install the updated control bridge and default-off tracker once, and again after updating their sources:
+Install the updated control bridge and tracker once, and again after updating their sources:
 
 ```sh
 python3 -m robomap.station.polybot_install --config station.toml
@@ -161,8 +161,8 @@ python3 -m robomap.station
 The installer asks for the Pi account's sudo password. It installs a root-owned helper and a sudo rule permitting
 only `/usr/bin/python3 -I /usr/local/libexec/robomap-polybot-control.py`, not an unrestricted shell. The pairing
 key stays on the Pi. It also installs the maintained tracker from `robomap/devices/polybot_tracker/` and its
-support modules, backs up the previous files, and restarts only the tracker into forward idle. This is a
-supervised hardware deployment: the head may return to its calibrated default. If
+support modules, backs up the previous files, and restarts only the tracker with face tracking enabled.
+This is a supervised hardware deployment: the head can move to track faces and run its behavioral loop. If
 `/etc/cerberus-motors-disabled` exists, the tracker remains stopped; the installer never clears that marker.
 It does not restart the camera, record speech, or modify the S3. The helper still uses the tracker's existing
 guarded PWM/eye ownership rather than writing actuators itself.
@@ -174,14 +174,14 @@ white and the station then cannot locate the robot. The installer removes the ol
 `robot-control-gui.service.d/camera-sensitivity.conf`, which set the sensitive values at each start of the robot
 dashboard, and keeps a copy with the other previous files.
 
-Face tracking is **disabled on every tracker start, restart and boot**. The idle head holds the calibrated boot
-home reported by `gimbal-hardware-pwm home` (the commissioned robot: pan 1500 µs, tilt 900 µs). Face steering,
-face greetings, random expressions/search and camera cutaways stay off. Explicit gimbal, emotion and prompt
-commands remain available; after their overrides end, the robot returns to this idle position.
+Face tracking is **enabled on every tracker start, restart and boot**. The existing face-steering,
+greetings, expressions/search and cutaway behavioral loop runs automatically. Explicitly disabling tracking
+holds the calibrated boot home reported by `gimbal-hardware-pwm home` (the commissioned robot: pan 1500 µs,
+tilt 900 µs), with autonomous behaviors off. Explicit gimbal, emotion and prompt overrides remain available.
 
 Call `face_tracking` with `{"robot":"polybot","enabled":true}` to restore the existing behavioral loop, or
 `{"robot":"polybot","enabled":false}` to cancel its motion and return forward. The flag is not saved across
-process restarts, and release/resume never enables it. `face_tracking_enabled`, `idle_pan_us` and
+process restarts: a restart re-enables tracking. Release/resume/STOP preserve the selected mode. `face_tracking_enabled`, `idle_pan_us` and
 `idle_tilt_us` in fresh robot state show the actual selected mode and default; a command receipt alone does
 not prove that the head has reached that position. An older tracker without mode support must be upgraded.
 
@@ -193,7 +193,7 @@ supplies one. The dashboard and agent use the same tools:
 | `emotion` | `curious`, `delighted`, `surprised`, `love`, `sleepy`, `angry`, `sad`, `excited` |
 | `gimbal` | `aim` with normalized integer pan/tilt -1000..1000 and a finite 0.1..10-second hold; `release`, `resume`, `nod`, `shake`, `scan` |
 | `prompt` | `start`, `finish`, `cancel` for the existing onboard-microphone dictation override |
-| `face_tracking` | `enabled: true` restores the behavioral loop; `enabled: false` returns to static forward idle; default false |
+| `face_tracking` | `enabled: true` restores the behavioral loop; `enabled: false` returns to static forward idle; default true, including after restart |
 | `imu_mode` | `enabled: true` lets the voice stick steer the gimbal; `enabled: false` ends it and releases the gimbal |
 
 For example, the agent calls `emotion` with `{"robot":"polybot","mode":"curious"}`. A gimbal aim is bounded:

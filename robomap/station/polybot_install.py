@@ -1,6 +1,6 @@
-"""Install Polybot's control bridge and default-off tracker over trusted SSH.
+"""Install Polybot's control bridge and tracking-enabled tracker over trusted SSH.
 
-Installation restarts the existing tracker into forward idle when motors are not
+Installation restarts the existing tracker with face tracking enabled when motors are not
 transport-inhibited. It never clears the interlock or restarts the camera.
 The tracker sets the camera controls for its mode, so the installer removes the
 older systemd drop-in that set them at each start of the robot dashboard.
@@ -43,7 +43,7 @@ def install(config: settings.Polybot, password: str) -> None:
         raise RuntimeError(f"missing helper source: {SOURCE}")
     tracker_sources = sorted(TRACKER_SOURCE.glob("*.py"))
     if not {"face_tracker.py", "stick_control.py"} <= {source.name for source in tracker_sources}:
-        raise RuntimeError(f"missing default-off tracker sources: {TRACKER_SOURCE}")
+        raise RuntimeError(f"missing tracker sources: {TRACKER_SOURCE}")
     staged = {"control.py": SOURCE, **{source.name: source for source in tracker_sources}}
     options = ssh_options(config.host_key_alias)
     ssh = ["ssh", "-T", *options, "--", config.host]
@@ -135,7 +135,7 @@ def main() -> int:
     except (OSError, ValueError, RuntimeError, settings.SettingsError, subprocess.TimeoutExpired) as error:
         print(f"[polybot install] {error}", file=sys.stderr)
         return 1
-    print(f"[polybot install] helper and default-off tracker installed on {config.host}; signing key remains on the Pi")
+    print(f"[polybot install] helper and tracker installed on {config.host}; signing key remains on the Pi")
     return 0
 
 

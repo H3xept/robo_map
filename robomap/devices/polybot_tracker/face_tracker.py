@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Own the Polybot gimbal and eyes; face autonomy is explicitly opt-in."""
+"""Own the Polybot gimbal and eyes; face autonomy starts enabled."""
 
 from __future__ import annotations
 
@@ -436,7 +436,7 @@ def eye_frame_with_yolo(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dry-run", action="store_true", help="report static idle without moving gimbal or eyes")
+    parser.add_argument("--dry-run", action="store_true", help="run tracking without moving gimbal or eyes")
     parser.add_argument("--once", action="store_true", help="process one control iteration, then exit")
     parser.add_argument("--cutaway-min", type=float, default=CUTAWAY_MIN_SECONDS)
     parser.add_argument("--cutaway-max", type=float, default=CUTAWAY_MAX_SECONDS)
@@ -477,7 +477,7 @@ def main() -> int:
     if not (PAN_RANGE[0] <= home_pan <= PAN_RANGE[1]
             and TILT_RANGE[0] <= home_tilt <= TILT_RANGE[1]):
         raise ValueError("boot home outside calibration")
-    tracking_enabled = False
+    tracking_enabled = True
     suppressed_command_session = None
     suppress_pending_prompt = False
     detector = None
@@ -669,7 +669,7 @@ def main() -> int:
         publish_status(running=False, locked=False, transport_inhibited=True)
         return 0
     if not args.dry_run:
-        set_camera_controls(False)
+        set_camera_controls(tracking_enabled)
 
     try:
         if not args.dry_run and STICK_KEY.exists():

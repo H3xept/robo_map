@@ -149,7 +149,7 @@ class Fleet:
             {"name": "gimbal",
              "description": "Control a robot that lists gimbal in can. Aim is a bounded, dead-man hold using "
                             "normalized integer pan/tilt. Release and resume return to the selected tracking mode "
-                            "(default static forward), not motor-off, and are allowed during STOP. Nod, shake and "
+                            "(face tracking by default), not motor-off, and are allowed during STOP. Nod, shake and "
                             "scan are one-shot gestures that wait in line with the emotions, as emotion explains. "
                             "Returns tracker acceptance, not physical completion. Read get_state for status.",
              "inputSchema": {"type": "object", "required": ["robot", "action"], "additionalProperties": False,
@@ -168,8 +168,8 @@ class Fleet:
             {"name": "face_tracking",
              "description": "Select Polybot's onboard tracking mode explicitly. True enables the full behavioral "
                             "loop; false preempts overrides and returns to calibrated static forward idle, and is "
-                            "allowed during STOP. Starts disabled after every tracker restart. Release/resume/STOP "
-                            "never enable it. Requires an upgraded tracker. Returns actual tracker acceptance, not "
+                            "allowed during STOP. Starts enabled after every tracker restart. Release/resume/STOP "
+                            "preserve the selected mode. Requires an upgraded tracker. Returns actual tracker acceptance, not "
                             "physical parking completion; read fresh get_state for actual mode and idle pulse targets.",
              "inputSchema": {"type": "object", "required": ["robot", "enabled"], "additionalProperties": False,
                              "properties": {"robot": robot, "enabled": {"type": "boolean"}}}},

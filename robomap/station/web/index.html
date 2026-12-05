@@ -1160,7 +1160,7 @@ function polybotCard(robot) {
           return polybotPost(entry, 'gimbal', {action});
         });
     }
-    element('p', 'polybot-note', 'Release, resume and STOP return to the selected mode: static forward by default, or explicitly enabled tracking. Not emergency motor-off. Disable requests parking; acceptance is not physical completion.', controls);
+    element('p', 'polybot-note', 'Release, resume and STOP return to the selected mode: face tracking by default, or explicitly disabled static forward. Not emergency motor-off. Disable requests parking; acceptance is not physical completion.', controls);
     const prompts = element('div', 'acts', null, controls);
     for (const action of ['start', 'finish', 'cancel']) {
       makeButton(prompts, {start: 'Start onboard mic', finish: 'Finish / submit', cancel: 'Cancel prompt'}[action],
