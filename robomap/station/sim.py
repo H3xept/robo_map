@@ -37,18 +37,18 @@ def wrap(degrees: float) -> float:
 
 
 class Floor:
-    """The free floor of the venue on a grid: no wall within RADIUS_M. Cells that connect form one part; a
+    """The free floor of the venue on a grid: no wall within `radius` metres. Cells that connect form one part; a
     robot reaches every cell of its own part and no cell of another part."""
 
-    def __init__(self, venue: dict):
+    def __init__(self, venue: dict, radius: float = RADIUS_M):
         self.x0, self.y0, x1, y1 = venue["bounds"]
         self.x1, self.y1 = x1, y1
         self.nx = max(1, math.ceil((x1 - self.x0) / CELL_M))
         self.ny = max(1, math.ceil((y1 - self.y0) / CELL_M))
         self.blocked = bytearray(self.nx * self.ny)
-        reach = math.ceil(RADIUS_M / CELL_M)
+        reach = math.ceil(radius / CELL_M)
         around = [(di, dj) for di in range(-reach, reach + 1) for dj in range(-reach, reach + 1)
-                  if (di * di + dj * dj) * CELL_M * CELL_M <= RADIUS_M * RADIUS_M]
+                  if (di * di + dj * dj) * CELL_M * CELL_M <= radius * radius]
         hit = set()
         for ax, ay, bx, by in venue["walls"]:
             steps = max(1, math.ceil(math.hypot(bx - ax, by - ay) / (CELL_M / 2)))
@@ -220,6 +220,7 @@ class Floor:
 class SimRobot:
     """A simulated robot. It turns on the spot to face its next point, then walks straight to it."""
     kind = "sim"
+    clearance_m = RADIUS_M                         # a way of this robot stays this far from the walls
     can = ["goto", "follow"]
     problem = None
 
@@ -238,6 +239,14 @@ class SimRobot:
 
     def link(self) -> str:
         return "ok"
+
+    def where(self) -> tuple[float, float]:
+        """The position from which a task starts."""
+        return self.x, self.y
+
+    def duration(self, metres: float) -> int:
+        """About how many seconds the robot needs for a way."""
+        return math.ceil(metres / SPEED_M_S) + 2
 
     def drive(self, route: list[tuple[float, float]]) -> None:
         """Walk the route of a task."""

@@ -15,7 +15,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 
-from robomap.station import sim, stick_imu
+from robomap.station import gorino, sim, stick_imu
 from robomap.station.arm import MAX_WAVES, Arm
 from robomap.station.graph import FUNCTIONS
 from robomap.station.journal import Journal
@@ -75,7 +75,7 @@ class Fleet:
         self.stop_pressed = False
         self.journal = journal or Journal(tracker.clock)
         self.monotonic = monotonic                # the clock of the simulated robots, in seconds
-        self.floor: sim.Floor | None = None       # the free floor of the simulated robots, built at the first one
+        self.floors: dict[float, sim.Floor] = {}  # the free floor for each distance that a robot keeps from the walls
         self.rng = random.Random()
         self.stick = stick_imu.StickImu(monotonic)    # IMU mode: the voice stick steers the gimbal of one Polybot
 
@@ -165,6 +165,27 @@ class Fleet:
              "inputSchema": {"type": "object", "required": ["robot", "enabled"], "additionalProperties": False,
                              "properties": {"robot": robot, "enabled": {"type": "boolean"}}}}
         ])
+        walkers = {name: robot for name, robot in self.robots.items() if "walk" in robot.can}
+        if walkers:
+            fastest = max(robot.speed_m_s for robot in walkers.values())
+            turn = max(math.degrees(robot.turn_rad_s) for robot in walkers.values())
+            specs.append({
+                "name": "walk",
+                "description": "Make a robot that walks on two legs walk at one speed for some seconds: forward or "
+                               "back, and a turn to the left or to the right. Then the robot stands. Use it for "
+                               "a short move that a person asks for, such as two steps forward or a quarter turn. "
+                               "Use goto for a point of the floor plan. The robot must be in a walk run: get_state "
+                               "shows run standing or walking. Only a person starts and ends the walk run, on "
+                               "the dashboard. Returns a task number and the time in seconds. A new task "
+                               "replaces the running task of the robot.",
+                "inputSchema": {"type": "object", "required": ["robot", "seconds"], "additionalProperties": False,
+                                "properties": {
+                    "robot": {"type": "string", "enum": list(walkers)},
+                    "forward_m_s": {"type": "number", "minimum": -fastest, "maximum": fastest, "default": 0,
+                                    "description": "Metres per second; negative walks back."},
+                    "turn_deg_s": {"type": "number", "minimum": -turn, "maximum": turn, "default": 0,
+                                   "description": "Degrees per second; positive turns to the left."},
+                    "seconds": {"type": "number", "minimum": 0.5, "maximum": gorino.WALK_MAX_S}}}})
         arms = [name for name, robot in self.robots.items() if "wave" in robot.can]
         if arms:
             specs.append({
@@ -290,6 +311,28 @@ class Fleet:
                     raise Refused('each point must be {"place": name} or {"x": metres, "y": metres}')
             return self.move(robot, "follow", points)
 
+    def walk(self, robot: str, seconds, forward_m_s=0, turn_deg_s=0) -> dict:
+        forward, turn, time_s = number(forward_m_s, "forward_m_s"), number(turn_deg_s, "turn_deg_s"), number(seconds, "seconds")
+        with self.changed:
+            target = self.robot(robot)
+            if "walk" not in target.can:
+                raise Refused(f"{robot} cannot do walk")
+            fastest, fastest_turn = target.speed_m_s, math.degrees(target.turn_rad_s)
+            if abs(forward) > fastest or abs(turn) > fastest_turn + 1e-9 or not 0.5 <= time_s <= gorino.WALK_MAX_S:
+                raise Refused(f"forward_m_s must be from {-fastest:g} to {fastest:g}, turn_deg_s from {-fastest_turn:g} "
+                              f"to {fastest_turn:g}, and seconds from 0.5 to {gorino.WALK_MAX_S:g}")
+            if not forward and not turn:
+                raise Refused("give forward_m_s, turn_deg_s or both. To make the robot stand, use stop.")
+            reason = target.refusal()
+            if reason:
+                raise Refused(reason)
+            label = ", ".join(text for text in (forward and f"{forward:g} m/s", turn and f"turn {turn:g} deg/s",
+                                                f"{time_s:g} s") if text)
+            task = self.start(robot, "walk", label)
+            target.walk(forward, math.radians(turn), time_s)
+            self.journal.add("command", robot=robot, command="walk", detail=label, task=task.id)
+            return {"task": task.id, "seconds": math.ceil(time_s) + 2}
+
     def emotion(self, robot: str, mode: str) -> dict:
         if not isinstance(mode, str) or mode not in EMOTIONS:
             raise Refused(f"mode must be one of {', '.join(EMOTIONS)}")
@@ -410,6 +453,31 @@ class Fleet:
             if ended:
                 self.end(arm.name, *ended)
 
+    # ---- the walk run of a robot that walks on two legs (gorino.py): the buttons of the dashboard --------------
+
+    def walk_run(self, robot: str, action: str) -> None:
+        """Start the walk run of a robot: it stands in the walk. Or end it: the robot switches its motors off."""
+        with self.changed:
+            target = self.robot(robot)
+            if target.kind != "gorino":
+                raise Refused(f"{robot} has no walk run")
+            if action == "start":
+                if self.stop_pressed:
+                    raise Refused(STOP_PRESSED)
+                if target.link() != "ok":
+                    raise Refused(f"the station has no link to {robot} now: {target.problem or 'unavailable'}")
+                if target.fault:
+                    raise Refused(target.fault)
+                if target.state != "off":
+                    raise Refused(f"the walk run of {robot} is {target.state} already")
+                target.start_run()
+            elif action == "end":
+                self.end(robot, "stopped")
+                target.end_run()
+            else:
+                raise Refused("action must be start or end")
+            self.journal.add("command", robot=robot, command="walk run", detail=action)
+
     # ---- the simulated robots of the dashboard -----------------------------------------------------------------
 
     def add_sim(self) -> str:
@@ -516,20 +584,24 @@ class Fleet:
             self.journal.add("command", robot=robot, command="imu_mode", detail=f"off: {why}")
         return ended
 
-    def floor_now(self) -> sim.Floor:
+    def floor_now(self, clearance_m: float = sim.RADIUS_M) -> sim.Floor:
+        """The free floor for a robot that keeps `clearance_m` from the walls."""
         if self.tracker.venue is None:
             raise Refused("the floor plan is not loaded yet: the first locator still loads the map")
-        if self.floor is None:
-            self.floor = sim.Floor(self.tracker.venue)
-        return self.floor
+        if clearance_m not in self.floors:
+            self.floors[clearance_m] = sim.Floor(self.tracker.venue, clearance_m)
+        return self.floors[clearance_m]
 
     def move(self, robot: str, kind: str, items: list) -> dict:
         """Plan the way through the points of a goto or a follow, then start the task."""
         mover = self.robot(robot)
         if kind not in mover.can:
             raise Refused(f"{robot} cannot do {kind}")
-        floor, places = self.floor_now(), self.tracker.venue["places"]
-        start = here = (mover.x, mover.y)
+        floor, places = self.floor_now(mover.clearance_m), self.tracker.venue["places"]
+        try:
+            start = here = mover.where()
+        except sim.Unreachable as why:
+            raise Refused(str(why)) from None
         route, labels = [], []
         for item in items:
             goal, label = point_of(item, places)
@@ -544,7 +616,7 @@ class Fleet:
         mover.drive(route)
         self.journal.add("command", robot=robot, command=kind, detail=target, task=task.id)
         metres = sim.length_of(start, route)
-        return {"task": task.id, "metres": round(metres, 1), "seconds": math.ceil(metres / sim.SPEED_M_S) + 2}
+        return {"task": task.id, "metres": round(metres, 1), "seconds": mover.duration(metres)}
 
     def start(self, robot: str, kind: str, target: str) -> Task:
         if kind not in self.robot(robot).can:
