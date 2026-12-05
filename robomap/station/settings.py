@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]      # the repository
 DATA = ROOT / "data"                            # recordings and build results; git ignores this folder
 NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")     # camera and robot names: safe in a shell command and in a file name
 CAMERA_KINDS = ("maixcam-usb", "push", "gorino")
-GORINO_TARGETS = ("robot", "simulation")
+GORINO_TARGETS = ("robot", "simulation", "m3")
 
 
 class SettingsError(Exception):
@@ -89,7 +89,8 @@ class Gorino:
     console: str                                    # the address of the Onboard Web Console of the robot
     camera: str                                     # the [[camera]] of the kind gorino: the camera in its head
     name: str = "gorino"
-    target: str = "robot"                           # robot: the real robot; simulation: the simulator of Onboard
+    target: str = "robot"                           # robot: the real robot; simulation: the simulator of Onboard;
+    #                                                 m3: a robot with robomap/devices/gorino_sidecar.py
     speed_m_s: float = 0.2                          # the fastest walk, and
     turn_deg_s: float = 20.0                        # the fastest turn that the station asks for
     clearance_m: float = 0.5                        # a way of goto and follow stays this far from the walls
@@ -100,7 +101,7 @@ class Gorino:
 class Lamp:
     host: str = "lamp-340d.local"                    # public label suffix, not an SDK password
     name: str = "lamp"
-    imu: bool = False                               # IMU mode: the voice stick aims the head through a paired body lease
+    control: bool = False                           # the paired control link: lamp_move, and IMU mode with [inbox] token
     pairing: str = ""                               # optional exact paired lamp ID; otherwise match host
 
 
@@ -235,8 +236,6 @@ def check(settings: Settings) -> None:
         if settings.shoulder and settings.shoulder.camera else []
     if settings.lamp and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", settings.lamp.host):
         raise SettingsError("[lamp] host must be a hostname or IPv4 address, without a URL, password or port")
-    if settings.lamp and settings.lamp.imu and not settings.inbox.token:
-        raise SettingsError("[lamp] imu needs [inbox] token: the voice stick sends its readings to the inbox")
     if settings.polybot:
         if not settings.polybot.host or settings.polybot.host.startswith("-") or re.search(r"[\x00-\x20\x7f]", settings.polybot.host):
             raise SettingsError("[polybot] host must be one SSH destination, such as orangepi@192.168.117.167")

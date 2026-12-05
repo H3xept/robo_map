@@ -35,7 +35,9 @@ from html.parser import HTMLParser
 
 SKILL = "bipedal_walk"
 TIMEOUT_S = 3.0
-BACKENDS = {"robot": "Board runtime", "simulation": "MuJoCo simulation"}     # [gorino] target -> label of the Console
+# [gorino] target -> the backend that the page of the Console names. "m3 walk session" is the page of
+# robomap/devices/gorino_sidecar.py: it answers as a Console, for a robot that walks with the program m3.
+BACKENDS = {"robot": "Board runtime", "simulation": "MuJoCo simulation", "m3": "m3 walk session"}
 ENDED = ("Finished", "Failed", "Interrupted", "Cancelled", "TimedOut")       # states of a Start that is over
 NOT_ADMITTED = ("NotAdmitted", "Expired", "Cancelled", "CapacityUnavailable")   # the Console has no task for the run
 BYTES = "application/octet-stream"
@@ -95,6 +97,7 @@ class Live:
     forward: tuple[int, int]      # the range of the forward speed, in mm/s
     yaw: tuple[int, int]          # the range of the turn rate, in mrad/s; positive turns to the left
     adopted: tuple[int, int] | None   # the speed that the robot follows now: (mm/s, mrad/s). None before the first.
+    step: tuple[int, int] = (1, 1)    # the robot takes only multiples of these: (mm/s, mrad/s)
 
 
 @dataclass(frozen=True)
@@ -241,13 +244,15 @@ class Console:
         """The state of one Start. It is over when the state is one of ENDED."""
         return str(self.call("/api/motion/start/original", original, session=session).get("state"))
 
-    def handback(self, task: int) -> tuple[bool, Live | None]:
-        """The state of the run on the robot: True when the run is over and the robot gave its motors back, and
-        the walk while the robot takes a new speed."""
+    def handback(self, task: int) -> tuple[bool, Live | None, str]:
+        """The state of the run on the robot: True when the run is over and the robot gave its motors back, the
+        walk while the robot takes a new speed, and the reason of the robot for the end of the run ("" when it
+        gave none)."""
         answer = self.call(f"/api/task-handbacks/{task}")
         executions = answer.get("executions")
         first = executions[0] if isinstance(executions, list) and executions and isinstance(executions[0], dict) else {}
-        return answer.get("settled") is True, live_of(first.get("locomotion"))
+        detail = answer.get("detail")
+        return answer.get("settled") is True, live_of(first.get("locomotion")), detail if isinstance(detail, str) else ""
 
     def cancel(self, original: bytes) -> int | None:
         """End the walk run: the robot switches its motors off. Returns the number of the task, or None when the
@@ -289,16 +294,19 @@ def live_of(walk) -> Live | None:
     if not (isinstance(mode, str) and mode and isinstance(grant, str) and grant.isdecimal()
             and isinstance(generation, str) and generation.isdecimal() and isinstance(limits, dict)):
         return None
-    ranges = []
-    for axis in ("forward_m_per_s", "yaw_rad_per_s"):
+    ranges, steps = [], []
+    for axis, grid in (("forward_m_per_s", "forward_step_m_per_s"), ("yaw_rad_per_s", "yaw_step_rad_per_s")):
         low, high = finite(limits.get(axis), 2) or (1, -1)
         if not low <= 0 <= high:
             return None
         ranges.append((math.ceil(low * 1000), math.floor(high * 1000)))     # as the page of the Console rounds
+        step = finite([limits.get(grid)], 1)                                # only the sidecar of the m3 walk names one
+        steps.append(max(1, round(step[0] * 1000)) if step and step[0] > 0 else 1)
     adoption = walk.get("last_adoption")
     velocity = adoption.get("commanded_velocity") if isinstance(adoption, dict) else None
     speed = finite([velocity.get("forward_m_per_s"), velocity.get("yaw_rad_per_s")], 2) if isinstance(velocity, dict) else None
-    return Live(mode, grant, generation, ranges[0], ranges[1], speed and (round(speed[0] * 1000), round(speed[1] * 1000)))
+    return Live(mode, grant, generation, ranges[0], ranges[1], speed and (round(speed[0] * 1000), round(speed[1] * 1000)),
+                (steps[0], steps[1]))
 
 
 def finite(values, count: int) -> list[float] | None:

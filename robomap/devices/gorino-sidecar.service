@@ -1,0 +1,16 @@
+# The Gorino sidecar of the station (gorino_sidecar.py), for a robot that walks with the program m3.
+# docs/runbook.md has the install steps: "A robot without the Onboard Web Console".
+# A person starts it for a session (systemctl start gorino-sidecar). It does not start at boot, and it does not
+# start again by itself: a sidecar that started again knows no walk run.
+[Unit]
+Description=Gorino sidecar of the robo_map station
+
+[Service]
+User=toybrick
+# The walk session pauses the Onboard software of the user toybrick, so it needs the session bus of that user.
+Environment=HOME=/home/toybrick XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+Environment=PATH=/home/toybrick/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+ExecStart=/usr/bin/python3 /opt/teleop/gorino_sidecar.py
+# Stop: the sidecar gets TERM, ends the walk run and waits until the walk program switched the motors off.
+KillMode=mixed
+TimeoutStopSec=40
