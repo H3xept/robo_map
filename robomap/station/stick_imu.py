@@ -44,9 +44,10 @@ def aim_of(yaw_deg: float, pitch_deg: float, zero_yaw_deg: float) -> tuple[int, 
 
 
 def reading_of(message: dict) -> tuple[float, float, bool]:
-    """(yaw_deg, pitch_deg, zero) of the body of POST /api/stick. ValueError names the mistake."""
-    if set(message) - {"yaw_deg", "pitch_deg", "zero"} or not {"yaw_deg", "pitch_deg"} <= set(message):
-        raise ValueError('send {"yaw_deg": number, "pitch_deg": number, "zero": true or false}')
+    """(yaw_deg, pitch_deg, zero) of the body of POST /api/stick. ValueError names the mistake. The optional key
+    "command" asks for the outcome of a voice command (feedback.py)."""
+    if set(message) - {"yaw_deg", "pitch_deg", "zero", "command"} or not {"yaw_deg", "pitch_deg"} <= set(message):
+        raise ValueError('send {"yaw_deg": number, "pitch_deg": number, "zero": true or false, "command": number}')
     yaw, pitch, zero = message["yaw_deg"], message["pitch_deg"], message.get("zero", False)
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
            for value in (yaw, pitch)):

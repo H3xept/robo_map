@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import textwrap
@@ -8,6 +9,7 @@ from robomap.station import settings
 from robomap.station.agent_tools import Fleet
 from robomap.station.arm import Arm
 from robomap.station.chat import Chat
+from robomap.station.feedback import FIRST_S, IDLE_S
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
 from robomap.station.voice import NO_TOKEN, SpeechError, Transcriber, Voice
@@ -55,12 +57,12 @@ class VoiceTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.setUp()
                 heard = Voice(Heard(spoken), self.fleet, self.tell).command(b"audio")
-                self.assertEqual(heard, {"text": text, "stopped": True, "sent": True})
+                self.assertEqual(heard, {"text": text, "stopped": True, "sent": True, "command": 1})
                 self.assertEqual(self.told, [(f"Voice: {text}", "stopped")])
 
     def test_command_goes_to_the_agent_and_moves_no_robot(self):
         heard = Voice(Heard("Wave with the arm three times."), self.fleet, self.tell).command(b"audio")
-        self.assertEqual(heard, {"text": "Wave with the arm three times.", "stopped": False, "sent": True})
+        self.assertEqual(heard, {"text": "Wave with the arm three times.", "stopped": False, "sent": True, "command": 1})
         self.assertEqual(self.told, [("Voice: Wave with the arm three times.", "running")])
 
     def test_journal_shows_the_voice_command_the_stop_and_the_text_the_agent_did_not_get(self):
@@ -143,7 +145,7 @@ class SpeechServerTest(unittest.TestCase):
         told = []
         self.start(Voice(Heard("Where is everyone?"), Fleet(Tracker(), []), told.append))
         status, heard = call(self.port, "/api/speech", b"webm", {"Content-Type": "audio/webm;codecs=opus"})
-        self.assertEqual((status, heard), (200, {"text": "Where is everyone?", "stopped": False, "sent": True}))
+        self.assertEqual((status, heard), (200, {"text": "Where is everyone?", "stopped": False, "sent": True, "command": 1}))
         self.assertEqual(told, ["Voice: Where is everyone?"])
         self.assertTrue(call(self.port, "/api/state")[1]["voice"])
 
@@ -162,7 +164,7 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(told, [])
         right = {"Content-Type": "audio/wav", "Authorization": f"Bearer {self.TOKEN}"}
         status, heard = call(self.inbox, "/api/speech", b"wav", right)
-        self.assertEqual((status, heard), (200, {"text": "Wave with the arm.", "stopped": False, "sent": True}))
+        self.assertEqual((status, heard), (200, {"text": "Wave with the arm.", "stopped": False, "sent": True, "command": 1}))
         self.assertEqual(told, ["Voice: Wave with the arm."])
         self.assertEqual(call(self.inbox, "/api/speech", b"wav", {**right, "Content-Type": "text/plain"})[0], 415)
 
@@ -180,6 +182,112 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertIn("[voice]", answer["error"])
         self.assertFalse(call(self.port, "/api/state")[1]["voice"])
+
+
+class StickFeedbackTest(unittest.TestCase):
+    """The voice stick shows the outcome of its voice command: the tool calls of the agent, accepted or refused."""
+    TOKEN = "secret-token"
+    JSON = {"Content-Type": "application/json"}
+
+    def setUp(self):
+        self.now = 0.0
+        self.arm = Arm(settings.Arm(host="nobody@nowhere"))
+        self.arm.hear({"joints": []})                            # the arm program reported: the link is up
+        self.tracker = Tracker()
+        self.fleet = Fleet(self.tracker, [self.arm], monotonic=lambda: self.now)
+        self.port, self.inbox = free_port(), free_port()
+        voice = Voice(Heard("Wave with the arm."), self.fleet, lambda text: None)
+        self.servers = serve(self.tracker, self.fleet, Chat("http://127.0.0.1:9", None, self.fleet.journal), "live",
+                             self.port, ("127.0.0.1", self.inbox, self.TOKEN), voice)
+
+    def tearDown(self):
+        self.tracker.stop()
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+
+    def speak(self) -> int:
+        """The stick sends speech. Returns the number of the voice command."""
+        status, heard = call(self.inbox, "/api/speech", b"wav",
+                             {"Content-Type": "audio/wav", "Authorization": f"Bearer {self.TOKEN}"})
+        self.assertEqual((status, heard["sent"]), (200, True))
+        return heard["command"]
+
+    def agent(self, tool: str, **arguments) -> bool:
+        """One tool call of the agent over MCP. True when the station accepted it."""
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+        status, answer = call(self.port, "/mcp", json.dumps(message).encode(), self.JSON)
+        self.assertEqual(status, 200)
+        return not answer["result"]["isError"]
+
+    def stick(self, reading: dict) -> tuple[int, dict]:
+        return call(self.inbox, "/api/stick", json.dumps(reading).encode(),
+                    {**self.JSON, "Authorization": f"Bearer {self.TOKEN}"})
+
+    def outcome(self, command: int) -> dict:
+        """What the stick gets when it asks for the outcome of `command`, without the IMU mode."""
+        status, answer = self.stick({"yaw_deg": 0, "pitch_deg": 0, "command": command})
+        self.assertEqual((status, answer.pop("imu_mode")), (200, False))
+        return answer
+
+    def test_accepted_command_is_followed_to_the_end_of_its_task(self):
+        command = self.speak()
+        self.assertEqual(self.outcome(command), {"command": command, "outcome": "waiting",
+                                                 "outcome_text": "The agent has the text.", "outcome_final": False})
+        self.assertTrue(self.agent("get_state"))
+        self.assertTrue(self.agent("wave", robot="arm", times=2))
+        self.assertEqual(self.outcome(command), {"command": command, "outcome": "accepted",
+                                                 "outcome_text": "wave arm: running", "outcome_final": False})
+        self.fleet.hear(self.arm, {"motion": "done"})
+        self.assertFalse(self.outcome(command)["outcome_final"])     # the agent may still call another tool
+        self.now = FIRST_S + 1
+        self.assertEqual(self.outcome(command), {"command": command, "outcome": "done",
+                                                 "outcome_text": "wave arm: done", "outcome_final": True})
+
+    def test_refused_command_shows_the_reason(self):
+        command = self.speak()
+        self.assertTrue(self.agent("wave", robot="arm"))
+        self.assertFalse(self.agent("wave", robot="arm"))           # the arm is busy with the first wave
+        self.now = FIRST_S + 1
+        shown = self.outcome(command)
+        self.assertEqual((shown["outcome"], shown["outcome_final"]), ("refused", False))   # the first wave still runs
+        running, refused = shown["outcome_text"].split("\n")
+        self.assertEqual(running, "wave arm: running")
+        self.assertTrue(refused.startswith("wave arm: refused: arm is busy with task 1"), refused)
+        self.fleet.hear(self.arm, {"motion": "failed", "why": "a motor is hot"})
+        shown = self.outcome(command)
+        self.assertEqual((shown["outcome"], shown["outcome_final"]), ("refused", True))
+        self.assertEqual(shown["outcome_text"].split("\n")[0], "wave arm: failed: a motor is hot")
+
+    def test_without_a_command_tool_the_stick_shows_none(self):
+        command = self.speak()
+        self.assertTrue(self.agent("get_state"))
+        self.now = FIRST_S - 1
+        self.assertEqual(self.outcome(command)["outcome"], "waiting")
+        self.now = FIRST_S + IDLE_S
+        self.assertEqual(self.outcome(command), {
+            "command": command, "outcome": "none", "outcome_final": True,
+            "outcome_text": "The agent started no robot command. Its answer is in the chat."})
+
+    def test_tool_calls_after_the_window_or_a_chat_message_belong_to_no_voice_command(self):
+        late = self.speak()
+        self.now = FIRST_S + 1
+        self.assertTrue(self.agent("wave", robot="arm"))
+        self.assertEqual(self.outcome(late)["outcome"], "none")
+        self.fleet.hear(self.arm, {"motion": "done"})
+        chatted = self.speak()
+        self.assertEqual(call(self.port, "/api/chat", json.dumps({"text": "Wave."}).encode(), self.JSON)[0], 503)
+        self.assertTrue(self.agent("wave", robot="arm"))
+        self.assertEqual(self.outcome(chatted)["outcome"], "none")
+
+    def test_a_newer_voice_command_replaces_the_one_the_stick_waits_for(self):
+        first = self.speak()
+        second = self.speak()
+        self.assertEqual(self.outcome(first), {"command": second})
+        self.assertEqual(self.outcome(second)["outcome"], "waiting")
+        self.assertEqual(self.stick({"yaw_deg": 0, "pitch_deg": 0}), (200, {"imu_mode": False}))
+        for wrong in ("1", -1, True, 1.5):
+            self.assertEqual(self.stick({"yaw_deg": 0, "pitch_deg": 0, "command": wrong})[0], 400)
 
 
 if __name__ == "__main__":

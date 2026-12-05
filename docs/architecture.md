@@ -178,6 +178,13 @@ service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then a
 2. The station gives the text to the agent as `Voice: <text>`, through the wake hook of the Gateway
    (`/hooks/wake`). The agent reads it in its main session, the session of the web chat, as a chat message of
    the person. The agent answers in the chat.
+3. The station collects the outcome of the command for the voice stick (`station/feedback.py`). The wake hook
+   does not return the answer of the agent, so `Fleet.call` reports each tool call of the agent that starts while
+   the command listens: up to 30 s after the text and 15 s after the last tool call, until a new voice command or a
+   message of the dashboard chat. Each call other than `get_state` and `wait` is a step: accepted or refused with
+   the reason. A step that starts a task follows the task to done, failed, stopped or replaced. The answer of
+   `/api/speech` gives the number of the command, and the stick asks for its outcome in its posts to
+   `/api/stick` until the outcome is final.
 
 A spoken function takes the same way. A person says "draw x squared from minus two to two". The agent turns the
 words into the Python expression `x**2` and the range -2 to 2 (the rules are in `agent/AGENTS.md`), then calls
@@ -260,7 +267,8 @@ robomap/
                      acceptance, agent_tools, journal (the event log), chat (to the agent), arm, motion (records
                      the wave), motions/ (the recorded wave), shoulder, sim (the simulated robots), camera_robot,
                      gorino (the robot on two legs), onboard (the client of its Console),
-                     voice, server, ssh, board (installs the snapshot app), web/ (the two dashboard pages)
+                     voice, feedback (the outcome of a voice command for the stick), server, ssh, board (installs
+                     the snapshot app), web/ (the two dashboard pages)
   voice/             the speech service (Mac): transcriber.py (Parakeet)
   locator/           the locate service (Halo): service.py, localize.py, mount.py
   mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_splat, splat_clean, frames.sh

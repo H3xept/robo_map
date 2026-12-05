@@ -109,7 +109,8 @@ class Voice:
         self.tell = tell                    # tell(text) gives the agent one message; raises OSError. None: no Gateway
 
     def command(self, audio: bytes) -> dict:
-        """What the station heard and did. With "error", the agent did not get the text. Raises SpeechError."""
+        """What the station heard and did. With "error", the agent did not get the text. With "command", the agent got
+        it: the number of the voice command whose outcome the voice stick can ask for (feedback.py). Raises SpeechError."""
         text = " ".join(self.transcriber.transcribe(audio).split())
         if not text:
             return {"text": "", "stopped": False, "sent": False}
@@ -118,6 +119,7 @@ class Voice:
         if stopped:
             self.fleet.stop("all")
         heard, message, failure = {"text": text, "stopped": stopped}, f"Voice: {text}", NO_TOKEN
+        command = self.fleet.feedback.open()    # before the text goes out: the first tool call can come at once
         if self.tell is not None:
             try:
                 self.tell(message)
@@ -125,7 +127,8 @@ class Voice:
             except OSError as error:
                 failure = f"the OpenClaw Gateway did not take the text: {error}"
         if failure:
+            self.fleet.feedback.close()
             self.fleet.journal.add("wake", text=message, error=failure)
             return {**heard, "sent": False, "error": failure}
         self.fleet.journal.add("wake", text=message)
-        return {**heard, "sent": True}
+        return {**heard, "sent": True, "command": command}
