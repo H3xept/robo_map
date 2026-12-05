@@ -184,6 +184,7 @@ supplies one. The dashboard and agent use the same tools:
 | `gimbal` | `aim` with normalized integer pan/tilt -1000..1000 and a finite 0.1..10-second hold; `release`, `resume`, `nod`, `shake`, `scan` |
 | `prompt` | `start`, `finish`, `cancel` for the existing onboard-microphone dictation override |
 | `face_tracking` | `enabled: true` restores the behavioral loop; `enabled: false` returns to static forward idle; default false |
+| `imu_mode` | `enabled: true` lets the voice stick steer the gimbal; `enabled: false` ends it and releases the gimbal |
 
 For example, the agent calls `emotion` with `{"robot":"polybot","mode":"curious"}`. A gimbal aim is bounded:
 `{"robot":"polybot","action":"aim","pan":200,"tilt":0,"seconds":0.25}`. The dashboard's held controls refresh
@@ -201,6 +202,27 @@ only after explicit face-tracking enable. Disable face tracking when you want it
 robot's physical/operator safety controls for an emergency. The transport-inhibit marker
 `/etc/cerberus-motors-disabled` is never bypassed or cleared by this integration.
 
+### IMU mode: the voice stick steers the head
+
+In IMU mode, the [voice stick](#the-voice-stick-m5stack-sticks3) aims the Polybot head with its motion sensor.
+The stick needs the `[inbox]` token of `station.toml`; the station then logs `inbox for the IMU mode of the voice stick`.
+
+1. Press **IMU mode on** on the dashboard, or ask the agent. The agent calls `imu_mode` with
+   `{"robot":"polybot","enabled":true}`.
+2. Within 1 s, the stick shows the title "IMU mode" and "IMU" in its status line.
+3. Hold the stick upright, with the screen toward you. Turn it right or left, and the head pans. Tilt the
+   back of the stick up or down, and the head tilts. The direction of the stick at the first reading is the centre.
+4. Press the side button (B) to make the present direction the new centre.
+5. Turn IMU mode off: **IMU mode off**, `imu_mode` with `enabled: false`, gimbal release or resume,
+   face tracking disable, or STOP.
+
+A turn of 40° to one side aims at pan ±1000, and an elevation of 30° aims at tilt ∓1000. Each aim holds
+0.5 s. When the stick is silent for 0.3 s, the station sends no more aims, and the head returns to its selected
+mode after the hold. IMU mode stays on, and the next reading aims again. While IMU mode is on, the station refuses
+other gimbal commands, and an emotion or a prompt can get the answer busy. `imu_mode` in the robot state shows the
+stick (`live` or `silent`), the last accepted aim and the last problem. The stick drifts slowly about the vertical:
+press B to centre again.
+
 ### Verify without moving or recording
 
 ```sh
@@ -209,7 +231,7 @@ curl --fail http://127.0.0.1:8780/api/state
 ```
 
 The configured robot should report `link: "ok"` and `state_live: true`; without a localization camera its
-`pose` remains null. MCP `tools/list` exposes `emotion`, `gimbal`, `prompt` and `face_tracking`. Opening, refreshing or leaving an
+`pose` remains null. MCP `tools/list` exposes `emotion`, `gimbal`, `prompt`, `face_tracking` and `imu_mode`. Opening, refreshing or leaving an
 untouched control panel must send no `/api/command` requests. A supervised `gimbal` request with
 `action: "release"` checks real tracker acknowledgment without sending ARM/AIM or starting dictation.
 Physical aiming, emotions and microphone capture require separate operator-supervised acceptance; software
@@ -423,6 +445,10 @@ A recording is at most 30 s; at 30 s the stick sends what it has. A press shorte
 stick logs the level of each recording (`peak`, `rms`, `clipped`) on its USB serial port: `clipped` above 0 means
 that the person spoke too close or too loud.
 
+The stick also steers the Polybot head in [IMU mode](#imu-mode-the-voice-stick-steers-the-head). For this, it
+posts its orientation to `POST /api/stick` on the inbox: once per second while IMU mode is off, and 10 times per
+second while it is on. `--show` prints `imu=on|off` and the turn and elevation of the stick.
+
 ## Record and play back
 
 ```
@@ -515,5 +541,6 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | The stick shows "Wrong token" | The token on the stick is not the `[inbox]` token | Run `stick_setup.py --ssid ...` again. |
 | The stick shows "Voice off" | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
 | The status line of the stick says `no <WiFi name>` | The stick does not see the network | The stick joins 2.4 GHz networks only. |
+| The stick does not show "IMU mode" after IMU mode on | The station has no `[inbox]` token, or the stick runs older firmware | Add the token, start the station again, and flash the stick. |
 | "the speech service did not start" | `uv` or `ffmpeg` is missing, or the model download failed | Read the `[voice]` lines of the station log. |
 | `/venue3d` says that the files are missing | `data/venue3d/` does not exist | See "The 3D view". |

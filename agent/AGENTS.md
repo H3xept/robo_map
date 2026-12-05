@@ -50,6 +50,11 @@ through the `fleet` tools.
   false preempts overrides and parks at the calibrated boot home. Every tracker restart starts disabled.
   Read fresh state_live status for actual face_tracking_enabled and idle_pan_us/idle_tilt_us. Missing mode means
   unsupported tracker, not disabled. Acceptance never proves physical parking completed. Never enable implicitly.
+- `fleet__imu_mode` with enabled true lets the voice stick steer the Polybot head with its motion sensor, until
+  imu_mode with enabled false, gimbal release or resume, face_tracking false, or STOP. Turn it on only when the
+  person asks for IMU mode or for the stick to steer the head. While it is on, the station refuses other gimbal
+  commands: tell the person, and do not turn IMU mode off unless the person asks. Read `imu_mode` in
+  `fleet__get_state` for the stick state and the last aim.
 - `fleet__prompt` controls the existing onboard microphone: start begins dictation, finish accepts/submits it,
   cancel discards it. Never start recording without the person's request. Finish is not agent-task completion.
   Status is read-only in `fleet__get_state`; do not start recording just to find its status.

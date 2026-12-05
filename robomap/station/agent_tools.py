@@ -15,13 +15,14 @@ import time
 import urllib.request
 from dataclasses import dataclass
 
-from robomap.station import sim
+from robomap.station import sim, stick_imu
 from robomap.station.arm import MAX_WAVES, Arm
 from robomap.station.graph import FUNCTIONS
 from robomap.station.journal import Journal
 from robomap.station.tracker import Tracker
 
 TICK_S = 0.1
+IMU_TICK_S = 0.02            # the IMU mode loop looks for a new stick reading this often
 MAX_WAIT_S = 45
 STOP_PRESSED = ("A person pressed STOP on the dashboard. No new station control may start until that person "
                 "presses Release STOP. Polybot returns to its selected tracking mode; this is not emergency motor-off. "
@@ -29,6 +30,8 @@ STOP_PRESSED = ("A person pressed STOP on the dashboard. No new station control 
 EMOTIONS = ("curious", "delighted", "surprised", "love", "sleepy", "angry", "sad", "excited")
 GIMBAL_ACTIONS = ("aim", "release", "resume", "nod", "shake", "scan")
 PROMPT_ACTIONS = ("start", "finish", "cancel")
+IMU_ON = ("IMU mode steers the gimbal of {robot}: the voice stick aims it. Turn IMU mode off first (imu_mode with "
+          "enabled false, gimbal release or resume, or STOP).")
 
 
 class Refused(Exception):
@@ -74,6 +77,7 @@ class Fleet:
         self.monotonic = monotonic                # the clock of the simulated robots, in seconds
         self.floor: sim.Floor | None = None       # the free floor of the simulated robots, built at the first one
         self.rng = random.Random()
+        self.stick = stick_imu.StickImu(monotonic)    # IMU mode: the voice stick steers the gimbal of one Polybot
 
     # ---- the tools of the agent --------------------------------------------------------------------------------
 
@@ -147,6 +151,17 @@ class Fleet:
                             "allowed during STOP. Starts disabled after every tracker restart. Release/resume/STOP "
                             "never enable it. Requires an upgraded tracker. Returns actual tracker acceptance, not "
                             "physical parking completion; read fresh get_state for actual mode and idle pulse targets.",
+             "inputSchema": {"type": "object", "required": ["robot", "enabled"], "additionalProperties": False,
+                             "properties": {"robot": robot, "enabled": {"type": "boolean"}}}},
+            {"name": "imu_mode",
+             "description": "Turn IMU mode of a robot that lists imu_mode in can on or off. While it is on, the "
+                            "voice stick (StickS3) steers the gimbal with its motion sensor: the head turns and "
+                            "tilts as the stick turns and tilts, from the direction of the stick when IMU mode "
+                            "starts. It stays on until imu_mode with enabled false, gimbal release or resume, "
+                            "face_tracking false or STOP. While it is on, other gimbal commands are refused, and "
+                            "the tracker may answer busy to emotions and prompts. A silent stick aims nothing: "
+                            "the head returns to its selected mode until the stick sends again. Off is allowed "
+                            "during STOP. Read get_state for imu_mode: the stick (live or silent) and the last aim.",
              "inputSchema": {"type": "object", "required": ["robot", "enabled"], "additionalProperties": False,
                              "properties": {"robot": robot, "enabled": {"type": "boolean"}}}}
         ])
@@ -301,16 +316,47 @@ class Fleet:
             raise Refused("enabled must be true or false")
         return self.polybot_command(robot, "face_tracking", enabled=enabled)
 
+    def imu_mode(self, robot: str, enabled: bool) -> dict:
+        if type(enabled) is not bool:
+            raise Refused("enabled must be true or false")
+        with self.changed:
+            target = self.polybot(robot, "imu_mode")
+            if enabled:
+                if self.stop_pressed:
+                    raise Refused(STOP_PRESSED)
+                if target.link() != "ok":
+                    raise Refused(f"the station has no link to {robot} now: {target.problem or 'unavailable'}")
+                if target.problem:
+                    raise Refused(target.problem)
+                if self.stick.robot not in (None, robot):
+                    raise Refused(f"IMU mode steers {self.stick.robot}; turn it off there first")
+                if self.stick.robot is None:
+                    self.stick.start(robot)
+                    self.journal.add("command", robot=robot, command="imu_mode", detail="on")
+                return {"imu_mode": True, **self.stick.describe(robot),
+                        "meaning": "The station aims the gimbal from each new reading of the voice stick. The "
+                                   "direction of the stick at its first reading is the centre."}
+            if not self.end_imu(robot, "imu_mode off"):
+                return {"imu_mode": False, "meaning": "IMU mode was off already; no command sent."}
+        # A fresh safe release ends the last aim now, not when its hold runs out.
+        try:
+            release = self.polybot_command(robot, "gimbal", action="release")
+        except Refused as refusal:
+            return {"imu_mode": False, "release": {"error": str(refusal)},
+                    "meaning": f"IMU mode is off. The last aim ends by itself within {stick_imu.HOLD_S} s."}
+        return {"imu_mode": False, "release": release}
+
     def polybot_command(self, robot: str, kind: str, **arguments) -> dict:
         safe = ((kind == "gimbal" and arguments["action"] in ("release", "resume"))
                 or (kind == "prompt" and arguments["action"] == "cancel")
                 or (kind == "face_tracking" and arguments["enabled"] is False))
         with self.changed:
-            if not isinstance(robot, str):
-                raise Refused("robot must be an exact robot name")
-            target = self.robot(robot)
-            if target.kind != "polybot" or kind not in target.can:
-                raise Refused(f"{robot} cannot do {kind}")
+            target = self.polybot(robot, kind)
+            if self.stick.robot == robot:
+                if safe and kind != "prompt":
+                    self.end_imu(robot, "face_tracking off" if kind == "face_tracking" else f"gimbal {arguments['action']}")
+                elif kind == "gimbal":
+                    raise Refused(IMU_ON.format(robot=robot))
             if self.stop_pressed and not safe:
                 raise Refused(STOP_PRESSED)
             if target.link() != "ok":
@@ -396,6 +442,42 @@ class Fleet:
             self.tracker.drop(name)
             self.journal.add("sim", action="remove", robot=name)
 
+    # ---- IMU mode: the voice stick steers the gimbal of a Polybot (stick_imu.py) -------------------------------
+
+    def stick_reading(self, message: dict) -> dict:
+        """Take one reading of the voice stick (POST /api/stick). Returns the answer for the stick. ValueError
+        names a wrong message."""
+        yaw, pitch, zero = stick_imu.reading_of(message)
+        with self.changed:
+            return self.stick.read(yaw, pitch, zero)
+
+    def imu_tick(self) -> None:
+        """Send one gimbal aim from the newest stick reading, when IMU mode is on and an aim is due."""
+        with self.changed:
+            due = self.stick.due()
+            if due is None:
+                return
+            session, name, pan, tilt = due
+            target = self.robots[name]
+            if target.link() != "ok" or target.problem:   # as polybot_command: no automatic retry over a problem
+                self.stick.aimed(session, None, target.problem or f"the station has no link to {name} now")
+                return
+            epoch = target.command_epoch
+        # As in polybot_command: STOP or a safe exit after this point changes the epoch, and the SDK refuses the aim.
+        try:
+            target.command("gimbal", expected_epoch=epoch, action="aim", pan=pan, tilt=tilt, seconds=stick_imu.HOLD_S)
+        except (OSError, ValueError) as refusal:
+            with self.changed:
+                self.stick.aimed(session, None, str(refusal) or "aim refused")
+            return
+        with self.changed:
+            self.stick.aimed(session, (pan, tilt))
+
+    def run_imu(self) -> None:
+        while True:
+            time.sleep(IMU_TICK_S)
+            self.imu_tick()
+
     # ---- inside: call these with self.changed held -------------------------------------------------------------
 
     def ready(self, robot: str, kind: str):
@@ -417,6 +499,22 @@ class Fleet:
                 raise Refused(f"{name} is a person with a camera. The station cannot command a person.")
             raise Refused(f"unknown robot {name!r}. Robots: {', '.join(self.robots) or 'none'}")
         return self.robots[name]
+
+    def polybot(self, robot: str, kind: str):
+        """The Polybot `robot`, when it lists `kind` in can. Raises Refused."""
+        if not isinstance(robot, str):
+            raise Refused("robot must be an exact robot name")
+        target = self.robot(robot)
+        if target.kind != "polybot" or kind not in target.can:
+            raise Refused(f"{robot} cannot do {kind}")
+        return target
+
+    def end_imu(self, robot: str, why: str) -> bool:
+        """Turn IMU mode of `robot` off. True when it was on."""
+        ended = self.stick.stop(robot)
+        if ended:
+            self.journal.add("command", robot=robot, command="imu_mode", detail=f"off: {why}")
+        return ended
 
     def floor_now(self) -> sim.Floor:
         if self.tracker.venue is None:
@@ -481,6 +579,7 @@ class Fleet:
 
     def halt(self, robot: str, detail: str) -> None:
         """Send stop to a robot. The journal shows it only for a robot that takes commands: a read-only robot gets nothing."""
+        self.end_imu(robot, "stop")
         self.robots[robot].halt()
         if self.robots[robot].can:
             self.journal.add("command", robot=robot, command="stop", detail=detail)
@@ -492,6 +591,8 @@ class Fleet:
                  **robot.describe(), "pose": position and pose_of(position), "task": task and task.public()}
         if position:
             shown["nearest_place"] = near(places, position)
+        if "imu_mode" in robot.can:
+            shown["imu_mode"] = self.stick.describe(robot.name)
         return shown
 
     def tick(self) -> None:

@@ -1,0 +1,119 @@
+"""IMU mode: the voice stick (M5Stack StickS3) steers the Polybot gimbal with its motion sensor (IMU).
+
+A command turns IMU mode on for one Polybot: the tool imu_mode of the agent or the dashboard (agent_tools.py). From
+then on, the fleet turns each new reading of the stick into a gimbal aim, until a command turns IMU mode off. These
+commands turn it off: imu_mode with enabled false, STOP (the button, the stop tool or a stop word), gimbal release
+or resume, and face_tracking with enabled false.
+
+The stick (devices/stick_voice) posts its orientation to the inbox of the station, POST /api/stick, 10 times per
+second while IMU mode is on and once per second while it is off. The answer tells the stick whether IMU mode is on.
+  yaw_deg    the turn of the stick about the vertical since it started, counter-clockwise seen from above
+  pitch_deg  the elevation of the back of the stick: 0 when the stick stands upright, positive when the back
+             of the stick points up
+  zero       true once after the stick starts and after each press of its side button (B): this reading is the
+             new centre
+The first reading after IMU mode turns on is the centre too. The aim is the turn and the elevation away from the
+centre: the direction of the stick is the direction of the head.
+
+Each aim is a gimbal aim that holds for HOLD_S. A stick that goes silent for FRESH_S aims nothing more, so the
+last aim ends and Polybot returns to its selected tracking mode. IMU mode stays on: the next reading aims again.
+"""
+import math
+
+# Pan + is right and tilt + is down, as on the gimbal pad of the dashboard. A turn of the stick to the right by
+# PAN_FULL_DEG aims at pan 1000; the back of the stick up by TILT_FULL_DEG aims at tilt -1000.
+PAN_FULL_DEG = 40.0
+TILT_FULL_DEG = 30.0
+AIM_S = 0.1                 # one aim per this time
+HOLD_S = 0.5                # each aim holds this long: the dead-man of the Polybot helper (devices/polybot_sidecar.py)
+FRESH_S = 0.3               # an older reading of the stick aims nothing
+RETRY_S = 0.2               # after a refused or unknown aim, the next aim waits this long
+MAX_YAW_DEG = 1e6
+
+
+def aim_of(yaw_deg: float, pitch_deg: float, zero: tuple[float, float]) -> tuple[int, int]:
+    """The normalized gimbal aim (pan, tilt), each -1000 to 1000, of a stick reading relative to the centre."""
+    pan = -(yaw_deg - zero[0]) / PAN_FULL_DEG * 1000      # yaw is counter-clockwise: a turn to the right is negative
+    tilt = -(pitch_deg - zero[1]) / TILT_FULL_DEG * 1000
+    return tuple(max(-1000, min(1000, round(value))) for value in (pan, tilt))
+
+
+def reading_of(message: dict) -> tuple[float, float, bool]:
+    """(yaw_deg, pitch_deg, zero) of the body of POST /api/stick. ValueError names the mistake."""
+    if set(message) - {"yaw_deg", "pitch_deg", "zero"} or not {"yaw_deg", "pitch_deg"} <= set(message):
+        raise ValueError('send {"yaw_deg": number, "pitch_deg": number, "zero": true or false}')
+    yaw, pitch, zero = message["yaw_deg"], message["pitch_deg"], message.get("zero", False)
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+           for value in (yaw, pitch)):
+        raise ValueError("yaw_deg and pitch_deg must be finite numbers")
+    if abs(yaw) > MAX_YAW_DEG or not -90 <= pitch <= 90:
+        raise ValueError(f"yaw_deg must be -{MAX_YAW_DEG:g} to {MAX_YAW_DEG:g}, and pitch_deg -90 to 90")
+    if type(zero) is not bool:
+        raise ValueError("zero must be true or false")
+    return float(yaw), float(pitch), zero
+
+
+class StickImu:
+    """The robot that the stick steers, the newest reading of the stick and the centre. The fleet holds its lock
+    around every call."""
+
+    def __init__(self, clock):
+        self.clock = clock                  # seconds
+        self.robot: str | None = None       # the Polybot in IMU mode; None: IMU mode is off
+        self.reading: tuple[float, float, float] | None = None     # (time, yaw_deg, pitch_deg), the newest
+        self.zero: tuple[float, float] | None = None                # (yaw_deg, pitch_deg) of pan 0, tilt 0
+        self.aim: tuple[int, int] | None = None                     # the last aim that the tracker accepted
+        self.problem = ""                   # why the last aim failed; empty after an accepted aim
+        self.next_at = -math.inf            # the time of the next aim
+        self.session = 0                    # counts each start and stop: the outcome of an older aim is stale
+
+    def start(self, robot: str) -> None:
+        self.robot, self.zero, self.aim, self.problem, self.next_at = robot, None, None, "", -math.inf
+        self.session += 1
+
+    def stop(self, robot: str) -> bool:
+        """Turn IMU mode off when it steers `robot`. True when it was on."""
+        if robot != self.robot:
+            return False
+        self.robot = None
+        self.session += 1
+        return True
+
+    def read(self, yaw_deg: float, pitch_deg: float, zero: bool) -> dict:
+        """Take one reading of the stick. Returns the answer for the stick."""
+        self.reading = (self.clock(), yaw_deg, pitch_deg)
+        if self.robot is None:
+            return {"imu_mode": False}
+        if zero or self.zero is None:
+            self.zero = (yaw_deg, pitch_deg)
+        pan, tilt = aim_of(yaw_deg, pitch_deg, self.zero)
+        return {"imu_mode": True, "robot": self.robot, "pan": pan, "tilt": tilt}
+
+    def due(self) -> tuple[int, str, int, int] | None:
+        """(session, robot, pan, tilt) of the aim to send now, or None: IMU mode is off, the reading is old, or
+        it is too early."""
+        now = self.clock()
+        if self.robot is None or self.reading is None or self.zero is None or now < self.next_at:
+            return None
+        taken, yaw, pitch = self.reading
+        if now - taken > FRESH_S:
+            return None
+        self.next_at = now + AIM_S
+        return (self.session, self.robot, *aim_of(yaw, pitch, self.zero))
+
+    def aimed(self, session: int, aim: tuple[int, int] | None, problem: str = "") -> None:
+        """The outcome of an aim of `due`: accepted (aim), or refused or unknown (problem)."""
+        if session != self.session:
+            return
+        self.aim, self.problem = aim, problem
+        if problem:
+            self.next_at = self.clock() + RETRY_S
+
+    def describe(self, robot: str) -> dict | None:
+        """The IMU mode of `robot` for the state: None when it is off."""
+        if self.robot != robot:
+            return None
+        age = None if self.reading is None else round(self.clock() - self.reading[0], 2)
+        return {"stick": "live" if age is not None and age <= FRESH_S else "silent", "stick_age_s": age,
+                "aim": None if self.aim is None else {"pan": self.aim[0], "tilt": self.aim[1]},
+                "problem": self.problem or None}

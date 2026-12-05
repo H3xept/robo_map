@@ -24,7 +24,7 @@ HELPER = '/usr/local/libexec/robomap-polybot-control.py'
 
 class Polybot:
     kind = 'polybot'
-    can = ['emotion', 'gimbal', 'prompt', 'face_tracking']
+    can = ['emotion', 'gimbal', 'prompt', 'face_tracking', 'imu_mode']
 
     def __init__(self, config):
         self.name, self.host = config.name, config.host
