@@ -28,8 +28,6 @@ class FakeConsole:
         self.instance, self.backend = "one", "Board runtime"
         self.forward, self.yaw = [-0.1, 0.25], [-0.5, 0.5]      # the range of the speed of the robot: m/s and rad/s
         self.x, self.y, self.heading = 2.0, 1.0, 0.0            # the robot on the floor: metres and degrees
-        self.drift = 0                                          # the walk policy turns this much by itself: mrad/s
-        self.steps = None                                       # the speed steps that the robot names: m/s, rad/s
         self.posts: list[str] = []
         self.speeds: list[tuple[int, int]] = []                 # every speed that the robot took
         self.drop: set[str] = set()
@@ -88,8 +86,6 @@ class FakeConsole:
     def advance(self, seconds: float):
         with self.lock:
             forward, yaw = self.adopted or (0, 0)
-        if (forward, yaw) != (0, 0):
-            yaw += self.drift
         self.heading += math.degrees(yaw / 1000) * seconds
         self.x += forward / 1000 * math.cos(math.radians(self.heading)) * seconds
         self.y += forward / 1000 * math.sin(math.radians(self.heading)) * seconds
@@ -171,11 +167,10 @@ class FakeConsole:
                 self.settled = self.settle_reads <= 0
             adoption = self.adopted and {"commanded_velocity": {
                 "forward_m_per_s": self.adopted[0] / 1000, "lateral_m_per_s": 0.0, "yaw_rad_per_s": self.adopted[1] / 1000}}
-            control = {"forward_m_per_s": self.forward, "lateral_m_per_s": [0.0, 0.0], "yaw_rad_per_s": self.yaw}
-            if self.steps:
-                control["forward_step_m_per_s"], control["yaw_step_rad_per_s"] = self.steps
             walk = self.phase and {"grant": "7", "device_generation": "3", "mode": "bipedal_walk", "phase": self.phase,
-                                   "last_adoption": adoption, "walk_control": control}
+                                   "last_adoption": adoption,
+                                   "walk_control": {"forward_m_per_s": self.forward, "lateral_m_per_s": [0.0, 0.0],
+                                                    "yaw_rad_per_s": self.yaw}}
             return 200, {"task_id": self.task, "executions": [{"locomotion": walk}], "settled": self.settled}, {}
         return 404, {"detail": "not here"}, {}
 
@@ -422,91 +417,6 @@ class GorinoTest(Station):
         self.assertTrue(self.spin(5, lambda: self.robot.state == "off"))
         self.assertTrue(self.fake.settled)
 
-    def test_straight_walk_holds_its_heading_against_the_drift_of_the_walk_policy(self):
-        self.stand()
-        self.fake.drift = 60                                     # 3.4 degrees per second: 34 degrees in 10 s without the station
-        start = (self.fake.x, self.fake.y)
-        answer = self.fleet.walk_straight("gorino", metres=2)
-        self.assertEqual((answer["seconds"], answer["forward_m_s"]), (12, 0.2))
-        self.assertTrue(self.spin(answer["seconds"], lambda: self.task(answer["task"])["state"] != "running"))
-        self.assertEqual(self.task(answer["task"])["state"], "done")
-        self.assertAlmostEqual(self.fake.x - start[0], 2.0, delta=0.15)
-        self.assertLess(abs(self.fake.y - start[1]), 0.15)
-        self.assertLess(abs(self.fake.heading), 5)
-        self.spin(1)
-        self.assertEqual((self.fake.speeds[-1], self.card()["run"]), ((0, 0), "standing"))
-
-    def test_straight_walk_without_a_position_walks_on_without_the_correction(self):
-        self.stand()
-        self.sees = False
-        self.fake.drift = 60
-        answer = self.fleet.walk_straight("gorino", metres=-0.5)       # back: the robot takes 0.1 m/s back at most
-        self.assertEqual(answer["forward_m_s"], -0.1)
-        self.assertTrue(self.spin(answer["seconds"], lambda: self.task(answer["task"])["state"] != "running"))
-        self.assertEqual(self.task(answer["task"])["state"], "done")
-        self.assertEqual(self.fake.speeds, [(-100, 0), (0, 0)])
-
-    def test_circle_on_the_speed_steps_of_m3_closes_against_the_drift(self):
-        self.fake.steps = (0.1, 0.1)                             # the steps of the walk program m3 behind the sidecar
-        self.fake.drift = -40                                    # the robot turns less than it should
-        self.stand()
-        start = (self.fake.x, self.fake.y)
-        answer = self.fleet.walk_circle("gorino", radius_m=1)
-        self.assertEqual((answer["radius_m"], answer["forward_m_s"], answer["turn_deg_s"]), (1.0, 0.2, 11.5))
-        self.assertTrue(self.spin(answer["seconds"], lambda: self.task(answer["task"])["state"] != "running"))
-        self.assertEqual(self.task(answer["task"])["state"], "done")
-        self.assertAlmostEqual(self.fake.heading, 360, delta=10)      # one turn step of m3 is 5.7 degrees per second
-        self.assertLess(math.dist((self.fake.x, self.fake.y), start), 0.3)
-        self.assertTrue(all(speed[0] in (0, 200) and speed[1] % 100 == 0 for speed in self.fake.speeds))
-
-    def test_circle_turns_right_and_refuses_a_walk_that_is_too_long(self):
-        self.stand()
-        answer = self.fleet.walk_circle("gorino", radius_m=0.5, direction="right", laps=0.5)
-        self.assertEqual((answer["radius_m"], answer["turn_deg_s"]), (0.5, -20.0))
-        self.assertTrue(self.spin(answer["seconds"], lambda: self.task(answer["task"])["state"] != "running"))
-        self.assertAlmostEqual(self.fake.heading, -180, delta=5)
-        for arguments, expected in (({"radius_m": 3, "laps": 3}, "longest is 180 s"),
-                                    ({"radius_m": 0.2}, "radius_m must be from 0.3 to 3"),
-                                    ({"radius_m": 1, "direction": "up"}, "left or right")):
-            with self.subTest(arguments=arguments), self.assertRaisesRegex(Refused, expected):
-                self.fleet.walk_circle("gorino", **arguments)
-        with self.assertRaisesRegex(Refused, "metres must be from 0.1 to 10"):
-            self.fleet.walk_straight("gorino", metres=0.05)
-
-    def test_walk_by_hand_lasts_while_the_dashboard_renews_it(self):
-        self.stand()
-        for _ in range(7):                                       # a held W key: the page renews it every 0.2 s or so
-            self.fleet.drive("gorino", forward=1, turn=0)
-            self.spin(0.3)
-        renewed = self.clock.now - 0.3
-        self.assertEqual((len(self.fleet.tasks), self.task(1)["state"], self.card()["run"]), (1, "running", "walking"))
-        self.assertTrue(self.spin(2, lambda: self.task(1)["state"] != "running"))   # the page stopped renewing
-        self.assertEqual(self.task(1)["state"], "done")
-        self.assertAlmostEqual(self.clock.now - renewed, gorino.HAND_LEASE_S, delta=0.15)
-        self.spin(0.5)
-        self.assertEqual((self.fake.speeds, self.card()["run"]), ([(200, 0), (0, 0)], "standing"))
-
-    def test_release_of_the_keys_makes_the_robot_stand_at_once(self):
-        self.stand()
-        self.fleet.drive("gorino", forward=0, turn=-1)
-        self.assertTrue(self.spin(1, lambda: self.fake.adopted == (0, -349)))
-        self.fleet.drive("gorino", forward=0, turn=0)
-        self.assertEqual(self.task(1)["state"], "done")
-        self.spin(0.2)
-        self.assertEqual(self.fake.speeds, [(0, -349), (0, 0)])
-        for forward, turn in ((2, 0), (True, 0), (0.5, 0)):
-            with self.subTest(forward=forward), self.assertRaisesRegex(Refused, "each be -1, 0 or 1"):
-                self.fleet.drive("gorino", forward=forward, turn=turn)
-        self.fleet.press_stop()
-        with self.assertRaisesRegex(Refused, STOP_PRESSED):
-            self.fleet.drive("gorino", forward=1, turn=0)
-        self.fleet.drive("gorino", forward=0, turn=0)             # a release after STOP is no mistake
-        self.fleet.walk_run("gorino", "end")
-        self.assertTrue(self.spin(5, lambda: self.robot.state == "off"))
-        self.fleet.drive("gorino", forward=0, turn=0)             # nor after the end of the walk run
-        with self.assertRaisesRegex(Refused, "not in a walk run"):
-            self.fleet.drive("gorino", forward=1, turn=0)
-
 
 class OpenRoomTest(Station):
     VENUE = {**ROOM, "walls": [[0, 0, 10, 0], [10, 0, 10, 6], [10, 6, 0, 6], [0, 6, 0, 0], [5, 0, 5, 4]]}    # a gap of 2 m
@@ -613,14 +523,6 @@ class SteerTest(unittest.TestCase):
         self.assertEqual(path, [(3.0, 0.0)])
         self.assertEqual(gorino.steer((2.9, 0.0, 0.0), path, 0.2, 0.35), (0.0, 0.0))
         self.assertEqual(path, [])
-
-    def test_circle_speed_takes_the_nearest_radius_and_then_the_fastest_speed(self):
-        m3 = onboard.Live("m3_walk", "1", "1", (-400, 400), (-1000, 1000), None, (100, 100))
-        self.assertEqual(gorino.circle_speed(m3, 1.0, 0.2, 0.349), (200, 200))      # 0.1 / 0.1 is 1 m too, but slower
-        self.assertEqual(gorino.circle_speed(m3, 0.4, 0.2, 0.349), (100, 300))      # 0.33 m: the nearest
-        self.assertEqual(gorino.circle_speed(m3, 3.0, 0.2, -0.349), (200, -100))    # 2 m: the largest it can
-        console = onboard.Live("bipedal_walk", "7", "3", (-100, 250), (-500, 500), None)
-        self.assertEqual(gorino.circle_speed(console, 0.3, 0.2, 0.349), (105, 349))  # the turn limit sets the speed
 
 
 class SettingsTest(unittest.TestCase):

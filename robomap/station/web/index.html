@@ -125,17 +125,11 @@ details li + li{margin-top:4px}
 .tool-btn{background:none;border:1px solid var(--enamel-line);border-radius:5px;padding:6px 9px 5px;font:12px/1 var(--mono);color:var(--paint);white-space:nowrap}
 .tool-btn:hover:not(:disabled){border-color:var(--tape);color:var(--tape)}
 .tool-btn:disabled{opacity:.4;cursor:default}
-.tool-btn[aria-pressed=true],.tool-btn[aria-pressed=true]:hover{background:var(--tape);border-color:var(--tape);color:var(--floor-ink)}
+.tool-btn[aria-pressed=true]{background:var(--tape);border-color:var(--tape);color:var(--floor-ink)}
 .tool-btn.danger:hover:not(:disabled){border-color:var(--lamp-lost);color:#FFB4AC}
 .panel h2 .tool-btn{margin-left:auto;letter-spacing:0;text-transform:none;align-self:center}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
 .acts .danger{margin-left:auto}
-.drive{flex-basis:100%;display:flex;align-items:center;gap:10px;margin-top:4px}
-.drive-pad{display:grid;grid-template-columns:repeat(3,34px);gap:4px}
-.drive-pad .tool-btn{padding:7px 0 6px;text-align:center;touch-action:none;user-select:none}
-.drive-pad .up{grid-column:2}
-.drive-pad .left{grid-column:1}
-.drive-hint{font-size:12px;color:var(--paint);opacity:.7;line-height:1.35;margin:6px 0 0}
 .polybot-controls{display:flex;flex-direction:column;gap:7px}
 .polybot-controls label{display:flex;align-items:center;gap:8px;font-size:13px}
 .polybot-controls select{min-width:0;background:var(--enamel);color:var(--paint);border:1px solid var(--enamel-line);border-radius:4px;padding:4px;font:inherit}
@@ -1247,120 +1241,6 @@ async function simPost(path, body, verb) {
   }
 }
 
-// Walk by hand: hold W, A, S or D (with "Drive with keys" on), or hold a button of the pad. The page sends the
-// keys every DRIVE_REFRESH_MS; the station holds each for 0.6 s (gorino.HAND_LEASE_S), so a closed page, a lost
-// network or a stuck page stops the robot. Letting go of all keys makes the robot stand at once.
-const DRIVE_REFRESH_MS = 200;
-const DRIVE_KEYS = {w: [1, 0], s: [-1, 0], a: [0, 1], d: [0, -1]};   // [forward, turn]; turn 1 is to the left
-const drive = {robot: null, keys: false, pad: null, held: new Set(), moving: false, busy: false, again: false, timer: 0};
-
-function driveSpeed() {
-  let forward = 0, turn = 0;
-  for (const key of drive.held) { forward += DRIVE_KEYS[key][0]; turn += DRIVE_KEYS[key][1]; }
-  return [Math.sign(forward), Math.sign(turn)];
-}
-async function driveSend() {
-  clearTimeout(drive.timer);
-  if (drive.busy) { drive.again = true; return; }          // one request at a time: a late renewal never overtakes a release
-  const [forward, turn] = driveSpeed(), moving = Boolean(forward || turn), robot = drive.robot;
-  if (!robot || (!moving && !drive.moving)) return;
-  drive.busy = true;
-  try {
-    const response = await fetch('/api/gorino/drive', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                                       body: JSON.stringify({robot, forward, turn})});
-    const answer = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(answer.error || `the station answered ${response.status}`);
-    drive.moving = moving;
-    alertSet('drive', '');
-  } catch (error) {
-    drive.moving = false;
-    drive.held.clear();
-    alertSet('drive', `${robot} did not walk by hand: ${error.message}.`);
-  } finally {
-    drive.busy = false;
-  }
-  driveShow();
-  if (drive.again) { drive.again = false; driveSend(); }
-  else if (drive.moving) drive.timer = setTimeout(driveSend, DRIVE_REFRESH_MS);
-}
-function drivePress(robot, key) {
-  if (drive.robot !== robot) { driveRelease(); drive.robot = robot; }
-  if (drive.held.has(key)) return;
-  drive.held.add(key);
-  driveShow();
-  driveSend();
-}
-function driveLift(key) {
-  if (drive.held.delete(key)) { driveShow(); driveSend(); }
-}
-function driveRelease() {
-  drive.pad = null;
-  if (!drive.held.size) return;
-  drive.held.clear();
-  driveShow();
-  driveSend();
-}
-function driveShow() {
-  for (const robot of movers) {
-    const acts = moverActs.get(robot.robot);
-    if (!acts || !acts.drive) continue;
-    acts.keys.setAttribute('aria-pressed', String(drive.keys && drive.robot === robot.robot));
-    for (const [key, node] of Object.entries(acts.pad)) {
-      node.setAttribute('aria-pressed', String(drive.robot === robot.robot && drive.held.has(key)));
-    }
-  }
-}
-const keyOf = event => event.key.length === 1 ? event.key.toLowerCase() : '';
-addEventListener('keydown', event => {
-  const key = keyOf(event);
-  if (!drive.keys || !(key in DRIVE_KEYS) || event.ctrlKey || event.metaKey || event.altKey
-      || event.target.closest('input, select, textarea')) return;
-  event.preventDefault();
-  if (!event.repeat) drivePress(drive.robot, key);
-});
-addEventListener('keyup', event => { if (keyOf(event) in DRIVE_KEYS) driveLift(keyOf(event)); });
-// The pad buttons do not use pointer capture: the card moves its buttons at each poll, and that ends a capture.
-for (const type of ['pointerup', 'pointercancel']) {
-  addEventListener(type, () => { const key = drive.pad; drive.pad = null; if (key) driveLift(key); });
-}
-addEventListener('blur', driveRelease);
-addEventListener('pagehide', driveRelease);
-document.addEventListener('visibilitychange', () => { if (document.hidden) driveRelease(); });
-
-function drivePanel(name, acts) {
-  const box = element('div', 'drive', null, acts);
-  const pad = element('div', 'drive-pad', null, box);
-  acts.pad = {};
-  for (const [key, place, way] of [['w', 'up', 'forward'], ['a', 'left', 'and turns left'], ['s', '', 'back'],
-                                   ['d', '', 'and turns right']]) {
-    const node = element('button', `tool-btn ${place}`, key.toUpperCase(), pad);
-    node.type = 'button';
-    node.title = `Hold: ${name} walks ${way}. Let go: it stands.`;
-    node.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || node.disabled) return;
-      event.preventDefault();                                 // no focus: Space stays STOP
-      drive.pad = key;
-      drivePress(name, key);
-    });
-    node.addEventListener('contextmenu', event => { event.preventDefault(); driveLift(key); });
-    acts.pad[key] = node;
-  }
-  const side = element('div', '', null, box);
-  acts.keys = element('button', 'tool-btn', 'Drive with keys', side);
-  acts.keys.type = 'button';
-  acts.keys.title = `On: hold W, A, S or D to walk ${name}. Off: the keys type as usual.`;
-  acts.keys.onclick = () => {
-    const on = !(drive.keys && drive.robot === name);
-    driveRelease();
-    drive.keys = on;
-    drive.robot = name;
-    acts.keys.blur();                                         // Space stays STOP, not a click of this button
-    driveShow();
-  };
-  element('p', 'drive-hint', 'Hold W forward, S back, A or D to turn. Let go: it stands. Space or Esc: STOP.', side);
-  acts.drive = box;
-}
-
 function moverButtons(robot) {
   const name = robot.robot;
   let acts = moverActs.get(name);
@@ -1390,7 +1270,6 @@ function moverButtons(robot) {
         }
       });
       acts.end.classList.add('danger');
-      drivePanel(name, acts);
     } else {
       button('Remove', `Remove ${name} from the station`, () => {
         if (pick.robot === name) endPick();
@@ -1405,14 +1284,6 @@ function moverButtons(robot) {
     acts.start.disabled = robot.run !== 'off' || robot.link !== 'ok' || stopPressed;
     acts.end.disabled = robot.run === 'off' || robot.run === 'ending';
     acts.goto.disabled = acts.path.disabled = !canPick(robot);
-    const ready = canPick(robot) && !stopPressed;
-    acts.keys.disabled = !ready;
-    for (const node of Object.values(acts.pad)) node.disabled = !ready;
-    if (!ready && drive.robot === name && (drive.keys || drive.held.size)) {
-      drive.keys = false;                                       // after STOP or the end of the walk run: switch the keys on again
-      driveRelease();
-      driveShow();
-    }
   }
   return acts;
 }
@@ -1696,8 +1567,6 @@ function toolText(tool, a) {
     const moves = [a.forward_m_s ? `${a.forward_m_s} m/s` : '', a.turn_deg_s ? `turn ${a.turn_deg_s}°/s` : ''].filter(Boolean);
     return `walk ${a.robot}: ${moves.join(', ') || 'no speed'}, ${a.seconds} s`;
   }
-  if (tool === 'walk_straight') return `walk ${a.robot} straight ${a.metres} m`;
-  if (tool === 'walk_circle') return `walk ${a.robot} in a circle: radius ${a.radius_m} m, ${a.direction || 'left'}, ${a.laps ?? 1} lap${(a.laps ?? 1) === 1 ? '' : 's'}`;
   if (tool === 'emotion') return `emotion ${a.robot}: ${a.mode}`;
   if (tool === 'gimbal') return `gimbal ${a.robot}: ${a.action}${a.action === 'aim' ? ` (${a.pan ?? 0}, ${a.tilt ?? 0}), ${a.seconds ?? 0.25} s` : ''}`;
   if (tool === 'prompt') return `onboard dictation ${a.robot}: ${a.action}`;
