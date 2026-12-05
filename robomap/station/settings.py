@@ -58,6 +58,7 @@ class Arm:
     board_up_m: float = 0.42                        # height of its centre above the foot of the arm
     board_width_m: float = 0.30
     board_height_m: float = 0.20
+    board_left_m: float = 0.0                       # its centre to the left of the axis of the base joint
 
 
 @dataclass
