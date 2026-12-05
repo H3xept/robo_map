@@ -58,7 +58,7 @@ For Polybot controls, add `[polybot]` to `station.toml` and install its restrict
 | Device | How it connects | State |
 |---|---|---|
 | MaixCAM2 on the USB cable of the Mac | The station starts the camera program over ssh | Works |
-| MaixCAM2 worn on the body, on a power bank | A snapshot app on the board starts at boot and posts the steadiest frame with gravity over WiFi; `python3 -m robomap.station.board install` sets it up | Gives the position and heading of the wearer |
+| MaixCAM2 worn on the body, on a power bank | A snapshot app on the board starts at boot and posts the steadiest frame with gravity and IMU samples over WiFi; `python3 -m robomap.station.board install` sets it up | Gives the position and heading of the wearer, and an IMU fused path at 10 positions per second |
 | Shoulder robot (`[shoulder]`, read-only; Orange Pi, camera on a gimbal) | Pictures over WiFi; the station reads its tracking state | Position and state only; use `[polybot]` below for controls |
 | Polybot / shoulderbot | A fixed SSH control bridge uses the existing tracker owner and its authenticated protocol | Eight emotions, bounded gimbal override/gestures, onboard prompt start/finish/cancel; no S3 changes |
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave, and draw the graph of a spoken function such as "x squared" in the air |

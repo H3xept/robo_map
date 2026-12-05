@@ -26,9 +26,12 @@ with the header "Authorization: Bearer <inbox token>":
   POST /api/picture?camera=<name>   one JPEG of a push camera
   POST /api/speech                  audio of a voice device, for example the StickS3 (robomap/devices/stick_voice)
 
-A picture may come as a snapshot of a board on WiFi (robomap/devices/maixcam_snapshot.py), with two more headers:
-  X-Snapshot-Age-Ms   milliseconds from the moment the camera took the picture to the start of the request
+A picture may come as a snapshot of a board on WiFi (robomap/devices/maixcam_snapshot.py), with three more headers:
+  X-Snapshot-Age-Ms   milliseconds from the moment the camera took the picture to the start of the request. The station
+                      counts on from the arrival of the request headers: a slow WiFi delivers the body seconds later.
   X-Gravity           "x,y,z": the direction of gravity in camera axes (x right, y down, z forward)
+  X-Motion            "age_ms,yaw_deg,shake;...": IMU samples of the board since its last snapshot. The tracker fuses
+                      them with the camera fixes into the fused path of the camera (fusion.py).
 """
 import hmac
 import json
@@ -41,6 +44,7 @@ from urllib.parse import parse_qs, urlparse
 
 from robomap.station.agent_tools import Fleet, Refused
 from robomap.station.chat import Chat, ChatRefused
+from robomap.station.recording import Recorder
 from robomap.station.settings import DATA
 from robomap.station.tracker import Reply, Tracker, UnknownCamera
 from robomap.station.voice import SpeechError, Voice
@@ -54,6 +58,7 @@ MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 MAX_BODY = 8_000_000         # bytes; a 1280 x 720 JPEG of the MaixCAM2 has about 300 000, 10 s of WAV 320 000
 ANSWER_WAIT_S = 120
 MAX_AGE_MS = 60_000          # an older snapshot is a mistake of the sender
+MAX_MOTION = 1_000           # IMU samples in one X-Motion header; the board sends 10 per second
 DASHBOARD_TOOLS = ("goto", "follow", "emotion", "gimbal", "prompt")
 
 
@@ -86,6 +91,27 @@ def snapshot_of(headers) -> tuple[int, list[float] | None]:
     return age_ms, [round(v / size, 4) for v in vector]
 
 
+def motion_of(headers, now: int) -> list[tuple[int, float, float]]:
+    """The IMU samples of a snapshot (X-Motion), as (station time, yaw_deg, shake), oldest first. ValueError names a
+    wrong header."""
+    text = headers.get("X-Motion")
+    if text is None:
+        return []
+    samples = []
+    for part in text.split(";"):
+        try:
+            age, yaw, shake = (float(value) for value in part.split(","))
+        except ValueError:
+            raise ValueError(f"X-Motion must be samples age_ms,yaw_deg,shake joined by ';', not {part[:40]!r}") from None
+        if not (math.isfinite(yaw) and 0 <= age <= MAX_AGE_MS and 0 <= shake < math.inf):
+            raise ValueError(f"X-Motion needs an age of 0 to {MAX_AGE_MS} ms, a finite yaw and a shake of 0 or more, "
+                             f"not {part[:40]!r}")
+        samples.append((now - round(age), yaw, shake))
+    if len(samples) > MAX_MOTION:
+        raise ValueError(f"X-Motion has {len(samples)} samples; at most {MAX_MOTION}")
+    return sorted(samples)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     tracker: Tracker
@@ -96,6 +122,7 @@ class Handler(BaseHTTPRequestHandler):
     hosts: set          # the Host values of the loopback server
     token: str | None   # None: the loopback server. A text: the inbox on the network: pictures and speech only
     senders: dict       # camera name -> network address of its last picture; shared by both servers
+    recorder: Recorder | None   # keeps the IMU samples of a session (--record)
 
     def log_message(self, *args) -> None:
         pass
@@ -195,6 +222,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- POST ---------------------------------------------------------------------------------------------------
 
     def do_POST(self) -> None:
+        started = self.tracker.clock()            # before the body, which takes seconds on a slow WiFi
         url = urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_BODY:
@@ -212,12 +240,12 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/speech":
                 self.speech(body, kind)
             else:
-                self.picture(parse_qs(url.query), body, kind)
+                self.picture(parse_qs(url.query), body, kind, started)
             return
         if self.foreign():
             return
         if url.path == "/api/picture":
-            self.picture(parse_qs(url.query), body, kind)
+            self.picture(parse_qs(url.query), body, kind, started)
         elif url.path == "/api/speech":
             self.speech(body, kind)
         elif kind != "application/json":      # a form of another site cannot send this type
@@ -274,22 +302,29 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.reply(200, {"answer": answer})
 
-    def picture(self, query: dict, jpeg: bytes, kind: str) -> None:
+    def picture(self, query: dict, jpeg: bytes, kind: str, started: int) -> None:
+        """started: the station time at which the headers of the request came. The ages in the headers end there."""
         camera = query.get("camera", [""])[0]
         if kind != "image/jpeg" or not jpeg:      # a page of another site cannot send this type without asking first
             self.reply(415, {"error": "send the JPEG bytes with Content-Type: image/jpeg"})
             return
+        now = self.tracker.clock()
         try:
             age_ms, gravity = snapshot_of(self.headers)
+            motion = motion_of(self.headers, started)
         except ValueError as error:
             self.reply(400, {"error": str(error)})
             return
         reply = Reply() if query.get("wait", ["0"])[0] == "1" else None
         try:
-            self.tracker.submit(camera, jpeg, reply, age_ms, gravity)
+            if motion:                            # first: the fix of this picture needs the samples up to it
+                self.tracker.move(camera, motion)
+            self.tracker.submit(camera, jpeg, reply, age_ms + now - started, gravity)
         except UnknownCamera:
             self.reply(404, {"error": f"no camera with the name {camera!r} in station.toml"})
             return
+        if motion and self.recorder:
+            self.recorder.add_motion(camera, now, motion)
         address = self.client_address[0]
         if self.senders.get(camera) != address:     # a board on WiFi gets its address from the network: show it
             self.senders[camera] = address
@@ -347,10 +382,12 @@ class Server(ThreadingHTTPServer):
 
 
 def serve(tracker: Tracker, fleet: Fleet, chat: Chat, mode: str, port: int,
-          inbox: tuple[str, int, str] | None = None, voice: Voice | None = None) -> list[Server]:
+          inbox: tuple[str, int, str] | None = None, voice: Voice | None = None,
+          recorder: Recorder | None = None) -> list[Server]:
     """Start the loopback server and, with inbox = (address, port, token), the inbox on the network. The inbox
     takes pictures and speech with the token; the chat and everything else come through the loopback server."""
     shared = {"tracker": tracker, "fleet": fleet, "chat": chat, "mode": mode, "voice": voice, "senders": {},
+              "recorder": recorder,
               "hosts": {f"{host}:{port}" for host in ("127.0.0.1", "localhost", "host.docker.internal")}}
     servers = []
     for address, number, token in [("127.0.0.1", port, None), *([inbox] if inbox else [])]:
