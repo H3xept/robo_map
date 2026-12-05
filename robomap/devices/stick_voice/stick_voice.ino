@@ -12,6 +12,9 @@
 //   set station http://<Mac address>:8781        set token <the [inbox] token of station.toml>
 //   show                        the settings (without the password and the token), WiFi state, address
 //   talk <seconds>              record for that time, as if a person held the button, then send
+//   set lamp <robot name>       persistent lamp target (default: lamp)
+//   mode lamp / mode voice      volatile mode, only with A released; every boot starts in voice mode
+// Lamp mode: hold A to clutch fresh IMU input to /api/lamp-imu; release A to release the body lease.
 //   restart
 // Each command answers one line that starts with "ok" or "error".
 //
@@ -25,6 +28,7 @@
 #include <M5Unified.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <utility>
 
 namespace {
 
@@ -37,11 +41,17 @@ constexpr size_t HEADER = 44;                      // bytes of the WAV header in
 constexpr uint32_t ANSWER_TIMEOUT_MS = 60000;      // Parakeet takes 0.1 s, the Gateway up to 20 s
 constexpr uint32_t DIM_AFTER_MS = 30000;
 constexpr uint8_t BRIGHT = 128, DIM = 16;
+constexpr uint32_t LAMP_INTERVAL_MS = 200;         // at most five fresh targets per second
+constexpr uint32_t LAMP_HTTP_MS = 200;
+constexpr uint32_t LAMP_FRESH_US = 100000;
+constexpr uint32_t LAMP_FRAME_US = 50000;          // never integrate a blocking HTTP exchange
+constexpr float LAMP_RATE = 4.0f;                  // degrees per second, independently on each axis
 
 enum class State { Idle, Recording, Sending, Answer };
+enum class Mode { Voice, Lamp };
 
 struct Settings {
-  String ssid, password, station, token;
+  String ssid, password, station, token, lamp;
 };
 
 struct Answer {
@@ -65,6 +75,11 @@ State state = State::Idle;
 Answer answer;
 bool dimmed = false;
 String line;                  // the serial command that is coming in
+Mode mode = Mode::Voice;                          // deliberately never loaded from or saved to NVS
+bool lampActive = false, lampArmed = false;
+String lampSession, lampToken, lampProblem;
+float lampYaw = 0, lampPitch = 0;
+uint32_t lampFrameUs = 0, lampFreshUs = 0, lampPostMs = 0, lampTokenMs = 0;
 
 void say(const String& text) { Serial.println("[stick] " + text); }
 
@@ -76,11 +91,13 @@ void loadSettings() {
   settings.password = store.getString("password", "");
   settings.station = store.getString("station", "");
   settings.token = store.getString("token", "");
+  settings.lamp = store.getString("lamp", "lamp");
   store.end();
 }
 
 bool saveSetting(const String& key, const String& value) {
-  if (key != "ssid" && key != "password" && key != "station" && key != "token") return false;
+  if (key != "ssid" && key != "password" && key != "station" && key != "token" && key != "lamp") return false;
+  if (key == "lamp" && !value.length()) return false;
   store.begin("voice", false);
   store.putString(key.c_str(), value);
   store.end();
@@ -190,6 +207,181 @@ Answer send(size_t count) {
   return understand(status, body);
 }
 
+// ---- volatile lamp clutch ---------------------------------------------------------------------------------
+
+String jsonString(const String& value) {
+  String out;
+  out.reserve(value.length() + 2);
+  out += '"';
+  for (size_t i = 0; i < value.length(); ++i) {
+    uint8_t c = value[i];
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += char(c);
+    } else if (c < 0x20) {
+      char escaped[7];
+      snprintf(escaped, sizeof(escaped), "\\u%04x", (unsigned)c);
+      out += escaped;
+    } else {
+      out += char(c);
+    }
+  }
+  out += '"';
+  return out;
+}
+
+String lampMessage(const char* action) {
+  return "{\"robot\":" + jsonString(settings.lamp) + ",\"action\":" + jsonString(action);
+}
+
+// A synchronous exchange is the only outstanding request. Never retry, redirect, or print its secrets.
+bool lampPost(const String& message, String& body, String& problem) {
+  if (WiFi.status() != WL_CONNECTED) {
+    problem = "No WiFi. Release A.";
+    return false;
+  }
+  HTTPClient http;
+  http.setConnectTimeout(LAMP_HTTP_MS);
+  http.setTimeout(LAMP_HTTP_MS);
+  http.setReuse(false);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if (!http.begin(settings.station + "/api/lamp-imu")) {
+    problem = "Invalid station. Release A.";
+    return false;
+  }
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Authorization", "Bearer " + settings.token);
+  uint32_t started = millis();
+  int status = http.POST(message);
+  body = status > 0 ? http.getString() : "";
+  http.end();
+  M5.update();                                    // check the clutch again before any further sample
+  if (status <= 0 || millis() - started > LAMP_HTTP_MS) {
+    problem = "Station timeout. Release A.";
+    return false;
+  }
+  if (status != 200) {
+    problem = jsonField(body, "error");            // flat JSON error, never the raw response
+    if (!problem.length()) problem = "Station error " + String(status);
+    return false;
+  }
+  return true;
+}
+
+void releaseLamp(const String& problem = "") {
+  lampActive = false;                             // clear first, even when release cannot reach the station
+  lampArmed = false;
+  lampToken = "";
+  lampProblem = problem;
+  if (lampSession.length()) {
+    String message = lampMessage("release") + ",\"session\":" + jsonString(lampSession) + "}";
+    lampSession = "";                            // this release is sent at most once
+    String body, error;
+    bool released = lampPost(message, body, error);
+    if (!problem.length() && (!released || jsonField(body, "state") != "released")) {
+      lampProblem = error.length() ? error : "Release not confirmed.";
+    }
+  }
+}
+
+void engageLamp() {
+  lampArmed = false;                              // a failure always needs release, then a new press
+  lampYaw = lampPitch = 0;
+  lampProblem = "";
+  if (!configured()) {
+    lampProblem = "Set WiFi, station and token.";
+    return;
+  }
+  if (!M5.Imu.isEnabled()) {
+    lampProblem = "No IMU. Release A.";
+    return;
+  }
+  String body, problem;
+  lampPostMs = lampTokenMs = millis();
+  bool engaged = lampPost(lampMessage("engage") + "}", body, problem);
+  // Retain a returned session even on a late response, solely for a best-effort release.
+  lampSession = jsonField(body, "session");
+  lampToken = jsonField(body, "token");
+  if (!engaged || jsonField(body, "state") != "held" || !lampSession.length() || !lampToken.length()) {
+    releaseLamp(problem.length() ? problem : "Invalid engage reply. Release A.");
+    return;
+  }
+  lampActive = true;
+  if (!M5.BtnA.isPressed() || M5.BtnA.wasReleased()) {
+    releaseLamp();
+    return;
+  }
+  M5.Imu.update();                                // discard motion from before/during engage
+  lampFrameUs = lampFreshUs = micros();
+}
+
+float lampClamp(float value, float limit) { return max(-limit, min(limit, value)); }
+
+void updateLamp() {
+  if (!M5.BtnA.isPressed() || M5.BtnA.wasReleased()) {
+    if (lampActive) releaseLamp();
+    lampArmed = !M5.BtnA.isPressed();
+    return;
+  }
+  if (M5.BtnA.wasPressed() && lampArmed) {
+    engageLamp();                                 // engage itself never sends a target
+    return;
+  }
+  if (!lampActive) return;
+  if (WiFi.status() != WL_CONNECTED || millis() - lampTokenMs >= 400) {
+    releaseLamp("Connection stale. Release A.");
+    return;
+  }
+
+  auto updated = M5.Imu.update();
+  uint32_t now = micros();
+  if (!(updated & m5::IMU_Class::sensor_mask_gyro)) {
+    if (now - lampFreshUs > LAMP_FRESH_US) releaseLamp("IMU stale. Release A.");
+    return;
+  }
+  const auto& data = M5.Imu.getImuData();
+  now = micros();
+  if (now - data.usec > LAMP_FRESH_US || !isfinite(data.gyro.z) || !isfinite(data.gyro.x)) {
+    releaseLamp("Invalid IMU. Release A.");
+    return;
+  }
+  uint32_t frameUs = min((uint32_t)(now - lampFrameUs), LAMP_FRAME_US);
+  lampFrameUs = now;
+  lampFreshUs = data.usec;
+  float dt = frameUs / 1000000.0f;
+  lampYaw = lampClamp(lampYaw + lampClamp(data.gyro.z, LAMP_RATE) * dt, 10.0f);
+  lampPitch = lampClamp(lampPitch + lampClamp(data.gyro.x, LAMP_RATE) * dt, 5.0f);
+  if (millis() - lampPostMs < LAMP_INTERVAL_MS) return;
+
+  uint32_t ageMs = (micros() - data.usec) / 1000;
+  if (ageMs > 100) {
+    releaseLamp("IMU stale. Release A.");
+    return;
+  }
+  String message = lampMessage("sample") + ",\"session\":" + jsonString(lampSession) +
+                   ",\"token\":" + jsonString(lampToken) + ",\"yaw_deg\":" + String(lampYaw, 4) +
+                   ",\"pitch_deg\":" + String(lampPitch, 4) + ",\"age_ms\":" + String(ageMs) + "}";
+  String previousToken = std::move(lampToken);
+  lampToken = "";                                 // consume locally before sending; never replay this sample
+  lampPostMs = lampTokenMs = millis();
+  String body, problem;
+  bool sampled = lampPost(message, body, problem);
+  String nextToken = jsonField(body, "token");
+  String accepted = jsonField(body, "accepted");
+  if (!sampled || jsonField(body, "state") != "held" || jsonField(body, "session") != lampSession ||
+      !nextToken.length() || nextToken == previousToken || (accepted != "true" && accepted != "false")) {
+    releaseLamp(problem.length() ? problem : "Invalid sample reply. Release A.");
+    return;
+  }
+  lampToken = std::move(nextToken);
+  if (!M5.BtnA.isPressed() || M5.BtnA.wasReleased()) {
+    releaseLamp();
+    return;
+  }
+  M5.Imu.update();                                // no catch-up integration of time spent waiting for HTTP
+  lampFrameUs = micros();
+}
+
 // ---- screen -----------------------------------------------------------------------------------------------
 
 // Writes `text` from (x, y) down, broken at spaces to fit `width`. Returns the y below the last line.
@@ -255,7 +447,20 @@ void draw() {
   screen.fillScreen(TFT_BLACK);
   statusBar();
   int width = screen.width() - 8;
-  if (state == State::Recording) {
+  if (mode == Mode::Lamp) {
+    title("LAMP", lampActive ? TFT_DARKGREEN : lampProblem.length() ? TFT_RED : TFT_NAVY);
+    screen.setFont(&fonts::efontJA_14);
+    screen.setTextColor(TFT_WHITE);
+    String text = settings.lamp + "\n\n";
+    if (lampProblem.length()) {
+      text += lampProblem + "\n\nRelease A, then press again.";
+    } else if (lampActive) {
+      text += "HELD: let go to release.\nYaw " + String(lampYaw, 1) + " Pitch " + String(lampPitch, 1);
+    } else {
+      text += "Hold A to clutch.\nLet go to release.\nNo microphone.";
+    }
+    wrap(text, 4, 56, width);
+  } else if (state == State::Recording) {
     title("Listening", TFT_RED);
     size_t done = queued - BLOCK * M5.Mic.isRecording();    // samples the microphone has written
     int peak = 0;
@@ -350,7 +555,35 @@ void command(String text) {
   int space = text.indexOf(' ');
   String verb = space < 0 ? text : text.substring(0, space);
   String rest = space < 0 ? "" : text.substring(space + 1);
+  if (verb == "mode") {
+    if (rest != "voice" && rest != "lamp") {
+      Serial.println("error mode needs voice or lamp");
+      return;
+    }
+    if (M5.BtnA.isPressed() || state == State::Recording || M5.Mic.isRecording() || talkMs || talkUntilMs) {
+      Serial.println("error release A and finish recording before changing mode");
+      return;
+    }
+    if (lampActive) releaseLamp();
+    Mode next = rest == "lamp" ? Mode::Lamp : Mode::Voice;
+    if (next != mode) {
+      if (next == Mode::Lamp) M5.Mic.end();
+      else M5.Mic.begin();
+    }
+    mode = next;
+    lampArmed = true;
+    lampProblem = "";
+    state = State::Idle;
+    wake();
+    draw();
+    Serial.println("ok mode=" + rest + " volatile; boot=voice");
+    return;
+  }
   if (verb == "set") {
+    if (mode == Mode::Lamp && (lampActive || M5.BtnA.isPressed())) {
+      Serial.println("error release A before changing settings");
+      return;
+    }
     int split = rest.indexOf(' ');
     String key = split < 0 ? rest : rest.substring(0, split);
     String value = split < 0 ? "" : rest.substring(split + 1);
@@ -358,7 +591,7 @@ void command(String text) {
       while (value.endsWith("/")) value.remove(value.length() - 1);
     }
     if (!saveSetting(key, value)) {
-      Serial.println("error unknown setting " + key + "; known: ssid password station token");
+      Serial.println("error invalid setting; known: ssid password station token lamp (nonempty)");
       return;
     }
     Serial.println("ok " + key);
@@ -369,10 +602,15 @@ void command(String text) {
   } else if (verb == "show") {
     Serial.println("ok ssid=" + settings.ssid + " password=" + (settings.password.length() ? "set" : "empty") +
                    " station=" + settings.station + " token=" + (settings.token.length() ? "set" : "empty") +
+                   " lamp=" + settings.lamp + " mode=" + (mode == Mode::Lamp ? "lamp" : "voice") +
                    " wifi=" + (WiFi.status() == WL_CONNECTED ? "connected" : "not connected") +
                    " address=" + WiFi.localIP().toString() + " rssi=" + String(WiFi.RSSI()) +
                    " psram=" + String(ESP.getPsramSize()));
   } else if (verb == "talk") {
+    if (mode != Mode::Voice) {
+      Serial.println("error talk is disabled in lamp mode");
+      return;
+    }
     float seconds = rest.toFloat();
     if (seconds <= 0 || seconds > MAX_SECONDS || state == State::Recording || !configured() || !wav) {
       Serial.println("error talk needs seconds from 0 to " + String(MAX_SECONDS) + ", the settings, and PSRAM");
@@ -381,11 +619,12 @@ void command(String text) {
     Serial.println("ok talk");
     talkMs = (uint32_t)(seconds * 1000);
   } else if (verb == "restart") {
+    if (lampActive) releaseLamp();
     Serial.println("ok restart");
     Serial.flush();
     ESP.restart();
   } else {
-    Serial.println("error unknown command " + verb + "; known: set show talk restart");
+    Serial.println("error unknown command " + verb + "; known: set show talk mode restart");
   }
 }
 
@@ -409,6 +648,7 @@ void setup() {
   auto config = M5.config();
   config.internal_spk = false;        // the speaker and the microphone share the codec; the stick only listens
   M5.begin(config);
+  M5.Imu.loadOffsetFromNVS();                       // existing calibration only; never calibrate while clutched
   M5.Display.setBrightness(BRIGHT);
   screen.setColorDepth(16);
   screen.createSprite(M5.Display.width(), M5.Display.height());
@@ -433,28 +673,33 @@ void setup() {
 void loop() {
   M5.update();
   readSerial();
-  bool talking = talkUntilMs && (int32_t)(millis() - talkUntilMs) < 0;
-  bool held = M5.BtnA.isPressed() || talking;
-  bool pressed = M5.BtnA.wasPressed() || talkMs;     // a new press: holding on after a send records nothing
+  if (mode == Mode::Lamp) {
+    if (M5.BtnA.wasPressed() || lampActive) wake();
+    updateLamp();
+  } else {
+    bool talking = talkUntilMs && (int32_t)(millis() - talkUntilMs) < 0;
+    bool held = M5.BtnA.isPressed() || talking;
+    bool pressed = M5.BtnA.wasPressed() || talkMs;     // a new press: holding on after a send records nothing
 
-  if (pressed) wake();
-  if (M5.BtnB.wasPressed() && state == State::Answer) {   // the side button clears the last answer
-    state = State::Idle;
-    wake();
-  }
-
-  if (state != State::Recording && pressed && wav && configured()) {
-    startRecording();
-    if (talkMs) talkUntilMs = millis() + talkMs;
-    held = true;
-  }
-  talkMs = 0;
-  if (state == State::Recording) {
-    keepRecording();
-    if (!held || queued >= MAX_SAMPLES) {
-      finishRecording();
-      talkUntilMs = 0;
+    if (pressed) wake();
+    if (M5.BtnB.wasPressed() && state == State::Answer) {   // the side button clears the last answer
+      state = State::Idle;
       wake();
+    }
+
+    if (state != State::Recording && pressed && wav && configured()) {
+      startRecording();
+      if (talkMs) talkUntilMs = millis() + talkMs;
+      held = true;
+    }
+    talkMs = 0;
+    if (state == State::Recording) {
+      keepRecording();
+      if (!held || queued >= MAX_SAMPLES) {
+        finishRecording();
+        talkUntilMs = 0;
+        wake();
+      }
     }
   }
 
@@ -464,7 +709,7 @@ void loop() {
     lastDrawMs = millis();
     draw();
   }
-  if (!dimmed && state != State::Recording && millis() - lastActivityMs > DIM_AFTER_MS) {
+  if (!dimmed && !lampActive && state != State::Recording && millis() - lastActivityMs > DIM_AFTER_MS) {
     M5.Display.setBrightness(DIM);
     dimmed = true;
   }

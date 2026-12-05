@@ -4,12 +4,16 @@ Runs on the Mac. Python standard library only.
   python3 robomap/devices/stick_setup.py --ssid "<WiFi name>"      WiFi, station address and token
   python3 robomap/devices/stick_setup.py --show                     the settings and the WiFi state of the stick
   python3 robomap/devices/stick_setup.py --talk 3                   record 3 s now, as if a person held the button
+  python3 robomap/devices/stick_setup.py --lamp lamp --mode lamp   hold A for IMU control, no microphone
+  python3 robomap/devices/stick_setup.py --mode voice              restore voice without rebooting
 
 The program asks for the WiFi password, so that the password stays out of the shell history. STICK_WIFI_PASSWORD
 gives it without the question. The stick only uses 2.4 GHz WiFi.
 --station is the inbox of the station; the default is this Mac on the network and the [inbox] port of
 station.toml. --token is the [inbox] token; the default comes from station.toml. Run the program again when the
 address of the Mac changes. The stick keeps its settings in its flash, also through a new firmware.
+The lamp target (--lamp) is persistent; --mode voice/lamp is explicitly volatile and every boot starts in voice
+mode. Changing mode requires A released and no recording. Lamp mode never records, and --talk is refused.
 """
 import argparse
 import getpass
@@ -94,9 +98,15 @@ def main() -> int:
     parser.add_argument("--station", help="the inbox of the station, http://<Mac address>:<port>")
     parser.add_argument("--token", help="the [inbox] token of station.toml")
     parser.add_argument("--config", type=Path, default=ROOT / "station.toml", help="settings of the station")
-    parser.add_argument("--show", action="store_true", help="show the settings of the stick and change nothing")
+    parser.add_argument("--lamp", metavar="NAME", help="persist the exact configured lamp robot name (default on stick: lamp)")
+    parser.add_argument("--mode", choices=("voice", "lamp"), help="switch mode for this boot only, with A released")
+    parser.add_argument("--show", action="store_true", help="show the settings and current volatile mode of the stick")
     parser.add_argument("--talk", type=float, metavar="SECONDS", help="record now for this time, then send")
     args = parser.parse_args()
+    if args.mode == "lamp" and args.talk is not None:
+        parser.error("--talk cannot be used with --mode lamp")
+    if args.lamp is not None and (not args.lamp.strip() or "\n" in args.lamp or "\r" in args.lamp):
+        parser.error("--lamp needs a nonempty, single-line robot name")
 
     ports = [args.port] if args.port else glob.glob("/dev/cu.usbmodem*")
     if len(ports) != 1:
@@ -117,7 +127,12 @@ def main() -> int:
             deadline = time.monotonic() + 20                     # the stick joins the WiFi within a few seconds
             while "wifi=connected" not in (shown := stick.ask("show")) and time.monotonic() < deadline:
                 time.sleep(1)
-        if args.show or args.ssid:
+        if args.lamp is not None:
+            stick.ask(f"set lamp {args.lamp}")
+        if args.mode is not None:
+            print(f"[setup] {stick.ask(f'mode {args.mode}')}")
+        if args.show or args.ssid or args.lamp is not None or args.mode is not None:
+            shown = stick.ask("show")
             print(f"[setup] {shown}")
         if args.talk:
             stick.ask(f"talk {args.talk:g}")
@@ -127,7 +142,7 @@ def main() -> int:
                     print(line)
                 if line.startswith("[stick] sent") or line.startswith("[stick] too short"):
                     break
-    except (OSError, RuntimeError) as error:
+    except (OSError, RuntimeError, TimeoutError) as error:
         print(f"[setup] {error}", file=sys.stderr)
         return 1
     finally:

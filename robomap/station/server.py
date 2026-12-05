@@ -38,6 +38,7 @@ import json
 import math
 import queue
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -223,8 +224,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         started = self.tracker.clock()            # before the body, which takes seconds on a slow WiFi
+        imu_started = time.monotonic()
         url = urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
+        if url.path == "/api/lamp-imu" and not 0 < length <= 1024:
+            self.close_connection = True
+            self.reply(413, {"error": "IMU request must be 1..1024 bytes"})
+            return
         if length > MAX_BODY:
             self.close_connection = True
             self.reply(413, {"error": f"more than {MAX_BODY} bytes"})
@@ -233,10 +239,22 @@ class Handler(BaseHTTPRequestHandler):
         kind = self.headers.get_content_type()
         if self.token is not None:
             sent = self.headers.get("Authorization", "")
-            if url.path not in ("/api/picture", "/api/speech"):
-                self.reply(404, {"error": "this port takes pictures and speech only"})
+            if url.path not in ("/api/picture", "/api/speech", "/api/lamp-imu"):
+                self.reply(404, {"error": "this port takes pictures, speech and authenticated lamp IMU only"})
             elif not hmac.compare_digest(sent.encode(), f"Bearer {self.token}".encode()):
                 self.reply(401, {"error": "send the inbox token: Authorization: Bearer <token>"})
+            elif url.path == "/api/lamp-imu":
+                if kind != "application/json":
+                    self.reply(415, {"error": "send application/json"})
+                elif time.monotonic() - imu_started > .1:
+                    self.reply(409, {"error": "IMU request body stale; release A and engage again"})
+                else:
+                    try:
+                        answer = self.fleet.lamp_imu(json_object(body))
+                    except Refused as error:
+                        self.reply(409, {"error": str(error)})
+                    else:
+                        self.reply(200, answer)
             elif url.path == "/api/speech":
                 self.speech(body, kind)
             else:

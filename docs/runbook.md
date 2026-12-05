@@ -345,8 +345,8 @@ The source contract is pinned to
 [`services.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/dev/reference/services.md),
 and the official [`Python kit`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/dev/python/README.md).
 
-1. Install only the client in the station's Python environment: `python3 -m pip install '.[lamp]'`.
-   This declares the official `lampos-kit` 0.1.51 wheel; do not install or deploy lampOS.
+1. Install only the client in the station's Python environment: `python3 -m pip install -e '.[lamp]'`.
+   This declares the official `lampos-kit` 0.1.51 wheel (`websockets>=15,<17`); do not install or deploy lampOS.
 2. Add `[lamp]`, `name = "lamp"`, `host = "lamp-340d.local"` to private `station.toml`.
    `340d` is the four-hex **device-label suffix**, not a WiFi password or pairing secret.
    The source-supported endpoint is `ws://lamp-340d.local:8765`, Foxglove JSON subprotocol
@@ -355,6 +355,7 @@ and the official [`Python kit`](https://github.com/autonomous-ai/lampOS/blob/bf3
    The bridge has no password: any client on that WiFi can reach it while enabled.
 4. Start the station normally. `fleet__get_state` lists the lamp, its link and readback with age/old flags.
    `body/joint_states` positions are **radians**, not degrees or floor-plan coordinates.
+   Ages are since receipt; a kept bridge value can already be old when first received.
 
 The agent can request `fleet__lamp_gesture` (nod, headshake, greeting, laugh, shy, stretching),
 `fleet__lamp_light` (set or release; ten named colours, integer levels 1–5, .1–30 seconds),
@@ -452,6 +453,74 @@ port 8781 of the Mac.
 A recording is at most 30 s; at 30 s the stick sends what it has. A press shorter than 0.4 s sends nothing. The
 stick logs the level of each recording (`peak`, `rms`, `clipped`) on its USB serial port: `clipped` above 0 means
 that the person spoke too close or too loud.
+
+### StickS3 IMU lamp mode (explicit opt-in)
+
+The bridge's gaze/mood services cannot supply a cancellable manual hold. IMU uses the **current Rust
+lamp-control** protocol v1, not the old V1 OS:
+[`control.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/docs/control.md)
+and [`lampos` SDK 0.2.0](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/sdk/python/README.md),
+at the same pinned revision above. The separate endpoint is **`wss://lamp-340d.local:7731/v1`**,
+with certificate pinning and owner pairing; the label suffix is NOT its eight-digit code or SHA-256 pin.
+There is no bridge gaze, deploy, SSH or direct servo fallback.
+
+When ready for real hardware (none of these hardware steps were run for this change):
+
+1. `python3 -m pip install -e '.[lamp,lamp-imu]'` in the station environment.
+   `lamp-imu` declares the official source-pinned SDK, whose dependencies are `websockets>=13` and
+   `cryptography>=42` (tomli only below Python 3.11; robo_map requires 3.11+). Installing a client is not
+   installing lampOS. No extra Arduino library is needed: IMU is already in M5Unified/M5GFX with esp32 core.
+2. In the owner app enable developer access and request an **owner pairing with the body grant**.
+   Run `python3 -m robomap.station.lamp_pair --config station.toml`.
+   Enter the app's eight-digit one-time code and full 64-hex certificate fingerprint at its private
+   prompts, never in shell history or TOML. The SDK pins the certificate before sending the proof.
+   This command pairs only; it requests no motion.
+3. The dedicated private identity is `~/.config/robomap/lamp-imu/` (SDK permissions 0700/0600);
+   it does not share the official CLI's default keyring or another program's body lease.
+   Set `[lamp] manual = true` and an `[inbox]` token, as for voice. `[voice]` is not required for IMU.
+   If multiple pairings match this host, set `[lamp] pairing` to the actual exact lamp ID.
+   Missing pairing/body grant gives explicit `unpaired`/refused setup guidance. Startup/status never
+   pair, move or capture audio.
+4. Build the existing Stick sketch with the tools/FQBN above and flash only when separately ready.
+   Provision WiFi/station/token as for voice. Then, **with A released**:
+
+   ```sh
+   python3 robomap/devices/stick_setup.py --lamp lamp --mode lamp --show
+   ```
+
+   `--lamp` persists only the exact station robot name. `--mode lamp` is volatile, shows **LAMP** and
+   disables the microphone. Every reboot starts in voice mode; `--mode voice` restores push-to-talk.
+   Serial `mode lamp` / `mode voice` do the same. Entering mode sends no motion.
+5. Hold A as a dead-man clutch. Engagement zeros relative gyro and captures live lamp yaw/pitch,
+   takes only our 500 ms body lease, and sends **no target**. Gyro Z maps to yaw and gyro X to pitch.
+   Letting go releases only this session's lease. No home sweep, calibration or standing-zero assumption.
+
+Targets are yaw/pitch **degrees from the lamp's found home**, centered on engage readback, not bridge
+joint-state radians. Local operator bounds are ±10° yaw / ±5° pitch from that center, 4°/s, at most five
+requests/second, with no catch-up after blocked exchanges. These are not invented device reach:
+lamp-body's calibrated **pose-specific** reach remains authoritative. Do not clamp a standing head to
+the folded `body_info` min/max. `joints` names our lease and `within_ms=200`; the body's own easing
+governs motion. Acceptance is not arrival: read real body state.
+
+Only fresh input (IMU age ≤100 ms, single-use station token younger than 500 ms) renews the short lease.
+The SDK's auto-renewing lease helper is deliberately not used. Body limits must be known and body state
+younger than 500 ms, including its source UTC timestamp; Mac/lamp clock disagreement fails closed.
+One HTTP request is outstanding, with 200 ms stick connect/read deadlines and no retries. STOP, release,
+stale input, WiFi/paired-link failure, refusal or suspended/lost body lease exits the session.
+A later held event or reconnection never resumes old targets: release A and press again.
+If release cannot arrive, the remote lease expires subject to lamp-control's scheduler.
+Another operator's session is busy; wrong sessions cannot release it. No force-take, global stop or
+priority escalation is attempted. Release/expiry returns the lamp to its own pose/autonomous life,
+**not emergency motor-off**.
+
+Offline checks: `python3 -m unittest tests.test_lampos tests.test_lamp_imu tests.test_lamp_inbox tests.test_lamp_pair`.
+Fixtures cover consumer outcomes, targets, replay/freshness/ownership failures, inbox authentication,
+STOP races and provisioning without optional packages or hardware. No Arduino compile or live timing,
+gyro orientation/drift, actuation, audio, SDK enablement, pairing, flashing or lampOS installation was
+performed. The voice mode's earlier hardware test does not verify this IMU mode.
+Final local verification: the four lamp suites above plus `tests.test_station` passed **76 tests**;
+entrypoint/provisioning Python syntax and project/example/private TOML parsing passed. `arduino-cli`
+was not available on PATH, so the sketch was not compiled and no build dependencies were installed.
 
 ## Record and play back
 

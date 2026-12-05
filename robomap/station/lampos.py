@@ -32,6 +32,7 @@ class Lamp:
         self._epoch = 0
         self._values = {}
         self._glow = None
+        self.manual = None
 
     @property
     def command_epoch(self):
@@ -47,6 +48,7 @@ class Lamp:
             now = self.clock()
             return {'link': self.link(), 'problem': self.problem,
                     'endpoint': f'ws://{self.host}:8765',
+                    'imu': self.manual.describe() if self.manual else {'state': 'disabled'},
                     'readback': {topic: {'value': copy.deepcopy(value), 'age_s': round(now - at, 3),
                                           'old': now - at > TOPICS[topic]}
                                  for topic, (value, at) in self._values.items()},

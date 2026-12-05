@@ -109,6 +109,9 @@ def main() -> int:
         shoulder_robot = shoulder.Shoulder(settings.shoulder) if settings.shoulder else None
         polybot_robot = polybot.Polybot(settings.polybot) if settings.polybot else None
         lamp_robot = lampos.Lamp(settings.lamp) if settings.lamp else None
+        if lamp_robot and settings.lamp.manual:
+            from robomap.station.lamp_imu import Service
+            lamp_robot.manual = Service(settings.lamp)
     except config.SettingsError as error:
         print(f"[station] {error}", file=sys.stderr)
         return 2
@@ -143,7 +146,8 @@ def main() -> int:
                 tracker.add_camera(name, "ready", f"Playback of {args.playback}")
         pictures = mode == "live" and bool(settings.push_cameras)
         speech = bool(voice and settings.inbox.token)       # voice devices, for example the StickS3
-        inbox = settings.inbox if pictures or speech else None
+        manual = bool(lamp_robot and settings.lamp.manual)
+        inbox = settings.inbox if pictures or speech or manual else None
         servers = serve(tracker, fleet, chat, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token),
                         voice, recorder)
         address = f"http://127.0.0.1:{settings.port}/"

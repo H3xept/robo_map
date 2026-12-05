@@ -382,6 +382,24 @@ class Fleet:
             # Never retry a transport error: this request may already have reached the lamp.
             raise Refused(str(error)) from None
 
+    def lamp_imu(self, message: dict) -> dict:
+        """Human-only authenticated inbox route, not an agent tool. Never journal session secrets."""
+        with self.changed:
+            if not isinstance(message, dict) or not isinstance(message.get("robot"), str):
+                raise Refused("robot must name the configured lamp")
+            target = self.robot(message["robot"])
+            if target.kind != "lampos" or not target.manual:
+                raise Refused("Stick IMU disabled: configure [lamp] manual and the owner's body pairing")
+            if self.stop_pressed and message.get("action") != "release":
+                raise Refused(STOP_PRESSED)
+            epoch = target.manual.epoch
+        try:
+            answer = target.manual.process(message, epoch=epoch)
+        except (RuntimeError, ValueError, OSError) as error:
+            raise Refused(str(error)) from None
+        self.journal.add("command", robot=target.name, command="lamp_imu", detail=message.get("action"))
+        return answer
+
     def wait(self, tasks: list, seconds) -> dict:
         with self.changed:
             unknown = [ident for ident in tasks if ident not in self.tasks]
