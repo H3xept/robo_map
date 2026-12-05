@@ -1,7 +1,8 @@
-"""Install Polybot's fixed, root-owned control bridge over trusted, key-authenticated SSH.
+"""Install Polybot's control bridge and default-off tracker over trusted SSH.
 
-The station receives no root shell permission: sudo permits only isolated Python running this one helper.
-The tracker pairing key remains on the Pi. Installation does not start services or move the robot.
+Installation restarts the existing tracker into forward idle when motors are not
+transport-inhibited. It never clears the interlock or restarts the camera.
+Runtime sudo permits only the isolated helper, not a shell or service control.
 """
 import argparse
 import getpass
@@ -16,6 +17,9 @@ from robomap.station import settings
 
 HELPER = "/usr/local/libexec/robomap-polybot-control.py"
 SOURCE = settings.ROOT / "robomap" / "devices" / "polybot_sidecar.py"
+TRACKER_SOURCE = settings.ROOT / "robomap" / "devices" / "polybot_tracker"
+TRACKER_TARGET = "/usr/local/sbin/cerberus-face-tracker"
+TRACKER_LIBRARY = "/usr/local/lib/robomap-polybot"
 
 
 def ssh_options(alias: str) -> list[str]:
@@ -34,6 +38,10 @@ def install(config: settings.Polybot, password: str) -> None:
     settings.check(settings.Settings(polybot=settings.Polybot(config.host, host_key_alias=config.host_key_alias)))
     if not SOURCE.is_file():
         raise RuntimeError(f"missing helper source: {SOURCE}")
+    tracker_sources = sorted(TRACKER_SOURCE.glob("*.py"))
+    if not {"face_tracker.py", "stick_control.py"} <= {source.name for source in tracker_sources}:
+        raise RuntimeError(f"missing default-off tracker sources: {TRACKER_SOURCE}")
+    staged = {"control.py": SOURCE, **{source.name: source for source in tracker_sources}}
     options = ssh_options(config.host_key_alias)
     ssh = ["ssh", "-T", *options, "--", config.host]
     stage = run([*ssh, "mktemp -d /tmp/robomap-polybot.XXXXXXXXXX"])
@@ -47,27 +55,55 @@ def install(config: settings.Polybot, password: str) -> None:
             rule = Path(local) / "sudoers"
             rule.write_text(f"{user} ALL=(root) NOPASSWD: /usr/bin/python3 -I {HELPER}\n")
             rule.chmod(0o600)
-            run(["scp", "-q", *options, "--", str(SOURCE), f"{config.host}:{stage}/control.py"])
+            for name, source in staged.items():
+                run(["scp", "-q", *options, "--", str(source), f"{config.host}:{stage}/{name}"])
             run(["scp", "-q", *options, "--", str(rule), f"{config.host}:{stage}/sudoers"])
         # Refuse writable or symlinked privilege boundaries rather than silently broadening permissions.
         check = (
             "import os,stat; from pathlib import Path; "
-            "paths=['/','/usr','/usr/local','/usr/local/libexec','/etc','/etc/sudoers.d']; "
+            f"paths=['/','/usr','/usr/local','/usr/local/libexec','/usr/local/sbin','/usr/local/lib','{TRACKER_LIBRARY}','/etc','/etc/sudoers.d']; "
             "bad=[p for p in paths if Path(p).is_symlink() or os.stat(p).st_uid != 0 "
             "or os.stat(p).st_mode & (stat.S_IWGRP|stat.S_IWOTH)]; "
             "assert not bad, 'unsafe installation directories: '+', '.join(bad)"
         )
+        validate = (
+            "from pathlib import Path; "
+            f"paths=list(Path({stage!r}).glob('*.py')); "
+            "[(compile(p.read_text(), str(p), 'exec')) for p in paths]"
+        )
+        support_install = " ".join(
+            f"install -o root -g root -m 644 {shlex.quote(stage + '/' + source.name)} "
+            f"{TRACKER_LIBRARY}/{source.name};"
+            for source in tracker_sources if source.name != "face_tracker.py"
+        )
         setup = (
             "set -eu; "
             "if [ ! -e /usr/local/libexec ]; then install -d -o root -g root -m 755 /usr/local/libexec; fi; "
+            f"if [ ! -e {TRACKER_LIBRARY} ]; then install -d -o root -g root -m 755 {TRACKER_LIBRARY}; fi; "
             f"/usr/bin/python3 -I -c {shlex.quote(check)}; "
             f"/usr/sbin/visudo -cf {shlex.quote(stage + '/sudoers')}; "
+            f"/usr/bin/python3 -I -c {shlex.quote(validate)}; "
+            "systemctl cat cerberus-face-tracker.service >/dev/null; "
+            "backup=$(mktemp -d /var/tmp/robomap-polybot-backup.XXXXXXXXXX); "
+            f"for old in {TRACKER_TARGET} {HELPER} {TRACKER_LIBRARY}/*.py /etc/sudoers.d/robomap-polybot; do "
+            "if [ -f \"$old\" ]; then cp -p \"$old\" \"$backup/$(basename \"$old\")\"; fi; done; "
+            "systemctl stop cerberus-face-tracker.service; "
+            f"{support_install} "
+            f"install -o root -g root -m 755 {shlex.quote(stage + '/face_tracker.py')} {TRACKER_TARGET}; "
             f"install -o root -g root -m 755 {shlex.quote(stage + '/control.py')} {HELPER}; "
-            f"install -o root -g root -m 440 {shlex.quote(stage + '/sudoers')} /etc/sudoers.d/robomap-polybot"
+            f"install -o root -g root -m 440 {shlex.quote(stage + '/sudoers')} /etc/sudoers.d/robomap-polybot; "
+            "printf 'Previous files saved in %s\\n' \"$backup\"; "
+            "if [ -e /etc/cerberus-motors-disabled ]; then "
+            "echo 'Tracker remains stopped: transport inhibit is present.'; "
+            "else systemctl restart cerberus-face-tracker.service; "
+            "echo 'Tracker restarted; verify tracking mode and forward-position readback before operation.'; fi"
         )
-        run([*ssh, "sudo -k -S -p '' /bin/sh -c " + shlex.quote(setup)], data=password + "\n")
+        output = run([*ssh, "sudo -k -S -p '' /bin/sh -c " + shlex.quote(setup)], data=password + "\n")
+        if output:
+            print(output)
     finally:
-        run([*ssh, "rm -f " + shlex.quote(stage + "/control.py") + " " + shlex.quote(stage + "/sudoers")
+        targets = [*staged, "sudoers"]
+        run([*ssh, "rm -f " + " ".join(shlex.quote(stage + "/" + name) for name in targets)
              + "; rmdir " + shlex.quote(stage)])
 
 
@@ -94,7 +130,7 @@ def main() -> int:
     except (OSError, ValueError, RuntimeError, settings.SettingsError, subprocess.TimeoutExpired) as error:
         print(f"[polybot install] {error}", file=sys.stderr)
         return 1
-    print(f"[polybot install] fixed control helper installed on {config.host}; no services restarted or motors commanded")
+    print(f"[polybot install] helper and default-off tracker installed on {config.host}; signing key remains on the Pi")
     return 0
 
 

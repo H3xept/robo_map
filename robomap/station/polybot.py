@@ -2,7 +2,7 @@
 
 The helper talks only to authenticated tracker UDP; no signing key leaves the
 Pi. Commands return tracker acceptance, never motion/task completion. Release
-and STOP return control to onboard autonomy, not emergency motor torque-off.
+and STOP return control to the selected tracking mode, not emergency motor torque-off.
 """
 import json
 import math
@@ -24,7 +24,7 @@ HELPER = '/usr/local/libexec/robomap-polybot-control.py'
 
 class Polybot:
     kind = 'polybot'
-    can = ['emotion', 'gimbal', 'prompt']
+    can = ['emotion', 'gimbal', 'prompt', 'face_tracking']
 
     def __init__(self, config):
         self.name, self.host = config.name, config.host
@@ -64,7 +64,7 @@ class Polybot:
                     'transport_hold': self._state.get('transport_hold'),
                     'target': self._state.get('target') if linked else None,
                     'control_pending': self._pending is not None,
-                    'stop_limitation': 'Release/STOP returns to onboard autonomy; it is not motor torque-off.'}
+                    'stop_limitation': 'Release/STOP returns to the selected tracking mode (default static forward); not motor torque-off.'}
 
     def _send(self, do, **fields):
         # All writes fit PIPE_BUF and are nonblocking. A full pipe is a failure,
@@ -96,12 +96,20 @@ class Polybot:
     def command(self, kind, *, expected_epoch=None, **arguments):
         arguments = validate_command(kind, arguments)
         safe = ((kind == 'gimbal' and arguments['action'] in ('release', 'resume'))
-                or (kind == 'prompt' and arguments['action'] == 'cancel'))
+                or (kind == 'prompt' and arguments['action'] == 'cancel')
+                or (kind == 'face_tracking' and arguments['enabled'] is False))
         with self._lock:
             if expected_epoch is not None and expected_epoch != self._epoch:
                 raise ValueError('Polybot command was invalidated by STOP or release.')
+            if kind == 'face_tracking':
+                if self.link() != 'ok' or self._state.get('tracker_available') is not True:
+                    raise OSError('Fresh tracker status required for face tracking.')
+                if type(self._state.get('face_tracking_enabled')) is not bool:
+                    raise ValueError('Face tracking unsupported; upgrade the onboard tracker.')
+                if self._state.get('transport_hold') is not False:
+                    raise ValueError('Transport inhibit is present or unknown; no command sent.')
             if safe:
-                self._interrupt('Interrupted by release/cancel; tracker outcome unknown.')
+                self._interrupt('Interrupted by safe exit; tracker outcome unknown.')
             elif self._pending is not None:
                 raise ValueError('Polybot command is busy; no command queued.')
             if self.link() != 'ok':
@@ -158,7 +166,7 @@ class Polybot:
             try:
                 self._send('stop')
             except OSError:
-                self.problem = 'STOP link unavailable; manual tracker lease expires within 450 ms of its last renewal. Autonomy may continue.'
+                self.problem = 'STOP link unavailable; manual tracker lease expires within 450 ms of its last renewal. Selected tracking mode may continue.'
 
     def close(self):
         with self._lock:

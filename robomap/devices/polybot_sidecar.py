@@ -2,8 +2,8 @@
 """Root-owned Polybot SSH helper: NDJSON to the tracker's authenticated UDP.
 
 No PWM, camera, microphone, agent-text or eye interfaces are opened here. The
-tracker remains the only actuator owner. IDLE/release returns to autonomy; it
-is not torque-off. Install at /usr/local/libexec/robomap-polybot-control.py and
+tracker remains the only actuator owner. IDLE/release returns to the selected
+tracking mode, not torque-off. Install at /usr/local/libexec/robomap-polybot-control.py and
 permit only `sudo -n /usr/bin/python3 -I` of that root-owned file.
 
 Each input has the reported session/freshness token and a strictly increasing
@@ -46,6 +46,10 @@ def validate_command(kind, arguments):
     """Return a canonical command, rejecting extra fields and non-finite values."""
     if not isinstance(arguments, dict):
         raise ValueError('Command arguments must be an object.')
+    if kind == 'face_tracking':
+        if set(arguments) != {'enabled'} or type(arguments['enabled']) is not bool:
+            raise ValueError('Face tracking requires exactly enabled: true or false.')
+        return dict(arguments)
     if kind == 'emotion':
         if set(arguments) != {'mode'} or arguments['mode'] not in EMOTIONS:
             raise ValueError('Choose a supported Polybot emotion.')
@@ -79,11 +83,13 @@ def safe_status(path=STATUS_PATH, now=None):
         updated = data.get('updated_at')
         if type(updated) not in (int, float) or not now - 2 <= updated <= now or not math.isfinite(updated):
             raise ValueError
-        state = {'tracker_available': True}
-        for key in ('running', 'dry_run', 'stick_control', 'stick_manual', 'stick_centering', 'eyes_connected'):
+        state = {'tracker_available': True,
+                 'face_tracking_supported': type(data.get('face_tracking_enabled')) is bool}
+        for key in ('running', 'dry_run', 'stick_control', 'stick_manual', 'stick_centering',
+                    'eyes_connected', 'face_tracking_enabled'):
             if type(data.get(key)) is bool:
                 state[key] = data[key]
-        for key in ('pan_us', 'tilt_us'):
+        for key in ('pan_us', 'tilt_us', 'idle_pan_us', 'idle_tilt_us'):
             if type(data.get(key)) is int and 0 <= data[key] <= 10000:
                 state[key] = data[key]
         phase = data.get('command_phase')
@@ -300,18 +306,27 @@ class Control:
             self.reply(ident, 'refused', 'Invalid Polybot command arguments.')
             return
         kind = message['kind']
+        if kind == 'face_tracking':
+            state = self.status()
+            if state.get('tracker_available') is not True:
+                self.reply(ident, 'refused', 'Fresh tracker status required for face tracking.')
+                return
+            if type(state.get('face_tracking_enabled')) is not bool:
+                self.reply(ident, 'refused', 'Face tracking unsupported; upgrade the onboard tracker.')
+                return
         release = kind == 'gimbal' and arguments['action'] == 'release'
         safe = release or (kind == 'gimbal' and arguments['action'] == 'resume') or (
-            kind == 'prompt' and arguments['action'] == 'cancel')
+            kind == 'prompt' and arguments['action'] == 'cancel') or (
+            kind == 'face_tracking' and arguments['enabled'] is False)
         if safe:
-            self._stop('Release/cancel interrupted the command; outcome unknown.')
+            self._stop('Safe exit interrupted the command; outcome unknown.')
         if self.inhibited() and not release:
             self._stop('Transport inhibit is present.')
             self.reply(ident, 'refused', 'Transport inhibit is present; no command sent.')
             return
         if safe and self.tracker.pending is not None:
-            # Only idempotent release/cancel may await the spent challenge. Keep
-            # its ORIGINAL freshness deadline, never renew it while waiting.
+            # Only a safe exit may await the spent challenge. Keep its ORIGINAL
+            # freshness deadline, never renew it while waiting.
             self.safe_pending = message
             return
         if self.active is not None or self.tracker.pending is not None or (self.release_needed and not safe):
@@ -334,12 +349,14 @@ class Control:
                     steps.extend(((IDLE, 0, 0, 0), (ARM, 0, 0, 0)))
                 steps.append((AIM, arguments['pan'], arguments['tilt'], 0))
         else:
-            if safe:
+            if safe and kind != 'face_tracking':
                 steps.append((IDLE, 0, 0, 0))
             if kind == 'emotion':
                 action = EMOTIONS.index(arguments['mode']) + 1
             elif kind == 'prompt':
                 action = PROMPTS.index(arguments['action']) + 12
+            elif kind == 'face_tracking':
+                action = 16 if arguments['enabled'] else 17
             else:
                 action = {'nod': 9, 'shake': 10, 'scan': 11, 'resume': 15}[arguments['action']]
             steps.append((ACTION, 0, 0, action))
@@ -360,7 +377,7 @@ class Control:
             elif action in (13, 14):
                 self.owned_prompt = False
                 self.prompt_keepalive = False
-            elif action == 15:
+            elif action in (15, 17):
                 self.owned_expression = False
         self._advance(outcome, readback, command)
 
@@ -446,7 +463,7 @@ class Control:
         if self.safe_pending is not None and self.tracker.pending is None:
             message, self.safe_pending = self.safe_pending, None
             if self.tokens.get(message['fresh'], -math.inf) <= now:
-                self.reply(message['id'], 'refused', 'Release/cancel expired before admission.')
+                self.reply(message['id'], 'refused', 'Safe exit expired before admission.')
             else:
                 self._command(message)
         self._service_release()
