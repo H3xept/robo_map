@@ -218,18 +218,22 @@ The shoulder robot is a camera on a gimbal (yaw and pitch) that a person wears. 
 (`robot-control-gui.service`) serves a dashboard on port 8765 of the Pi loopback.
 
 1. In `station.toml`: add a push `[[camera]]` for its camera and a `[shoulder]` section with the ssh address of
-   the Pi and the name of that camera.
+   the Pi and the name of that camera. For commands, give the camera to `[polybot] camera` instead (see Polybot).
 2. Start the camera sender on the Pi. It needs OpenCV (`sudo apt install python3-opencv`):
 
    ```
    scp robomap/devices/camera_push.py orangepi@<Pi>:
-   ssh orangepi@<Pi> 'nohup python3 -u camera_push.py --device 0 \
+   ssh orangepi@<Pi> 'nohup python3 -u camera_push.py --device http://127.0.0.1:8765/stream/gimbal.mjpg \
      --post "http://<Mac address>:8781/api/picture?camera=shoulder-camera" --token <token> \
-     > camera_push.log 2>&1 &'
+     > camera_push.log 2>&1 < /dev/null &'
    ```
 
-   Only one program can open a camera. When the tracking program of the robot holds the camera, the sender
-   fails at the start with "cannot open the camera". This is not yet tested on the Pi.
+   The face tracker of the robot holds the USB camera, so the sender reads the stream of the robot dashboard.
+   That stream is 640x480, and `--width` and `--height` do not change it.
+
+   The Halo keeps the focal length of this camera in `~/venue-loc/live/shoulder-camera.json`: 513 px at 640x480,
+   learned from a 4-minute walk on 2026-12-05. Keep that file. A new camera or a new picture size starts at 1.2 times
+   the picture width (768 px at 640x480) and needs a walk through the mapped venue first.
 3. The station opens an ssh tunnel to the Pi and reads `GET /gimbal/tracking/state`. The dashboard shows the
    robot at the position of its camera, with the tracking state.
 
