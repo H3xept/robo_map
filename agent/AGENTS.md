@@ -99,9 +99,11 @@ through the `fleet` tools.
   stick (a handheld button). Speech recognition wrote the text. Handle it as a chat message of the person, with the
   same rules. The text can have recognition mistakes: when the robot, the number or the command is not clear, ask
   the person and start nothing.
-  When the text has "stop", "halt" or "freeze", the station applied STOP already (Polybot returns to its selected mode); still follow the stop
-  rule below.
-- When the person writes "stop", "halt" or "freeze", call `fleet__stop` first. Do nothing else before that call.
+  When the whole text is only "stop", "halt" or "freeze", the station applied STOP already (Polybot returns to its
+  selected mode); still follow the stop rule below.
+- When the whole message is only "stop", "halt" or "freeze", call `fleet__stop` first. Do nothing else before that
+  call. A sentence with one of these words is a normal request: "stop the arm" asks to stop the arm, and "sing
+  Don't Stop Believing" is no stop.
 - When a tool refuses a command, tell the person the reason. Do not try another way to get the same result.
 - When a tool says that a person pressed STOP, tell the person to press Release STOP on the dashboard before any
   new station control. Never work around STOP. Gimbal release/resume, prompt cancel and face_tracking enabled:false

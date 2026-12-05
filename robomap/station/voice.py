@@ -3,8 +3,9 @@
 The dashboard records the speech and sends it to POST /api/speech (server.py). Then:
   1. The speech service turns the audio into text. It is robomap/voice/transcriber.py, a child process on this Mac:
      Parakeet needs packages that the station does not have. It loads the model once, at the start of the station.
-  2. When the text has the word "stop", "halt" or "freeze", the station stops every robot itself. A stop does not
-     wait for the agent, and works when the agent is down.
+  2. When the whole text is a stop word ("stop", "halt" or "freeze"; "Stop, stop!" too), the station stops every robot itself. A
+     sentence with a stop word, such as "sing Don't Stop Believing", is not a stop. A stop does not wait for the
+     agent, and works when the agent is down.
   3. The text goes to the agent as the message "Voice: <text>", through the wake hook of the OpenClaw Gateway. The
      agent handles it as a chat message of the person (agent/AGENTS.md), and answers in the chat.
 """
@@ -18,7 +19,9 @@ from robomap import wire
 from robomap.station import settings as config
 from robomap.station.ssh import finish, show_lines
 
-STOP_WORD = re.compile(r"\b(stop|halt|freeze)\b", re.IGNORECASE)    # the same words as the stop rule of agent/AGENTS.md
+# The whole text is stop words with punctuation only: "Stop!" and "Stop, stop!" stop, "Halt the arm." does not. The
+# same words as the stop rule of agent/AGENTS.md.
+STOP_WORD = re.compile(r"\W*(?:(?:stop|halt|freeze)\W*)+", re.IGNORECASE)
 NO_TOKEN = ("The station has no CLAW_HOOK_TOKEN, so it cannot give the text to the agent. "
             "Start the station with agent/start.sh.")
 
@@ -98,7 +101,7 @@ class Transcriber:
 
 
 class Voice:
-    """Turns the speech of a person into a command: STOP at once when the text has a stop word, then the agent."""
+    """Turns the speech of a person into a command: STOP at once when the text is one stop word, then the agent."""
 
     def __init__(self, transcriber, fleet, tell):
         self.transcriber = transcriber      # transcribe(audio) -> text
@@ -111,7 +114,7 @@ class Voice:
         if not text:
             return {"text": "", "stopped": False, "sent": False}
         self.fleet.journal.add("voice", text=text)
-        stopped = bool(STOP_WORD.search(text))
+        stopped = bool(STOP_WORD.fullmatch(text))
         if stopped:
             self.fleet.stop("all")
         heard, message, failure = {"text": text, "stopped": stopped}, f"Voice: {text}", NO_TOKEN

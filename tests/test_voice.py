@@ -51,9 +51,12 @@ class VoiceTest(unittest.TestCase):
         self.told.append((text, self.fleet.tasks[self.task].state))
 
     def test_stop_word_stops_the_robots_before_the_agent_reads_the_text(self):
-        heard = Voice(Heard("  Halt   the arm. "), self.fleet, self.tell).command(b"audio")
-        self.assertEqual(heard, {"text": "Halt the arm.", "stopped": True, "sent": True})
-        self.assertEqual(self.told, [("Voice: Halt the arm.", "stopped")])
+        for spoken, text in (("  Halt.  ", "Halt."), ("Stop, stop!", "Stop, stop!")):
+            with self.subTest(text=text):
+                self.setUp()
+                heard = Voice(Heard(spoken), self.fleet, self.tell).command(b"audio")
+                self.assertEqual(heard, {"text": text, "stopped": True, "sent": True})
+                self.assertEqual(self.told, [(f"Voice: {text}", "stopped")])
 
     def test_command_goes_to_the_agent_and_moves_no_robot(self):
         heard = Voice(Heard("Wave with the arm three times."), self.fleet, self.tell).command(b"audio")
@@ -71,10 +74,13 @@ class VoiceTest(unittest.TestCase):
                          [("voice", "Stop!"), ("command", "stop"), ("task", "stopped"), ("wake", "Voice: Stop!")])
         self.assertIn("connection refused", events[-1]["error"])
 
-    def test_a_word_that_contains_stop_is_not_a_stop(self):
-        heard = Voice(Heard("Show the nonstop tour"), self.fleet, self.tell).command(b"audio")
-        self.assertFalse(heard["stopped"])
-        self.assertEqual(self.fleet.tasks[self.task].state, "running")
+    def test_a_sentence_with_a_stop_word_goes_to_the_agent_and_stops_nothing(self):
+        for text in ("Tell the lamp to sing Don't Stop Believing.", "Halt the arm.", "Stop the arm, stop!",
+                     "Show the nonstop tour"):
+            with self.subTest(text=text):
+                heard = Voice(Heard(text), self.fleet, self.tell).command(b"audio")
+                self.assertEqual((heard["stopped"], heard["sent"]), (False, True))
+                self.assertEqual(self.told[-1], (f"Voice: {text}", "running"))
 
     def test_silence_tells_the_agent_nothing(self):
         heard = Voice(Heard(""), self.fleet, self.tell).command(b"audio")
