@@ -15,8 +15,8 @@ On the loopback of the Mac (port 8780 by default):
   POST /api/stop, /api/release               the STOP button
   POST /api/sim/add                          a new simulated robot on a random point of the floor (sim.py)
   POST /api/sim/remove      {"robot": "sim-1"}: remove a simulated robot
-  POST /api/command         {"tool": "goto" or "follow", "arguments": {...}}: the dashboard commands a simulated
-                            robot through the same tool as the agent; the response is the state with `answer`
+  POST /api/command         {"tool": "goto", "follow", "emotion", "gimbal" or "prompt", "arguments": {...}}:
+                            the same tools as the agent; the response is the state with actual SDK `answer`
   POST /api/chat            {"text": "..."}: one message to the OpenClaw agent; the response is {"answer": "..."} (chat.py)
   POST /api/speech          audio of a person (Content-Type audio/...); only with [voice] in station.toml (voice.py)
   POST /mcp                 the tools of the agent (Model Context Protocol, streamable HTTP)
@@ -54,7 +54,7 @@ MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 MAX_BODY = 8_000_000         # bytes; a 1280 x 720 JPEG of the MaixCAM2 has about 300 000, 10 s of WAV 320 000
 ANSWER_WAIT_S = 120
 MAX_AGE_MS = 60_000          # an older snapshot is a mistake of the sender
-DASHBOARD_TOOLS = ("goto", "follow")
+DASHBOARD_TOOLS = ("goto", "follow", "emotion", "gimbal", "prompt")
 
 
 def json_object(body: bytes) -> dict:
@@ -253,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
     def dashboard_command(self, message: dict) -> None:
         tool, arguments = message.get("tool"), message.get("arguments")
         if tool not in DASHBOARD_TOOLS or not isinstance(arguments, dict):
-            self.reply(400, {"error": 'send {"tool": "goto" or "follow", "arguments": {...}}'})
+            self.reply(400, {"error": f"tool must be one of {', '.join(DASHBOARD_TOOLS)}; arguments must be an object"})
             return
         try:
             answer = self.fleet.call(tool, arguments, by="dashboard")
@@ -331,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "tools/call":
             params = message["params"]
             try:
-                answer, refused = self.fleet.call(params["name"], params.get("arguments") or {}), False
+                answer, refused = self.fleet.call(params["name"], params.get("arguments", {})), False
             except Refused as refusal:
                 answer, refused = {"error": str(refusal)}, True
             result = {"content": [{"type": "text", "text": json.dumps(answer)}], "isError": refused}
