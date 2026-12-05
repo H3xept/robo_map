@@ -1,4 +1,4 @@
-# The OpenClaw Gateway of the agent, in one container. agent/start.sh sets the three variables.
+# The OpenClaw Gateway of the agent, in one container. agent/start.sh sets the two variables.
 # All OpenClaw files stay in agent/state/, which git ignores.
 name: claw
 services:
@@ -15,7 +15,6 @@ services:
       OPENCLAW_GATEWAY_PORT: "18789"
       OPENCLAW_DISABLE_BONJOUR: "1"
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?start the Gateway with agent/start.sh}
-      CLAW_HOOK_TOKEN: ${CLAW_HOOK_TOKEN:?start the Gateway with agent/start.sh}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in your shell}
     volumes:
       - ./state/openclaw:/home/node/.openclaw

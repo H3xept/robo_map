@@ -31,3 +31,8 @@ station *args:
 # The snapshot app of a MaixCAM2 worn on the body, over the USB cable: install <camera> [--wifi SSID], status, remove.
 board *args:
     python3 -m robomap.station.board "$@"
+
+# The way from this Mac to the sidecar of a Gorino that walks with the program m3: keep it running (docs/runbook.md).
+gorino-tunnel robot port="18090":
+    ssh -N -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+      -L {{port}}:127.0.0.1:8480 root@{{robot}}

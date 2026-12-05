@@ -22,10 +22,11 @@ from pathlib import Path
 
 from robomap.station import acceptance, arm, gorino, lampos, polybot, recording, shoulder
 from robomap.station import settings as config
-from robomap.station.agent_tools import Fleet, wake, wake_sender
+from robomap.station.agent_tools import Fleet
 from robomap.station.camera_robot import CameraRobot
 from robomap.station.cameras import MaixcamUsb
 from robomap.station.chat import Chat
+from robomap.station.journal import Journal
 from robomap.station.locator import Link, deploy
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
@@ -131,11 +132,11 @@ def main() -> int:
         return 2
     robots = [robot for robot in (arm_robot, shoulder_robot, polybot_robot, gorino_robot, lamp_robot) if robot]
     robots += [CameraRobot(robot, tracker) for robot in settings.robots]
-    token = os.environ.get("CLAW_HOOK_TOKEN")
-    fleet = Fleet(tracker, robots, wake_sender(settings.gateway, token) if token else None)
-    chat = Chat(settings.gateway, os.environ.get("OPENCLAW_GATEWAY_TOKEN"), fleet.journal)
+    journal = Journal(tracker.clock)
+    chat = Chat(settings.gateway, os.environ.get("OPENCLAW_GATEWAY_TOKEN"), journal)
+    fleet = Fleet(tracker, robots, partial(chat.tell, from_person=False) if chat.available else None, journal)
     transcriber = Transcriber(settings.voice) if settings.voice else None
-    voice = transcriber and Voice(transcriber, fleet, partial(wake, settings.gateway, token) if token else None)
+    voice = transcriber and Voice(transcriber, fleet, chat.tell if chat.available else None)
     recorder = recording.Recorder(config.DATA / "sessions" / time.strftime("%Y%m%d-%H%M%S")) if args.record else None
 
     if mode == "replay":
@@ -175,9 +176,9 @@ def main() -> int:
         elif polybot_robot:
             say("IMU mode of polybot: the voice stick cannot reach the station without an [inbox] token")
         if transcriber:
-            if not token:
-                say("voice commands: no CLAW_HOOK_TOKEN, so the agent gets no text. A stop word still stops the robots. "
-                    "agent/start.sh sets the token.")
+            if not chat.available:
+                say("voice commands: no OPENCLAW_GATEWAY_TOKEN, so the agent gets no text. A stop word still stops "
+                    "the robots. agent/start.sh sets the token.")
             threading.Thread(target=start_voice, args=(transcriber, settings.voice.model), daemon=True).start()
         threading.Thread(target=fleet.run, daemon=True).start()
         if arm_robot:
