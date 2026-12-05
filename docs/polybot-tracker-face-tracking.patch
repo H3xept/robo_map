@@ -1,0 +1,106 @@
+--- a/usr/local/sbin/cerberus-face-tracker
++++ b/usr/local/sbin/cerberus-face-tracker
+@@ -537,6 +537,10 @@
+     logging.info("face tracker ready; model=%s", MODEL_PATH)
+     stick = None
+     stick_engagement = 0
++    # Face tracking starts off: the head holds its default position (the boot home of the
++    # gimbal) until an authenticated Stick/station action 16 enables it; action 17 disables it.
++    face_tracking = False
++    rest_pan, rest_tilt = HOME_PAN, HOME_TILT
+ 
+     def stick_command_mode():
+         if voice_worker is None:
+@@ -549,10 +553,23 @@
+         nonlocal expression_base_pan, expression_base_tilt, expression_direction
+         nonlocal return_pan, return_tilt, return_source, ambient_pan_offset, ambient_tilt_offset
+         nonlocal next_eye_update, greeting_pending_until, cutaway_until, completed_expression
++        nonlocal face_tracking
+         if action in STICK_PROMPTS:
+             if voice_worker is None or eyes is None:
+                 return 3
+             return 0 if voice_worker.request_prompt(STICK_PROMPTS[action]) else 1
++        if action in (16, 17):
++            face_tracking = action == 16
++            logging.info("face tracking %s", "enabled" if face_tracking else "disabled")
++            if not face_tracking:
++                # End autonomous performances; explicit Stick/voice/command motion keeps running.
++                if expression_source == "ambient":
++                    active_expression = expression_source = None
++                    next_eye_update = 0.0
++                if return_source == "ambient":
++                    return_pan = return_tilt = return_source = None
++                ambient_pan_offset = ambient_tilt_offset = 0
++            return 0
+         if action == 15:
+             if expression_source == "stick":
+                 active_expression = expression_source = None
+@@ -591,6 +608,7 @@
+                 if not (PAN_RANGE[0] <= home_pan <= PAN_RANGE[1]
+                         and TILT_RANGE[0] <= home_tilt <= TILT_RANGE[1]):
+                     raise ValueError("boot home outside calibration")
++                rest_pan, rest_tilt = home_pan, home_tilt
+                 position = (pulse_us(pan_channel), pulse_us(tilt_channel))
+                 channels = (pan_channel, tilt_channel)
+                 control = StickControl(bytes.fromhex(STICK_KEY.read_text(encoding="ascii").strip()))
+@@ -647,8 +665,12 @@
+                 no_face_seconds = max(0.0, now - last_seen)
+                 homing = face_count == 0 and no_face_seconds >= NO_FACE_HOME_SECONDS
+                 face_locked = target_center is not None
+-                eye_error_x = error_x if error_x is not None else last_eye_error_x
+-                eye_error_y = error_y if error_y is not None else last_eye_error_y
++                if face_tracking:
++                    eye_error_x = error_x if error_x is not None else last_eye_error_x
++                    eye_error_y = error_y if error_y is not None else last_eye_error_y
++                else:
++                    # Without face tracking the eyes keep their idle gaze, as when no face is present.
++                    eye_error_x = eye_error_y = None
+                 if caption_worker is not None:
+                     caption_worker.update(eyes, face_locked, now)
+                     normal_eye_display = (
+@@ -797,6 +819,7 @@
+                     and (now >= next_expression or searching
+                          or (caption_worker is not None and greeting_pending_until > now))
+                     and (args.expression_name != "search" or not face_locked)
++                    and face_tracking
+                 ):
+                     greeting = caption_worker is not None and greeting_pending_until > now
+                     active_expression = args.expression_name or (
+@@ -853,6 +876,10 @@
+                         new_tilt = move_toward(tilt, return_tilt, motion_step)
+                         if new_pan == return_pan and new_tilt == return_tilt:
+                             return_pan = return_tilt = return_source = None
++                    elif not face_tracking:
++                        # Face tracking is off: hold the default position, straight ahead.
++                        new_pan = move_toward(pan, rest_pan, motion_step)
++                        new_tilt = move_toward(tilt, rest_tilt, motion_step)
+                     elif ((face_locked and expression_source == "ambient")
+                           or ambient_pan_offset or ambient_tilt_offset):
+                         # Track throughout the performance. Subtract only the offset
+@@ -1035,6 +1062,7 @@
+                 update_status(
+                     running=True,
+                     dry_run=args.dry_run,
++                    face_tracking=face_tracking,
+                     stick_control=stick is not None,
+                     stick_manual=stick_state is not None and stick_state.manual,
+                     stick_centering=stick_state is not None and stick_state.centering,
+--- a/home/orangepi/DualEye/stick_control.py
++++ b/home/orangepi/DualEye/stick_control.py
+@@ -22,6 +22,7 @@
+ _ACCEPTED, _BUSY, _RELEASE_REQUIRED, _REJECTED = range(4)
+ _AUTO, _MANUAL = range(2)
+ _RESUME = 15
++_LAST_ACTION = 17  # 16 and 17 turn the tracker's face tracking on and off.
+ 
+ 
+ class _PendingAction(NamedTuple):
+@@ -208,7 +209,7 @@
+                     self._aim = (x, y)
+                     self._lease_until = now + _TIMEOUT
+             elif op == _ACTION:
+-                if not 1 <= action <= _RESUME:
++                if not 1 <= action <= _LAST_ACTION:
+                     result = _REJECTED
+                 elif self._aim is not None and action != _RESUME:
+                     result = _BUSY
