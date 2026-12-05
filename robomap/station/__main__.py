@@ -168,7 +168,8 @@ def main() -> int:
 
         if mode == "playback":
             say(f"playback of {len(answers)} answers from {args.playback}")
-            threading.Thread(target=recording.play, args=(tracker, answers, args.speed, args.loop), daemon=True).start()
+            threading.Thread(target=recording.play, args=(tracker, answers, args.speed, args.loop),
+                             kwargs={"folder": args.playback}, daemon=True).start()
         elif names:
             say(f"copying the locator to the Halo ({settings.halo.host})")
             deploy(settings.halo)

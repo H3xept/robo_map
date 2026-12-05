@@ -53,6 +53,12 @@ class Arm:
     host: str
     name: str = "arm"
     wave: str = "wave"                              # the motion robomap/station/motions/<wave>.json
+    # The board where the arm draws a graph: a vertical rectangle in front of the arm, seen by a person who faces it.
+    board_forward_m: float = 0.40                   # distance in front of the axis of the base joint
+    board_up_m: float = 0.42                        # height of its centre above the foot of the arm
+    board_width_m: float = 0.30
+    board_height_m: float = 0.20
+    board_left_m: float = 0.0                       # its centre to the left of the axis of the base joint
 
 
 @dataclass

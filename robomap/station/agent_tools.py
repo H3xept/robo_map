@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from robomap.station import sim
 from robomap.station.arm import MAX_WAVES, Arm
+from robomap.station.graph import FUNCTIONS
 from robomap.station.journal import Journal
 from robomap.station.tracker import Tracker
 
@@ -48,7 +49,7 @@ def number(value, name: str) -> float:
 class Task:
     id: int
     robot: str
-    kind: str                     # wave, goto or follow
+    kind: str                     # wave, graph, goto or follow
     target: str                   # for people: "3 times", "point 3", "4 points to point 7"
     state: str = "running"        # then done, stopped, replaced or failed
     awaited: int = 0              # number of wait calls that watch this task now
@@ -153,6 +154,30 @@ class Fleet:
                     "robot": {"type": "string", "enum": arms},
                     "times": {"type": "integer", "minimum": 1, "maximum": MAX_WAVES,
                               "description": "How many times to play the wave. 1 when the person gives no number."}}}})
+        drawers = {name: robot for name, robot in self.robots.items() if "graph" in robot.can}
+        if drawers:
+            board = next(iter(drawers.values())).board
+            specs.append({
+                "name": "graph",
+                "description": "Make the robot arm draw the graph of a function y = f(x) in the air with the tip of its "
+                               f"gripper, on a vertical board {board.width_m * 100:.0f} cm wide and "
+                               f"{board.height_m * 100:.0f} cm high in front of the arm. For a person who faces the arm, "
+                               "x grows to the right and y grows up. The curve fills the board unless you give y_min and "
+                               "y_max. The arm goes to the start of the curve, draws it once, goes back to its rest pose, "
+                               "then its motors switch off. Returns a task number, the time in seconds and the y range "
+                               "of the board. Then call wait with that task, and tell the person the result.",
+                "inputSchema": {"type": "object", "required": ["robot", "function", "x_min", "x_max"],
+                                "additionalProperties": False, "properties": {
+                    "robot": {"type": "string", "enum": list(drawers)},
+                    "function": {"type": "string", "description":
+                                 "f(x) as a Python expression of x, for example x**2, 0.5*x**3 - x, sin(x), exp(-x**2), "
+                                 "sqrt(x), abs(x), 1/(1 + x**2). It may use x, numbers, pi, e, + - * / ** and the "
+                                 f"functions {', '.join(FUNCTIONS)}. Write every * : 2*x, not 2x."},
+                    "x_min": {"type": "number", "description": "Left end of the x range."},
+                    "x_max": {"type": "number", "description": "Right end of the x range."},
+                    "y_min": {"type": "number", "description": "Bottom of the board. Give y_min and y_max together, "
+                                                               "or leave both out."},
+                    "y_max": {"type": "number", "description": "Top of the board."}}}})
         return specs
 
     def call(self, name: str, arguments: dict, by: str = "agent"):
@@ -201,19 +226,33 @@ class Fleet:
 
     def wave(self, robot: str, times=1) -> dict:
         with self.changed:
-            arm = self.robot(robot)
-            if "wave" not in arm.can:
-                raise Refused(f"{robot} cannot do wave")
+            arm = self.ready(robot, "wave")
             if number(times, "times") not in range(1, MAX_WAVES + 1):
                 raise Refused(f"times must be a whole number from 1 to {MAX_WAVES}")
-            running = self.latest.get(robot)
-            if running and running.state == "running":
-                raise Refused(f"{robot} waves already (task {running.id}). Wait for that task, or stop it.")
-            if arm.problem:
-                raise Refused(arm.problem)
             task = self.start(robot, "wave", f"{int(times)} times")
             self.journal.add("command", robot=robot, command="wave", detail=task.target, task=task.id)
             return {"task": task.id, "seconds": arm.wave(int(times))}
+
+    def graph(self, robot: str, function: str, x_min, x_max, y_min=None, y_max=None) -> dict:
+        with self.changed:
+            arm = self.ready(robot, "graph")
+        y_range = [None if y is None else number(y, name) for y, name in ((y_min, "y_min"), (y_max, "y_max"))]
+        try:                                      # the inverse kinematics take a moment: outside the lock
+            drawing = arm.plan(function, number(x_min, "x_min"), number(x_max, "x_max"), *y_range)
+        except ValueError as why:
+            raise Refused(str(why)) from None
+        with self.changed:
+            arm = self.ready(robot, "graph")
+            try:
+                seconds = arm.check(drawing)
+            except ValueError as why:
+                raise Refused(f"the arm cannot draw y = {drawing.function}: {why}") from None
+            task = self.start(robot, "graph", drawing.label)
+            arm.draw(drawing)
+            self.journal.add("command", robot=robot, command="graph", detail=task.target, task=task.id)
+            low, high = drawing.y_range
+            return {"task": task.id, "seconds": seconds, "function": drawing.function,
+                    "y_range": [float(f"{low:.4g}"), float(f"{high:.4g}")]}
 
     def goto(self, robot: str, place: str | None = None, x=None, y=None) -> dict:
         with self.changed:
@@ -344,6 +383,19 @@ class Fleet:
             self.journal.add("sim", action="remove", robot=name)
 
     # ---- inside: call these with self.changed held -------------------------------------------------------------
+
+    def ready(self, robot: str, kind: str):
+        """The arm, when it can start a task of this kind now. Raises Refused."""
+        arm = self.robot(robot)
+        if kind not in arm.can:
+            raise Refused(f"{robot} cannot do {kind}")
+        running = self.latest.get(robot)
+        if running and running.state == "running":
+            raise Refused(f"{robot} is busy with task {running.id} ({running.kind} {running.target}). Wait for that "
+                          "task, or stop it.")
+        if arm.problem:
+            raise Refused(arm.problem)
+        return arm
 
     def robot(self, name: str):
         if name not in self.robots:

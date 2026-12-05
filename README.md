@@ -3,7 +3,8 @@
 OpenClaw hackathon project. Each person or robot carries a camera. robo_map finds the position of each camera
 on the floor plan, about once per second, and shows all of them on one dashboard. An OpenClaw chat agent reads
 the same positions ("where is everyone?") and commands the robots ("wave"), by chat or by voice. The dashboard has
-the chat with the agent, and an event log of the commands that the station received and sent to the robots.
+the live picture of each camera, the chat with the agent, and an event log of the commands that the station
+received and sent to the robots.
 
 The position comes from the picture alone. A walk through the venue with a camera gives a map (COLMAP, SIFT
 features). Each new picture is matched against that map, which gives the camera pose. A fit to the floor plan
@@ -58,9 +59,9 @@ For Polybot controls, add `[polybot]` to `station.toml` and install its restrict
 |---|---|---|
 | MaixCAM2 on the USB cable of the Mac | The station starts the camera program over ssh | Works |
 | MaixCAM2 worn on the body, on a power bank | A snapshot app on the board starts at boot and posts the steadiest frame with gravity over WiFi; `python3 -m robomap.station.board install` sets it up | Gives the position and heading of the wearer |
-| Shoulder camera (`[shoulder]`, read-only) | Pictures over WiFi; the station reads its tracking state | Position and state only; use `[polybot]` below for controls |
+| Shoulder robot (`[shoulder]`, read-only; Orange Pi, camera on a gimbal) | Pictures over WiFi; the station reads its tracking state | Position and state only; use `[polybot]` below for controls |
 | Polybot / shoulderbot | A fixed SSH control bridge uses the existing tracker owner and its authenticated protocol | Eight emotions, bounded gimbal override/gestures, onboard prompt start/finish/cancel; no S3 changes |
-| Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave |
+| Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave, and draw the graph of a spoken function such as "x squared" in the air |
 | Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); a spoken "stop" stops the robots at once |
 | Voice stick (M5Stack StickS3) | Hold the front button and speak; the stick sends the audio to the station over WiFi | Optional (`[voice]` and an `[inbox]` token); tested on the stick |
 | Simulated robots | Press + Sim robot on the dashboard; the station moves them on the floor plan | Up to 6; each walks at random until the dashboard or the agent sends goto (a setpoint) or follow (a path) |
