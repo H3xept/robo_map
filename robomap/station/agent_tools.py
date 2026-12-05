@@ -210,6 +210,36 @@ class Fleet:
                     "turn_deg_s": {"type": "number", "minimum": -turn, "maximum": turn, "default": 0,
                                    "description": "Degrees per second; positive turns to the left."},
                     "seconds": {"type": "number", "minimum": 0.5, "maximum": gorino.WALK_MAX_S}}}})
+            specs.append({
+                "name": "walk_straight",
+                "description": "Make a robot that walks on two legs walk straight ahead for some metres, in the "
+                               "direction it faces now, at its normal speed; negative metres walk back. The station "
+                               "holds the heading with the position of the camera, so the robot does not drift to a "
+                               "side; without a current position it walks without that correction. Then the robot "
+                               "stands. Needs a walk run, as walk. Returns a task number, the time in seconds and the "
+                               "speed. A new task replaces the running task of the robot.",
+                "inputSchema": {"type": "object", "required": ["robot", "metres"], "additionalProperties": False,
+                                "properties": {
+                    "robot": {"type": "string", "enum": list(walkers)},
+                    "metres": {"type": "number", "minimum": -gorino.STRAIGHT_MAX_M, "maximum": gorino.STRAIGHT_MAX_M,
+                               "description": "Metres to walk; negative walks back. At least 0.1 either way."}}}})
+            specs.append({
+                "name": "walk_circle",
+                "description": "Make a robot that walks on two legs walk in a circle: it starts where it stands, "
+                               "walks forward and turns all the time, and ends where it started, facing the same way. "
+                               "The robot takes its speed only in steps, so it walks the nearest radius that it can; "
+                               "the answer gives that radius. The station holds the turn with the position of the "
+                               "camera, so the circle closes. Then the robot stands. Needs a walk run, as walk. "
+                               f"Returns a task number, the time in seconds and the radius. The longest walk is "
+                               f"{gorino.COURSE_MAX_S:g} s. A new task replaces the running task of the robot.",
+                "inputSchema": {"type": "object", "required": ["robot", "radius_m"], "additionalProperties": False,
+                                "properties": {
+                    "robot": {"type": "string", "enum": list(walkers)},
+                    "radius_m": {"type": "number", "minimum": gorino.RADIUS_M[0], "maximum": gorino.RADIUS_M[1]},
+                    "direction": {"type": "string", "enum": ["left", "right"], "default": "left",
+                                  "description": "left: the circle turns to the left (counterclockwise from above)."},
+                    "laps": {"type": "number", "minimum": 0.25, "maximum": gorino.LAPS_MAX, "default": 1,
+                             "description": "How many circles; 0.5 is a half circle."}}}})
         lamps = [name for name, target in self.robots.items() if target.kind == "lampos"]
         if lamps:
             lamp_robot = {"type": "string", "enum": lamps}
@@ -403,6 +433,69 @@ class Fleet:
             target.walk(forward, math.radians(turn), time_s)
             self.journal.add("command", robot=robot, command="walk", detail=label, task=task.id)
             return {"task": task.id, "seconds": math.ceil(time_s) + 2}
+
+    def drive(self, robot: str, forward, turn) -> None:
+        """Walk a robot by hand from the dashboard. forward is 1 (forward), -1 (back) or 0; turn is 1 (left), -1
+        (right) or 0. The robot walks at the speed and the turn rate of its settings for gorino.HAND_LEASE_S: the
+        dashboard renews it while a key is down, so a closed page stops the robot. 0 and 0 make the robot stand."""
+        if any(type(value) is not int or value not in (-1, 0, 1) for value in (forward, turn)):
+            raise Refused("forward and turn must each be -1, 0 or 1")
+        with self.changed:
+            if not forward and not turn:              # the release of the keys: also after the walk run ended
+                target = self.robot(robot)
+                if "walk" in target.can and target.by_hand():
+                    self.end(robot, "done")
+                return
+            target = self.walker(robot)
+            if not target.by_hand():
+                task = self.start(robot, "walk", "by hand")
+                self.journal.add("command", robot=robot, command="walk", detail="by hand", task=task.id)
+            target.hand(forward * target.speed_m_s, turn * target.turn_rad_s)
+
+    def walk_straight(self, robot: str, metres) -> dict:
+        distance = number(metres, "metres")
+        with self.changed:
+            target = self.walker(robot)
+            if not 0.1 <= abs(distance) <= gorino.STRAIGHT_MAX_M:
+                raise Refused(f"metres must be from 0.1 to {gorino.STRAIGHT_MAX_M:g}, or from "
+                              f"-{gorino.STRAIGHT_MAX_M:g} to -0.1 to walk back")
+            plan = target.straight(distance)
+            return self.course(robot, target, plan, f"straight {distance:g} m", forward_m_s=plan.forward_m_s)
+
+    def walk_circle(self, robot: str, radius_m, direction="left", laps=1) -> dict:
+        radius, count = number(radius_m, "radius_m"), number(laps, "laps")
+        with self.changed:
+            target = self.walker(robot)
+            if direction not in ("left", "right"):
+                raise Refused("direction must be left or right")
+            if not gorino.RADIUS_M[0] <= radius <= gorino.RADIUS_M[1] or not 0.25 <= count <= gorino.LAPS_MAX:
+                raise Refused(f"radius_m must be from {gorino.RADIUS_M[0]:g} to {gorino.RADIUS_M[1]:g}, and laps from "
+                              f"0.25 to {gorino.LAPS_MAX:g}")
+            plan = target.circle(radius, count if direction == "left" else -count)
+            walked = round(plan.forward_m_s / abs(plan.yaw_rad_s), 2)
+            label = f"circle {walked:g} m {direction}, {count:g} lap{'' if count == 1 else 's'}"
+            return self.course(robot, target, plan, label, radius_m=walked, forward_m_s=plan.forward_m_s,
+                               turn_deg_s=round(math.degrees(plan.yaw_rad_s), 1))
+
+    def walker(self, robot: str):
+        """The robot of a straight or circle walk, when it can take one now. Call it with the lock."""
+        target = self.robot(robot)
+        if "walk" not in target.can:
+            raise Refused(f"{robot} cannot do walk")
+        reason = target.refusal()
+        if reason:
+            raise Refused(reason)
+        return target
+
+    def course(self, robot: str, target, plan, label: str, **shown) -> dict:
+        """Start a straight or circle walk. Call it with the lock."""
+        if plan.seconds > gorino.COURSE_MAX_S:
+            raise Refused(f"this walk takes {plan.seconds:.0f} s at the speed of {robot}, and the longest is "
+                          f"{gorino.COURSE_MAX_S:g} s: ask for less")
+        task = self.start(robot, "walk", label)
+        target.go(plan)
+        self.journal.add("command", robot=robot, command="walk", detail=label, task=task.id)
+        return {"task": task.id, "seconds": math.ceil(plan.seconds) + 2, **shown}
 
     def emotion(self, robot: str, mode: str) -> dict:
         if not isinstance(mode, str) or mode not in EMOTIONS:

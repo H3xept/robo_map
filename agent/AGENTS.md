@@ -92,6 +92,12 @@ through the `fleet` tools.
   - `fleet__walk` makes the robot walk at one speed for some seconds, then the robot stands. Use it for a short
     move that the person asks for: "two steps forward" → forward_m_s 0.2 for 3 s; "turn left a quarter" →
     turn_deg_s 20 for 4.5 s (90 degrees); a negative forward_m_s walks back, a negative turn_deg_s turns right.
+  - `fleet__walk_straight` makes the robot walk straight ahead for some metres, in the direction it faces: "walk
+    two metres straight" → metres 2; negative metres walk back. Use it, not `fleet__walk`, when the person says
+    "straight": the station holds the heading, so the robot does not drift to a side.
+  - `fleet__walk_circle` makes the robot walk in a circle and end where it started: radius_m, direction left or
+    right, and laps (1 when the person gives no number). The robot walks the nearest radius that it can: tell the
+    person the radius_m of the answer when it differs from the one asked.
   - `fleet__stop` makes the robot stand. It keeps its balance, and the walk run goes on. The motors switch off
     only when a person ends the walk run.
   - The station sees the walls of the floor plan only, not furniture or people. Send the robot only where the

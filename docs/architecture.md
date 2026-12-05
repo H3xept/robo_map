@@ -135,10 +135,14 @@ and its process id file (`~/venue-loc/live/<name>.pid`) carry that name.
   every camera. The robot walks only inside a **walk run** of the Console (`station/gorino.py`). A person starts
   the walk run on the dashboard (`POST /api/gorino/run`): the robot stands and keeps its balance. Inside the walk
   run, one control thread sends the heartbeat and the speed (forward, and a turn rate) 10 times per second at
-  most. `walk` sets one speed for some seconds. For `goto` and `follow`, the station plans the way as for a
-  simulated robot, 0.5 m from the walls, and steers with the position of the camera: it turns the robot on the
-  spot until the robot faces the next point, then it walks forward. Without a task, or without a position
-  younger than 2.5 s, the speed is zero. The end of a walk run switches the motors of the robot off, so only
+  most. `walk` sets one speed for some seconds. `walk_straight` and `walk_circle` also set one speed, and correct
+  the turn with the heading of the camera, so the robot holds a heading or closes its circle. A walk by hand
+  (`POST /api/gorino/drive`, the W, A, S, D keys of the dashboard) sets the speed of the held keys for 0.6 s; the
+  dashboard renews it while a key is down. For `goto` and
+  `follow`, the station plans the way as for a simulated robot, 0.5 m from the walls, and steers with the position
+  of the camera: it turns the robot on the spot until the robot faces the next point, then it walks forward.
+  Without a task, or without a position younger than 2.5 s, the speed is zero. The end of a walk run switches the
+  motors of the robot off, so only
   three things end it: a person presses End walk run, the station stops, or the station lost the control of the
   run (the Console restarted, or the Console closed the session). The Console also ends the run when the
   heartbeat stops. A request without an answer has an unknown result, so the station never sends it again: it

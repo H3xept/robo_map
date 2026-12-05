@@ -89,8 +89,10 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # target = "robot"                    # "robot": the real robot. "simulation": the MuJoCo simulator of Onboard.
 #                                     # "m3": a robot that walks with the program m3; `console` is then the
 #                                     # address of robomap/devices/gorino_sidecar.py (docs/runbook.md)
-# speed_m_s = 0.2                     # the speed of goto and follow, and the highest speed of the walk tool
-# turn_deg_s = 20.0                   # the turn rate of goto and follow, and the highest turn rate of the walk tool
+# speed_m_s = 0.2                     # the speed of goto, follow, walk_straight and walk_circle, and the highest
+#                                     # speed of the walk tool
+# turn_deg_s = 20.0                   # the turn rate of goto and follow, and the highest turn rate of the walk,
+#                                     # walk_straight and walk_circle tools
 # clearance_m = 0.5                   # a way of the robot stays this far from the walls of the floor plan
 # ca_file = ""                        # the certificate of the Console, when the Mac does not trust it
 
