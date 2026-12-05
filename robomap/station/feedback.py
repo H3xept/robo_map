@@ -1,32 +1,30 @@
 """The outcome of a voice command for the voice stick: the station tools that the agent called for the command, and
 whether the station accepted or refused each one.
 
-The wake hook gives the text to the agent and does not return the answer of the agent (voice.py), so the station
-watches the tool calls of the agent instead (Fleet.call). A tool call belongs to the newest voice command when it
-starts while the command listens: up to FIRST_S after the station opened the command, up to IDLE_S after the end of
-the last tool call of the agent for it, and while such a call runs. A new voice command, or a message of the dashboard
-chat, ends the listening at once. get_state and wait only keep the command listening. Each other tool call is a step
-of the command. A step that starts a task (wave, graph, goto, follow, walk) follows the task to its end (Fleet.end).
+The station gives a voice command to the agent as one chat message, after the message that the agent answers now
+(chat.py). The agent answers one message at a time, so each tool call of the agent between the start and the end of
+that message belongs to the voice command (Fleet.call). get_state and wait are no steps. Each other tool call is a
+step: accepted, or refused with the reason of the station. A step that starts a task (wave, graph, goto, follow,
+walk) follows the task to its end (Fleet.end).
 
 The stick asks for the outcome of its command in each post to POST /api/stick ("command": the number that the answer
 of POST /api/speech gave it). The answer has these keys:
   command         the number of the newest voice command; another number than the one the stick asked for means that
                   a newer command (or a station restart) replaced it: the stick stops asking
-  outcome         waiting (no step yet), none (the agent called no command tool), accepted, done, refused, failed
-                  or stopped
-  outcome_text    one line per step for people, for example "wave arm: refused: arm is busy with task 3 ..."
-  outcome_final   true when the outcome cannot change any more: the command stopped listening and no step runs
+  outcome         waiting (no step yet), answered (the agent answered and called no command tool), unanswered (the
+                  agent gave no answer), accepted, done, refused, failed or stopped
+  outcome_text    one line per step for people, for example "wave arm: refused: arm is busy with task 3 ...", or the
+                  answer of the agent when it called no command tool
+  outcome_final   true when the outcome cannot change any more: the agent answered and no step runs
 """
-import math
 import threading
 from dataclasses import dataclass
 
-FIRST_S = 30.0       # the agent reads the state and calls its first tool within this time
-IDLE_S = 15.0        # the agent calls its next tool within this time after the last one
 MAX_TEXT = 600       # characters of outcome_text; the screen of the stick shows less
 QUIET_TOOLS = ("get_state", "wait")
 DETAILS = ("mode", "action", "gesture", "enabled")    # the argument that names what a tool does, after the robot
 RUNNING = ("pending", "running")
+WAITING = {"queued": "The agent answers an earlier message first.", "working": "The agent works on it."}
 
 
 @dataclass
@@ -44,6 +42,19 @@ class Call:
     step: Step | None             # None for get_state and wait
 
 
+@dataclass
+class Watch:
+    """The turn of the agent for one voice command. chat.py calls started and ended."""
+    feedback: "Feedback"
+    number: int
+
+    def started(self) -> None:
+        self.feedback.started(self.number)
+
+    def ended(self, answer: str | None, refusal: str | None) -> None:
+        self.feedback.ended(self.number, answer, refusal)
+
+
 def label_of(name: str, arguments) -> str:
     arguments = arguments if isinstance(arguments, dict) else {}
     words = [name, *([str(arguments["robot"])] if "robot" in arguments else [])]
@@ -55,33 +66,36 @@ def label_of(name: str, arguments) -> str:
 
 
 class Feedback:
-    def __init__(self, clock):
-        self.clock = clock                    # seconds
+    def __init__(self):
         self.lock = threading.Lock()          # guards everything below
         self.command = 0                      # the number of the newest voice command; 0: none yet
+        self.phase = "queued"                 # of that command: queued, working, answered or unanswered
+        self.answer = ""                      # the answer of the agent, or why it gave none
         self.steps: list[Step] = []
-        self.until = -math.inf                # a tool call that starts before this time belongs to the command
-        self.busy = 0                         # tool calls of the command that run now
-        self.closed = True
 
-    def open(self) -> int:
-        """Start listening for the tool calls of a new voice command. Returns its number."""
+    def queue(self) -> Watch:
+        """A new voice command waits for the agent. Its turn replaces the outcome of the command before it."""
         with self.lock:
             self.command += 1
-            self.steps, self.until, self.busy, self.closed = [], self.clock() + FIRST_S, 0, False
-            return self.command
+            self.phase, self.answer, self.steps = "queued", "", []
+            return Watch(self, self.command)
 
-    def close(self) -> None:
-        """Stop listening: later tool calls of the agent do not belong to the newest voice command."""
+    def started(self, command: int) -> None:
         with self.lock:
-            self.closed = True
+            if command == self.command:
+                self.phase = "working"
+
+    def ended(self, command: int, answer: str | None, refusal: str | None) -> None:
+        with self.lock:
+            if command == self.command:
+                self.phase = "unanswered" if refusal is not None else "answered"
+                self.answer = refusal if refusal is not None else answer or ""
 
     def begin(self, name: str, arguments) -> Call | None:
         """A tool call of the agent starts. Returns the call when it belongs to the newest voice command."""
         with self.lock:
-            if not self.listening():
+            if self.phase != "working":
                 return None
-            self.busy += 1
             step = None if name in QUIET_TOOLS else Step(label_of(name, arguments))
             if step:
                 self.steps.append(step)
@@ -89,16 +103,12 @@ class Feedback:
 
     def end(self, call: Call | None, task=None, refusal: str | None = None) -> None:
         """The call of `begin` ended: accepted (with the Task that it started, if any), or refused for `refusal`."""
-        if call is None:
+        if call is None or call.step is None:
             return
         with self.lock:
             if call.command != self.command:
                 return
-            self.busy -= 1
-            self.until = max(self.until, self.clock() + IDLE_S)
             step = call.step
-            if step is None:
-                return
             if refusal is not None:
                 step.state, step.note = "refused", refusal
             elif task is None:
@@ -123,19 +133,15 @@ class Feedback:
         with self.lock:
             if asked != self.command:
                 return {"command": self.command}
-            listening = self.listening()
-            return {"command": asked, "outcome": self.summary(listening), "outcome_text": self.text(listening),
-                    "outcome_final": not listening and not any(step.state in RUNNING for step in self.steps)}
+            return {"command": asked, "outcome": self.summary(), "outcome_text": self.text(),
+                    "outcome_final": self.phase not in WAITING and not any(step.state in RUNNING for step in self.steps)}
 
     # ---- inside: call these with self.lock held ----------------------------------------------------------------
 
-    def listening(self) -> bool:
-        return not self.closed and (self.busy > 0 or self.clock() < self.until)
-
-    def summary(self, listening: bool) -> str:
+    def summary(self) -> str:
         states = {step.state for step in self.steps}
         if not states:
-            return "waiting" if listening else "none"
+            return "waiting" if self.phase in WAITING else self.phase
         for bad in ("refused", "failed"):
             if bad in states:
                 return bad
@@ -143,13 +149,18 @@ class Feedback:
             return "stopped"
         return "done" if states == {"done"} else "accepted"
 
-    def text(self, listening: bool) -> str:
+    def text(self) -> str:
         if not self.steps:
-            return ("The agent has the text." if listening else
-                    "The agent started no robot command. Its answer is in the chat.")
-        lines = []
-        for step in self.steps:
-            shown = {"pending": "in progress"}.get(step.state, step.state)
-            lines.append(f"{step.label}: {shown}" + (f": {step.note}" if step.note else ""))
-        text = "\n".join(lines)
+            if self.phase in WAITING:
+                text = WAITING[self.phase]
+            elif self.phase == "unanswered":
+                text = f"The agent did not answer: {self.answer}"
+            else:
+                text = self.answer or "The agent gave no answer."
+        else:
+            lines = []
+            for step in self.steps:
+                shown = {"pending": "in progress"}.get(step.state, step.state)
+                lines.append(f"{step.label}: {shown}" + (f": {step.note}" if step.note else ""))
+            text = "\n".join(lines)
         return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 3] + "..."

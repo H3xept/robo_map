@@ -9,8 +9,8 @@
 // Then the screen shows the outcome of the command: the station tools that the agent called for it, and whether the
 // station accepted or refused each one (robomap/station/feedback.py). The answer of /api/speech gives the number of
 // the command; the stick asks for its outcome in each post to /api/stick (below), until the outcome is final:
-//   green "Accepted" or "Done", red "Refused" or "Failed" with the reason, orange "Stopped", grey "No command" when
-//   the agent called no robot tool (its answer is in the chat).
+//   green "Accepted" or "Done", red "Refused" or "Failed" with the reason, orange "Stopped", grey "Answered" with the
+//   answer of the agent when it called no robot tool, red "No answer" when the agent gave no answer.
 //
 // IMU mode: the station can let the stick steer the gimbal of a Polybot (robomap/station/stick_imu.py). The stick
 // posts the direction of its front end (the top of the screen) to the inbox, 10 times per second while IMU mode is
@@ -240,7 +240,7 @@ Answer outcomeAnswer(const String& state, const String& text, const Answer& sent
   static const Look looks[] = {{"waiting", TFT_DARKGREEN, "Sent"},  {"accepted", TFT_DARKGREEN, "Accepted"},
                                {"done", TFT_DARKGREEN, "Done"},     {"refused", TFT_RED, "Refused"},
                                {"failed", TFT_RED, "Failed"},       {"stopped", TFT_ORANGE, "Stopped"},
-                               {"none", TFT_DARKGREY, "No command"}};
+                               {"answered", TFT_DARKGREY, "Answered"}, {"unanswered", TFT_RED, "No answer"}};
   Answer shown{TFT_DARKGREY, state, text + "\n\n\"" + sent.heard + "\"", sent.heard, sent.awaits};
   for (const Look& look : looks) {
     if (state == look.state) {
