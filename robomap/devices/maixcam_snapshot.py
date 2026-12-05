@@ -39,9 +39,11 @@ from maix import app, camera
 CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 LOG = "/maixapp/tmp/robomap_snapshot.log"
 PID = "/tmp/robomap_snapshot.pid"
-# Measured on the board maixcam2-fef5: held upright, the accelerometer read up along -y; tilted to look down, along +z.
-# So camera x = -IMU x, camera y = IMU y, camera z = -IMU z (the IMU axes are right-handed).
-CAMERA_FROM_IMU = (-1.0, 1.0, -1.0)
+# Measured on the board maixcam2-fef5 (2026-12-05), from a camera picture with the image the right way up: the camera
+# looked 7° above the horizon, and the accelerometer read (-0.2, +9.6, -1.2). The accelerometer reads up (it measures
+# the force that holds the board against gravity), so up is camera -y and a little +z.
+# So camera x = IMU x, camera y = -IMU y, camera z = -IMU z (the IMU axes and the camera axes are right-handed).
+CAMERA_FROM_IMU = (1.0, -1.0, -1.0)
 GRAVITY_TAU_S = 0.3         # the gravity average forgets with this time: walking shakes the accelerometer
 STATUS_S = 60               # one status line per minute in the log
 

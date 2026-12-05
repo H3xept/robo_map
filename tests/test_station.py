@@ -14,6 +14,7 @@ from pathlib import Path
 from robomap.station import acceptance, recording, settings
 from robomap.station.agent_tools import STOP_PRESSED, Fleet, Refused
 from robomap.station.arm import Arm
+from robomap.station.camera_robot import SILENT_MS, CameraRobot
 from robomap.station.chat import Chat
 from robomap.station.server import serve
 from robomap.station.shoulder import Shoulder
@@ -108,6 +109,42 @@ class FleetTest(unittest.TestCase):
         self.assertEqual((tool["kind"], tool["arguments"]), ("tool", {"robot": "shoulder"}))
         self.assertEqual((refused["kind"], refused["reason"]), ("refused", "shoulder cannot do wave"))
         self.assertFalse(any(e["kind"] == "command" for e in self.fleet.journal.events()))
+
+
+class CameraRobotTest(unittest.TestCase):
+    def setUp(self):
+        self.now = [1_000_000]
+        self.tracker = Tracker(clock=lambda: self.now[0])
+        self.tracker.add_camera("body", "ready")
+        self.tracker.set_venue(VENUE)
+        self.fleet = Fleet(self.tracker, [CameraRobot(settings.Robot(name="body", camera="body"), self.tracker)])
+
+    def robot(self) -> dict:
+        return self.fleet.get_state()["robots"][0]
+
+    def test_the_camera_shows_as_the_robot_with_its_position_not_as_a_person(self):
+        self.tracker.record(fix("body", 9.0, 0.0), taken=self.now[0])
+        state = self.fleet.get_state()
+        self.assertEqual(state["people"], [])
+        robot = state["robots"][0]
+        self.assertEqual((robot["kind"], robot["link"], robot["problem"], robot["can"]), ("camera", "ok", None, []))
+        self.assertEqual((robot["pose"]["x"], robot["nearest_place"]["name"]), (9.0, "point 2"))
+
+    def test_link_is_lost_when_the_locator_stops_answering_for_the_camera(self):
+        self.assertEqual(self.robot()["link"], "lost")                  # no answer yet
+        self.tracker.record({"camera": "body", "fix": False}, taken=self.now[0])
+        self.assertEqual(self.robot()["link"], "ok")                    # an answer without a fix is a link too
+        self.now[0] += SILENT_MS + 1
+        robot = self.robot()
+        self.assertEqual(robot["link"], "lost")
+        self.assertIn("No answer for a picture of camera body", robot["problem"])
+        self.tracker.set_camera("body", "lost", "the locator ended")
+        self.assertEqual(self.robot()["problem"], "Camera body is lost: the locator ended")
+
+    def test_the_agent_cannot_command_a_camera_robot(self):
+        with self.assertRaises(Refused) as refusal:
+            self.fleet.call("wave", {"robot": "body"})
+        self.assertIn("unknown tool", str(refusal.exception))
 
 
 class ServerTest(unittest.TestCase):
@@ -383,6 +420,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(everything.camera("maixcam-body").mount, settings.Mount(forward_m=0.15))
         self.assertIsNone(everything.camera("shoulder-camera").mount)
         self.assertEqual((everything.shoulder.camera, everything.arm.host), ("shoulder-camera", "root@192.168.116.102"))
+        self.assertEqual(everything.robots, [settings.Robot(name="maixcam-body", camera="maixcam-body")])
         self.assertEqual(everything.voice, settings.Voice())     # the example shows the defaults
 
     def test_mistakes_are_named(self):
@@ -393,6 +431,11 @@ class SettingsTest(unittest.TestCase):
             '[halo]\nhots = "x"': "hots",
             '[shoulder]\nhost = "pi"\ncamera = "none"': "not the name of a [[camera]]",
             '[arm]\nname = "arm"': "host",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[[robot]]\nname = "r"\ncamera = "b"': "not the name of a [[camera]]",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[[robot]]\nname = "a"\n[[robot]]\nname = "r"\ncamera = "a"':
+                "one robot only",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[[camera]]\nname = "b"\nkind = "maixcam-usb"\n'
+            '[[robot]]\nname = "a"\ncamera = "b"': "its own name",
             '[station]\nport = "8780"': "port must be of type int",
             '[voice]\npython = ""': "must name the command",
             '[voice]\npython = "uv \'run"': "not a command",

@@ -23,6 +23,7 @@ from pathlib import Path
 from robomap.station import acceptance, arm, recording, shoulder
 from robomap.station import settings as config
 from robomap.station.agent_tools import Fleet, wake, wake_sender
+from robomap.station.camera_robot import CameraRobot
 from robomap.station.cameras import MaixcamUsb
 from robomap.station.chat import Chat
 from robomap.station.locator import Link, deploy
@@ -104,17 +105,16 @@ def main() -> int:
     args = arguments()
     try:
         settings = config.load(args.config)
-        robots = []
-        if settings.arm:
-            robots.append(arm.Arm(settings.arm))             # loads the recorded wave
-        if settings.shoulder:
-            robots.append(shoulder.Shoulder(settings.shoulder))
+        arm_robot = arm.Arm(settings.arm) if settings.arm else None     # loads the recorded wave
+        shoulder_robot = shoulder.Shoulder(settings.shoulder) if settings.shoulder else None
     except config.SettingsError as error:
         print(f"[station] {error}", file=sys.stderr)
         return 2
 
     mode = "playback" if args.playback else "replay" if args.replay else "live"
     tracker = Tracker()
+    robots = [robot for robot in (arm_robot, shoulder_robot) if robot]
+    robots += [CameraRobot(robot, tracker) for robot in settings.robots]
     token = os.environ.get("CLAW_HOOK_TOKEN")
     fleet = Fleet(tracker, robots, wake_sender(settings.gateway, token) if token else None)
     chat = Chat(settings.gateway, os.environ.get("OPENCLAW_GATEWAY_TOKEN"), fleet.journal)
@@ -158,10 +158,10 @@ def main() -> int:
                     "agent/start.sh sets the token.")
             threading.Thread(target=start_voice, args=(transcriber, settings.voice.model), daemon=True).start()
         threading.Thread(target=fleet.run, daemon=True).start()
-        if settings.arm:
-            threading.Thread(target=arm.watch, args=(robots[0], fleet.changed, fleet.hear), daemon=True).start()
-        if settings.shoulder:
-            threading.Thread(target=shoulder.watch, args=(robots[-1], fleet.changed), daemon=True).start()
+        if arm_robot:
+            threading.Thread(target=arm.watch, args=(arm_robot, fleet.changed, fleet.hear), daemon=True).start()
+        if shoulder_robot:
+            threading.Thread(target=shoulder.watch, args=(shoulder_robot, fleet.changed), daemon=True).start()
 
         if mode == "playback":
             say(f"playback of {len(answers)} answers from {args.playback}")

@@ -710,7 +710,7 @@ function showPeople(people) {
 function showRobots(robots) {
   $('robots-n').textContent = robots.length || '';
   if (!robots.length) {
-    $('robots').replaceChildren(element('p', 'empty', 'This station has no robots. Press + Sim robot for a simulated one, or add an [arm] or [shoulder] section to station.toml to connect a real one.'));
+    $('robots').replaceChildren(element('p', 'empty', 'This station has no robots. Press + Sim robot for a simulated one, or add an [arm], [shoulder] or [[robot]] section to station.toml to connect a real one.'));
     return;
   }
   $('robots').replaceChildren(...robots.map(robot => {
