@@ -22,8 +22,12 @@ from robomap.station.tracker import Tracker
 
 TICK_S = 0.1
 MAX_WAIT_S = 45
-STOP_PRESSED = ("A person pressed STOP on the dashboard. No robot may move until that person presses Release "
-                "on the dashboard. Tell the person; do not try again by yourself.")
+STOP_PRESSED = ("A person pressed STOP on the dashboard. No new station control may start until that person "
+                "presses Release STOP. Polybot returns to onboard autonomy; this is not emergency motor-off. "
+                "Tell the person; do not try again by yourself.")
+EMOTIONS = ("curious", "delighted", "surprised", "love", "sleepy", "angry", "sad", "excited")
+GIMBAL_ACTIONS = ("aim", "release", "resume", "nod", "shake", "scan")
+PROMPT_ACTIONS = ("start", "finish", "cancel")
 
 
 class Refused(Exception):
@@ -86,7 +90,8 @@ class Fleet:
                             "list of named places. Call this before you answer a question about the robots or the people.",
              "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
             {"name": "stop",
-             "description": "Stop one robot, or all robots. The robots stand still and their tasks end.",
+             "description": "Stop one robot, or all robots, and end its station tasks. Polybot releases station "
+                            "control and cancels dictation, returning to onboard autonomy, not emergency motor-off.",
              "inputSchema": {"type": "object", "required": ["robot"], "additionalProperties": False, "properties": {
                  "robot": {"type": "string", "description": "Exact robot name, as get_state lists it, or all."}}}},
             {"name": "wait",
@@ -111,6 +116,31 @@ class Fleet:
              "inputSchema": {"type": "object", "required": ["robot", "points"], "additionalProperties": False,
                              "properties": {"robot": robot, "points": {"type": "array", "items": point, "minItems": 1,
                                                                        "maxItems": sim.MAX_POINTS}}}}]
+        specs.extend([
+            {"name": "emotion",
+             "description": "Ask a robot that lists emotion in can for an expression. Returns actual tracker "
+                            "acceptance, not proof that physical movement completed.",
+             "inputSchema": {"type": "object", "required": ["robot", "mode"], "additionalProperties": False,
+                             "properties": {"robot": robot, "mode": {"type": "string", "enum": list(EMOTIONS)}}}},
+            {"name": "gimbal",
+             "description": "Control a robot that lists gimbal in can. Aim is a bounded, dead-man hold using "
+                            "normalized integer pan/tilt. Release and resume return to onboard autonomy, not "
+                            "motor-off, and are allowed during STOP. Nod, shake and scan are one-shot gestures. "
+                            "Returns tracker acceptance, not physical completion. Read get_state for status.",
+             "inputSchema": {"type": "object", "required": ["robot", "action"], "additionalProperties": False,
+                             "properties": {
+                 "robot": robot, "action": {"type": "string", "enum": list(GIMBAL_ACTIONS)},
+                 "pan": {"type": "integer", "minimum": -1000, "maximum": 1000, "default": 0},
+                 "tilt": {"type": "integer", "minimum": -1000, "maximum": 1000, "default": 0},
+                 "seconds": {"type": "number", "minimum": 0.1, "maximum": 10, "default": 0.25}}}},
+            {"name": "prompt",
+             "description": "Control existing onboard microphone dictation on a robot that lists prompt in can: "
+                            "start records, finish accepts/submits the recording, cancel discards it. Finish does "
+                            "not mean that the agent task completed. Cancel is allowed during STOP. Read get_state "
+                            "for read-only phase/status; never send arbitrary agent text with this tool.",
+             "inputSchema": {"type": "object", "required": ["robot", "action"], "additionalProperties": False,
+                             "properties": {"robot": robot, "action": {"type": "string", "enum": list(PROMPT_ACTIONS)}}}}
+        ])
         arms = [name for name, robot in self.robots.items() if "wave" in robot.can]
         if arms:
             specs.append({
@@ -126,7 +156,7 @@ class Fleet:
         return specs
 
     def call(self, name: str, arguments: dict, by: str = "agent"):
-        """One tool call. `by` is the sender: the agent, or the dashboard for goto and follow."""
+        """One tool call. `by` is the sender: the agent, or the dashboard."""
         self.journal.add("tool", tool=name, arguments=arguments, by=by)
         try:
             return self.dispatch(name, arguments)
@@ -135,6 +165,8 @@ class Fleet:
             raise
 
     def dispatch(self, name: str, arguments: dict):
+        if not isinstance(arguments, dict):
+            raise Refused(f"{name}: arguments must be an object")
         spec = next((spec for spec in self.specs() if spec["name"] == name), None)
         if spec is None:
             raise Refused(f"unknown tool {name!r}")
@@ -195,6 +227,52 @@ class Fleet:
                 if not isinstance(item, dict) or set(item) - {"place", "x", "y"}:
                     raise Refused('each point must be {"place": name} or {"x": metres, "y": metres}')
             return self.move(robot, "follow", points)
+
+    def emotion(self, robot: str, mode: str) -> dict:
+        if not isinstance(mode, str) or mode not in EMOTIONS:
+            raise Refused(f"mode must be one of {', '.join(EMOTIONS)}")
+        return self.polybot_command(robot, "emotion", mode=mode)
+
+    def gimbal(self, robot: str, action: str, pan=0, tilt=0, seconds=0.25) -> dict:
+        if not isinstance(action, str) or action not in GIMBAL_ACTIONS:
+            raise Refused(f"action must be one of {', '.join(GIMBAL_ACTIONS)}")
+        for name, value in (("pan", pan), ("tilt", tilt)):
+            if type(value) is not int or not -1000 <= value <= 1000:
+                raise Refused(f"{name} must be an integer from -1000 to 1000")
+        if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+                or not 0.1 <= seconds <= 10 or not math.isfinite(seconds)):
+            raise Refused("seconds must be a finite number from 0.1 to 10")
+        return self.polybot_command(robot, "gimbal", action=action, pan=pan, tilt=tilt, seconds=seconds)
+
+    def prompt(self, robot: str, action: str) -> dict:
+        if not isinstance(action, str) or action not in PROMPT_ACTIONS:
+            raise Refused(f"action must be one of {', '.join(PROMPT_ACTIONS)}")
+        return self.polybot_command(robot, "prompt", action=action)
+
+    def polybot_command(self, robot: str, kind: str, **arguments) -> dict:
+        safe = ((kind == "gimbal" and arguments["action"] in ("release", "resume"))
+                or (kind == "prompt" and arguments["action"] == "cancel"))
+        with self.changed:
+            if not isinstance(robot, str):
+                raise Refused("robot must be an exact robot name")
+            target = self.robot(robot)
+            if target.kind != "polybot" or kind not in target.can:
+                raise Refused(f"{robot} cannot do {kind}")
+            if self.stop_pressed and not safe:
+                raise Refused(STOP_PRESSED)
+            if target.link() != "ok":
+                raise Refused(f"the station has no link to {robot} now: {target.problem or 'unavailable'}")
+            if target.problem and not safe:
+                raise Refused(target.problem)
+            epoch = target.command_epoch
+        # The SDK checks the captured epoch atomically before sending: STOP in the gap cannot rearm an old call.
+        # Neither a reply nor transport I/O may wait while the fleet condition is held.
+        try:
+            answer = target.command(kind, expected_epoch=epoch, **arguments)
+        except (OSError, ValueError) as refusal:
+            raise Refused(str(refusal)) from None
+        self.journal.add("command", robot=robot, command=kind, detail=json.dumps(arguments), acceptance=answer)
+        return answer
 
     def wait(self, tasks: list, seconds) -> dict:
         with self.changed:
