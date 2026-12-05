@@ -100,7 +100,7 @@ class Gorino:
 class Lamp:
     host: str = "lamp-340d.local"                    # public label suffix, not an SDK password
     name: str = "lamp"
-    imu: bool = False                               # IMU mode: the voice stick aims the head through a paired body lease
+    control: bool = False                           # the paired control link: lamp_move, and IMU mode with [inbox] token
     pairing: str = ""                               # optional exact paired lamp ID; otherwise match host
 
 
@@ -235,8 +235,6 @@ def check(settings: Settings) -> None:
         if settings.shoulder and settings.shoulder.camera else []
     if settings.lamp and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", settings.lamp.host):
         raise SettingsError("[lamp] host must be a hostname or IPv4 address, without a URL, password or port")
-    if settings.lamp and settings.lamp.imu and not settings.inbox.token:
-        raise SettingsError("[lamp] imu needs [inbox] token: the voice stick sends its readings to the inbox")
     if settings.polybot:
         if not settings.polybot.host or settings.polybot.host.startswith("-") or re.search(r"[\x00-\x20\x7f]", settings.polybot.host):
             raise SettingsError("[polybot] host must be one SSH destination, such as orangepi@192.168.117.167")

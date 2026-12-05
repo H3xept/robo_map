@@ -20,7 +20,7 @@ class Lamp:
     can = ('lamp_gesture', 'lamp_light', 'lamp_say')
     camera = ''
 
-    def __init__(self, config, *, clock=time.monotonic, imu=None):
+    def __init__(self, config, *, clock=time.monotonic, control=None, imu=False):
         self.name, self.host = config.name, config.host
         self.config = config
         self.clock = clock
@@ -32,8 +32,9 @@ class Lamp:
         self._epoch = 0
         self._values = {}
         self._glow = None
-        self.imu = imu                # lamp_imu.Service when [lamp] imu: the voice stick aims the head in IMU mode
-        self.can = [*Lamp.can, 'imu_mode'] if imu else list(Lamp.can)
+        # lamp_control.Service when [lamp] control: agent moves, and IMU mode when the voice stick can reach the inbox
+        self.control = control
+        self.can = [*Lamp.can, *(['lamp_move'] if control else []), *(['imu_mode'] if control and imu else [])]
 
     @property
     def command_epoch(self):
@@ -49,12 +50,13 @@ class Lamp:
             now = self.clock()
             return {'link': self.link(), 'problem': self.problem,
                     'endpoint': f'ws://{self.host}:8765',
-                    'imu_link': self.imu.describe() if self.imu else {'state': 'disabled'},
+                    'control_link': self.control.describe() if self.control else {'state': 'disabled'},
                     'readback': {topic: {'value': copy.deepcopy(value), 'age_s': round(now - at, 3),
                                           'old': now - at > TOPICS[topic]}
                                  for topic, (value, at) in self._values.items()},
                     'stop_limitation': 'Bridge STOP gives back this light; accepted speech/gestures may continue. '
-                                       'It is not motor-off. IMU mode uses a separate paired body lease.'}
+                                       'It is not motor-off. lamp_move and IMU mode use a separate paired body '
+                                       'lease; STOP ends a lamp_move at once.'}
 
     def hear(self, topic, value):
         with self._lock:
@@ -114,8 +116,8 @@ class Lamp:
         if glow:
             # STOP never waits for a network flush while holding Fleet.changed.
             threading.Thread(target=glow.release, daemon=True).start()
-        if self.imu:
-            self.imu.halt()
+        if self.control:
+            self.control.halt()
 
     def tick(self):
         return None
@@ -127,8 +129,8 @@ class Lamp:
             bridge, self._bridge = self._bridge, None
         if bridge:
             bridge.close()
-        if self.imu:
-            self.imu.close()
+        if self.control:
+            self.control.close()
 
 
 def watch(robot):
