@@ -2,6 +2,8 @@
 
 The station reaches the robot through its Onboard Web Console (onboard.py). The Console gives the pictures of the
 camera, so the position of the robot comes from the locator, as for every camera of the station.
+A robot that walks with the program m3 has no such Console: robomap/devices/gorino_sidecar.py runs on that robot and
+answers as one (`[gorino] target = "m3"`).
 
 The robot walks only inside a walk run of the Console. A person starts the walk run on the dashboard and ends it
 there, at the robot:
@@ -34,6 +36,8 @@ PROBE_S = 2.0            # without a walk run, the station asks the Console this
 READ_S = 0.3             # in a walk run, the station reads the state of the run this often
 RETRY_S = 0.5            # the pause between two tries to end a walk run
 START_WAIT_S = 30.0      # the robot stands in the walk within this time after the start, or the card shows a problem
+LATE = (f"The robot does not stand in the walk {START_WAIT_S:g} s after the start. Look at the robot and at its "
+        "Onboard Console, or end the walk run.")
 SETTLE_WAIT_S = 30.0     # the robot confirms the end of a run within this time, or the card shows a problem
 CLOSE_WAIT_S = 15.0      # the stop of the station waits this long for the end of the walk run
 SPEED_GAP_S = 0.3        # the pause between two speed changes; zero speed does not wait
@@ -286,10 +290,10 @@ class Gorino:
         try:
             self.beat(run)
             if now - run.read >= READ_S:
-                over, run.live = console.handback(run.task)
+                over, run.live, detail = console.handback(run.task)
                 run.read = now
                 if over:                              # the robot gave its motors back already: nothing to cancel
-                    self.over(lock, "The robot ended the walk run.")
+                    self.over(lock, ended(detail) or "The robot ended the walk run.")
                     return
             live = run.live
             with lock:
@@ -297,8 +301,9 @@ class Gorino:
                 self.adopted = live.adopted if live else None
                 self.state = "starting" if live is None else "standing" if live.adopted in (None, (0, 0)) else "walking"
                 if live is None and now - run.began > START_WAIT_S:
-                    self.note = (f"The robot does not stand in the walk {START_WAIT_S:g} s after the start. Look at "
-                                 "the robot and at its Onboard Console, or end the walk run.")
+                    self.note = LATE
+                elif live is not None and self.note == LATE:
+                    self.note = ""
             if live:
                 self.command(run, live, target, now)
         except onboard.Changed:
@@ -401,8 +406,12 @@ class Gorino:
                         raise
                     run.task = None                   # the Console has no task for this run
                 run.cancelled = True
-            if run.task is None or console.handback(run.task)[0]:
+            if run.task is None:
                 self.over(lock)
+                return
+            over, _, detail = console.handback(run.task)
+            if over:
+                self.over(lock, ended(detail))
                 return
             if now - run.ending_since > SETTLE_WAIT_S:
                 fault = (f"The robot did not confirm the end of the walk run in {SETTLE_WAIT_S:g} s. Look at the robot, "
@@ -428,10 +437,25 @@ class Gorino:
                 self.end_plan("failed", note or "The walk run ended.")
 
 
+def ended(detail: str) -> str:
+    """The note for a walk run that the robot ended with the reason `detail`. "" without a reason."""
+    return f"The robot ended the walk run: {detail}" if detail else ""
+
+
 def clamp(live: onboard.Live, forward_m_s: float, yaw_rad_s: float) -> tuple[int, int]:
-    """A speed in the units of the Console (mm/s, mrad/s), inside the range of the robot."""
-    return (max(live.forward[0], min(live.forward[1], round(forward_m_s * 1000))),
-            max(live.yaw[0], min(live.yaw[1], round(yaw_rad_s * 1000))))
+    """A speed in the units of the Console (mm/s, mrad/s) that the robot takes: inside its range, and a multiple
+    of its step."""
+    return snap(forward_m_s * 1000, live.forward, live.step[0]), snap(yaw_rad_s * 1000, live.yaw, live.step[1])
+
+
+def snap(value: float, limits: tuple[int, int], step: int) -> int:
+    """The multiple of `step` inside `limits` for the speed `value`: the next one towards zero, so the robot is
+    never faster than the task and the settings ask. One exception: a speed below one step becomes one step,
+    because a robot that must reach a point cannot stand before the point."""
+    whole = round(value)
+    if step > 1 and whole:
+        whole = int(math.copysign(max(1, abs(whole) // step) * step, whole))
+    return max(-(-limits[0] // step) * step, min(limits[1] // step * step, whole))
 
 
 def steer(pose: tuple[float, float, float], path: list, speed_m_s: float, turn_rad_s: float) -> tuple[float, float]:

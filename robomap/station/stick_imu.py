@@ -1,5 +1,5 @@
 """IMU mode: the voice stick (M5Stack StickS3) steers one robot with its motion sensor (IMU): the gimbal of a
-Polybot, or the head of the lamp (lamp_imu.py).
+Polybot, or the head of the lamp (lamp_control.py).
 
 A command turns IMU mode on for one robot: the tool imu_mode of the agent or the dashboard (agent_tools.py). From
 then on, the fleet turns each new reading of the stick into an aim, until a command turns IMU mode off. These
@@ -17,7 +17,7 @@ The first reading after IMU mode turns on is the centre too. The pan is the turn
 the elevation itself. So a stick that lies flat, screen up, with its front end toward the centre aims forward.
 
 Each aim is a normalized aim (pan, tilt), each -1000 to 1000. For a Polybot it is a gimbal aim that holds for
-HOLD_S; the lamp turns it into degrees around its live pose (lamp_imu.py). A stick that goes silent for FRESH_S
+HOLD_S; the lamp turns it into degrees around its live pose (lamp_control.py). A stick that goes silent for FRESH_S
 aims nothing more, so the last aim ends: Polybot returns to its selected tracking mode, and the lamp releases its
 body lease. IMU mode stays on: the next reading aims again. An expression of a Polybot (an emotion, a nod, a shake
 or a scan) pauses the aims until it ends (agent_tools.py).

@@ -5,9 +5,10 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 
-from robomap.station.lamp_imu import Controller
+from robomap.station.lamp_control import Controller
 
-# Stick aims (stick_imu.py): pan + is right, tilt + is down. Full left and full up: lamp yaw +10, pitch +5.
+# Stick aims (stick_imu.py): pan + is right, tilt + is down. Lamp yaw + is right, pitch + is up (control.md).
+# Full left and full up: lamp yaw -10, pitch +5.
 LEFT_UP = {'pan': -1000, 'tilt': -1000}
 LEFT_DOWN = {'pan': -1000, 'tilt': 1000}
 
@@ -161,7 +162,7 @@ class LampImuTest(unittest.IsolatedAsyncioTestCase):
         request = self.sdk.calls('joints')[0]
         self.assertEqual(request['lease'], self.sdk.lease)
         self.assertEqual(request['within_ms'], 200)
-        self.assertAlmostEqual(request['targets']['yaw'], 24.8)    # stick left: lamp yaw up (counter-clockwise)
+        self.assertAlmostEqual(request['targets']['yaw'], 23.2)    # stick left: the lamp turns left (yaw down)
         self.assertAlmostEqual(request['targets']['pitch'], -12.8)  # stick down: lamp pitch down
         self.assertEqual(set(request['targets']), {'yaw', 'pitch'})
 
@@ -183,7 +184,7 @@ class LampImuTest(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(abs(targets['pitch'] + 12.), 5.)
             self.sdk.emit_body(**targets)
         requests = [call for call in self.sdk.requests if call[1] == 'joints']
-        self.assertAlmostEqual(requests[-1][2]['targets']['yaw'], 34.)
+        self.assertAlmostEqual(requests[-1][2]['targets']['yaw'], 14.)
         self.assertAlmostEqual(requests[-1][2]['targets']['pitch'], -7.)
         previous_time, previous = 10., {'yaw': 24., 'pitch': -12.}
         for timestamp, _, fields in requests:
@@ -196,7 +197,7 @@ class LampImuTest(unittest.IsolatedAsyncioTestCase):
         await self.take()
         await self.fresh_aim(seconds=.49)
         target = self.sdk.calls('joints')[0]['targets']
-        self.assertAlmostEqual(target['yaw'], 24.8)
+        self.assertAlmostEqual(target['yaw'], 23.2)
         self.assertAlmostEqual(target['pitch'], -12.8)
 
     async def test_centered_aim_renews_without_spurious_joints(self):
@@ -221,7 +222,7 @@ class LampImuTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sdk.operations(), ['lease.take', 'lease.release', 'lease.take'])
         await self.fresh_aim()
         target = self.sdk.calls('joints')[0]['targets']
-        self.assertAlmostEqual(target['yaw'], 30.8)          # around the new live pose, not the old centre
+        self.assertAlmostEqual(target['yaw'], 29.2)          # around the new live pose, not the old centre
         self.assertAlmostEqual(target['pitch'], -.8)
         self.assertEqual(len(self.connector.configs), 1)
 

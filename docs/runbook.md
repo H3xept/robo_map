@@ -215,7 +215,8 @@ robot's physical/operator safety controls for an emergency. The transport-inhibi
 ### IMU mode: the voice stick steers the head
 
 In IMU mode, the [voice stick](#the-voice-stick-m5stack-sticks3) aims the Polybot head with its motion sensor. It
-can aim the lamp head instead ([IMU mode of the lamp](#imu-mode-of-the-lamp)); IMU mode steers one robot at a time.
+can aim the lamp head instead ([paired control of the lamp](#paired-control-of-the-lamp-moves-and-imu-mode)); IMU
+mode steers one robot at a time.
 The stick needs the `[inbox]` token of `station.toml`; the station then logs `inbox for the IMU mode of the voice stick`.
 
 1. Press **IMU mode on** on the dashboard, or ask the agent. The agent calls `imu_mode` with
@@ -397,6 +398,9 @@ the steps below with the robot on its stand.
 **State: the station part passes its tests against a fake Console. Nobody tested it on the robot yet.** For the
 first sessions, keep the robot on its stand or on its safety line, and keep a person at the robot.
 
+A robot whose software has no such Console walks with the program `m3` from a terminal. For that robot, see
+"A robot without the Onboard Web Console" below.
+
 ### Set it up
 
 1. Start Onboard on the robot. Open the Console in a browser on the Mac. When the browser warns about the
@@ -464,6 +468,94 @@ So put the robot on its stand before you stop the station, and keep the Mac awak
   The simulator has no position in your venue, so `goto` and `follow` are refused: use `walk`. The station
   starts no walk run when the Console is not the one that `target` names.
 
+### A robot without the Onboard Web Console (`target = "m3"`)
+
+Some Gorino robots have no Onboard Web Console that can start a walk. A person starts the walk program `m3`
+(`mg-infer-python` of MimicVerse) in a terminal on the robot, and steers the robot with keys. For such a robot,
+the program `robomap/devices/gorino_sidecar.py` runs on the robot. It answers the requests of the station as a
+Console does, and it presses the keys of the walk program. The dashboard, the agent and the steps of "Walk" stay
+the same.
+
+**State: the sidecar passes its tests against a stand-in walk program (`tests/fake_m3.py`). On the robot, it ran
+with the stand-in program and the real head camera. Nobody walked the robot with it yet.** For the first
+sessions, keep the robot on its stand or on its safety line, and keep a person at the robot.
+
+The sidecar needs two programs on the robot. They are not in this repository:
+
+- `/opt/teleop/m3-session.sh`: the walk session, as a person starts it in a terminal. It pauses Onboard, starts
+  `m3` with the task `walk` and the keyboard input, and starts Onboard again when `m3` ends. `--session` names
+  another command.
+- `/opt/teleop/camrec.py`: the recorder of the head camera. It writes each picture as `frame_<number>.jpg` into
+  the folder after `--out`. `--camera` names another command, and `--camera ""` runs the sidecar without the
+  camera.
+
+The sidecar needs Python 3.9 or newer, and no other package.
+
+Install it one time, over USB (`adb`) or with `scp`:
+
+```sh
+adb push robomap/devices/gorino_sidecar.py /opt/teleop/gorino_sidecar.py
+adb push robomap/devices/gorino-sidecar.service /etc/systemd/system/gorino-sidecar.service
+adb shell systemctl daemon-reload
+```
+
+For each session:
+
+1. Put the robot on its stand in the start pose of the walk program, as for a walk from the terminal.
+2. Start the sidecar: `ssh root@<robot> systemctl start gorino-sidecar`. It listens on port 8480 of the robot,
+   for programs on the robot only.
+3. Open the way from the Mac to that port, and keep this command running: `just gorino-tunnel <robot>`. It
+   forwards port 18090 of the Mac to the sidecar through `ssh`, and it ends when the robot does not answer for
+   15 s. With the USB cable: `adb forward tcp:18090 tcp:8480`.
+4. Name the sidecar in `station.toml`, and start the station:
+   ```toml
+   [gorino]
+   console = "http://127.0.0.1:18090"
+   camera = "gorino-head"
+   target = "m3"
+   ```
+   The card of the robot shows `link ok` and `console: m3 walk session`. The Feeds tab shows the pictures of the
+   head camera. No motor moves yet.
+5. Press **Start walk run**. The sidecar starts the walk session: Onboard pauses, and the motors go to the HOME
+   pose. When the walk program reads keys, the sidecar waits 3 s and presses `v`: the walk policy starts, and the
+   robot takes its own weight. The card shows `walk run: stands, ready for a task`. When that takes more than
+   30 s, the card shows a note, and the note goes away when the robot stands.
+6. Use the robot as "Walk" says. **End walk run** presses `q`: the walk program switches the motors off, and
+   Onboard starts again.
+7. After the session, stop the sidecar: `ssh root@<robot> systemctl stop gorino-sidecar`.
+
+What is different from a robot with the Console:
+
+- The walk program takes the speed in steps: 0.1 m/s forward, and 0.1 rad/s (5.7 degrees per second) of turn. The
+  station sends the next step towards zero, so the robot is never faster than the task and the settings ask. A
+  speed below one step becomes one step. With the default settings, the robot walks at 0.2 m/s or 0.1 m/s, and
+  it turns at 0.3 rad/s (17 degrees per second) or slower. The range is 0.4 m/s forward and backward, and
+  1.0 rad/s of turn.
+- The card shows the speed that the walk program printed, not the speed that the station sent.
+- The sidecar is the program that ends a walk run when the station is silent:
+
+  | Cause | What the sidecar does |
+  |---|---|
+  | No heartbeat of the station for 1.5 s (`--stand-after`) | It sets the speed to zero: the robot stands in the walk, and the walk run goes on |
+  | No heartbeat of the station for 20 s (`--end-after`), for example the Mac sleeps or the `just gorino-tunnel` command ended | It ends the walk run: the motors switch off. The card shows the reason when the station has the link again |
+  | The walk program ended by itself, for example the joints were too far from the start pose | The walk run is over. The card shows the last line of the walk program |
+  | The sidecar stops (`systemctl stop`) | It ends the walk run, and it waits until the walk program stopped |
+  | The sidecar dies | Its terminal closes: the walk program gets a hang-up and switches the motors off |
+
+- The link between the Mac and the robot carries the heartbeat (two per second) and the pictures (about 230 kB
+  each). Check it with `ping <robot>`: the answers must stay below 200 ms. With a weak WiFi signal at the robot,
+  the heartbeat is late and the robot stands again and again, and the camera of the robot is `lost`. Then use
+  the USB cable, or put an access point near the robot. To make the pictures smaller, give the recorder a lower
+  quality in `ExecStart` of the service: `--camera "/usr/bin/python3 /opt/teleop/camrec.py --quality 60"`.
+- The sidecar cannot see that the robot fell: the walk program prints nothing then. A person watches the robot
+  and presses End walk run.
+- The output of the walk program of the newest walk run is at <http://127.0.0.1:18090/api/sidecar/log>. The log
+  of the sidecar is `journalctl -u gorino-sidecar` on the robot.
+- To check a robot without its motors, start the sidecar by hand with the stand-in walk program:
+  `python3 /opt/teleop/gorino_sidecar.py --port 8481 --session "python3 /tmp/fake_m3.py"` (copy
+  `tests/fake_m3.py` to `/tmp` first). Start walk run, a `walk` task and End walk run then work on the dashboard,
+  and nothing moves.
+
 ## lampOS (Autonomous lamp)
 
 This is the current Rust lampOS on upstream's **lamp-voice**, not the old V1 OS on its `main`.
@@ -498,36 +590,56 @@ STOP gives back only this station's borrowed light and refuses new commands unti
 dashboard STOP. **The bridge cannot cancel an already accepted gesture or speech**, and stopping the
 client doesn't cancel it. This is not an emergency motor-off. Timeouts mean unknown, never retry or
 raise priority to force an action. Reconnects restore read-only subscriptions, never replay commands.
-IMU mode ([below](#imu-mode-of-the-lamp)) uses the real lease of the paired body, not bridge gaze.
+Moves and IMU mode ([below](#paired-control-of-the-lamp-moves-and-imu-mode)) use the real lease of the paired
+body, not bridge gaze.
 
 The integration is source-inferred and offline-fixture tested only. No lamp was contacted, SDK access
 enabled, dependencies installed, or movement/speech verified as part of this change.
 
-### IMU mode of the lamp
+### Paired control of the lamp: moves and IMU mode
 
-In IMU mode, the voice stick can also aim the lamp head. The command is the same as for the Polybot:
-`imu_mode` with `{"robot":"lamp","enabled":true}`, or **IMU mode on** on the dashboard. IMU mode steers one
-robot at a time: the station refuses `imu_mode` on the lamp while it steers the Polybot, and the reverse.
+With the paired control link, the agent can move the lamp (`fleet__lamp_move`), and the voice stick can aim
+the lamp head in IMU mode.
 
-The developer bridge has no cancellable body lease, so IMU mode uses the **current Rust lamp-control** protocol
-v1: [`control.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/docs/control.md)
+The developer bridge has no cancellable body lease, so the control link uses the **current Rust lamp-control**
+protocol v1: [`control.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/docs/control.md)
 and the [`lampos` SDK](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/sdk/python/README.md).
 The endpoint is `wss://<lamp host>:7731/v1`, with certificate pinning and owner pairing. There is no
 bridge gaze, SSH or direct servo fallback.
 
-1. Run `python3 -m pip install -e '.[lamp,lamp-imu]'` in the station environment.
+1. Run `python3 -m pip install -e '.[lamp,lamp-control]'` in the station environment.
 2. In the owner app, enable developer access and request an **owner pairing with the body grant**. Then run
    `python3 -m robomap.station.lamp_pair --config station.toml`. Type the eight-digit one-time code and the
    64-hex certificate fingerprint at its private prompts, never in shell history or TOML. The command pairs
-   only; it sends no motion. The private identity is in `~/.config/robomap/lamp-imu/`. If more than one
+   only; it sends no motion. The private identity is in `~/.config/robomap/lamp-control/`. If more than one
    pairing matches the host, set `[lamp] pairing` to the exact lamp ID.
-3. Set `[lamp] imu = true` and an `[inbox]` token in `station.toml`, and start the station. The lamp then
-   lists `imu_mode` in `can`. Startup and status never pair, move or take a lease.
-4. Turn IMU mode on. The station connects with the pairing and checks that the body knows its limits.
-   A missing pairing refuses the command with `unpaired` and the setup command. Connecting sends no motion.
-5. Aim with the stick as for the Polybot: turn it for yaw, tilt the top of the screen for pitch, and press B
-   to centre the yaw again.
-6. Turn IMU mode off: **IMU mode off**, `imu_mode` with `enabled: false`, or STOP.
+3. Set `[lamp] control = true` in `station.toml`, and start the station. The lamp then lists `lamp_move` in
+   `can`; with an `[inbox]` token it also lists `imu_mode`. Startup and status never pair, move or take a lease.
+   The first move or IMU mode on connects with the pairing and checks that the body knows its limits. A missing
+   pairing refuses the command with `unpaired` and the setup command. Connecting sends no motion.
+
+#### Moves
+
+Ask the agent, for example "lamp, look to your left, then up". The agent calls `fleet__lamp_move` with one to
+six poses: `yaw_deg` from -30 to 30 (positive is the lamp's own right) and `pitch_deg` from -15 to 15 (positive
+looks up), in degrees from the standing pose, and `hold_s` from 0 to 2 for each pose. The lampos SDK turns the
+poses into one `move` that eases through them and back to the standing pose, within the speeds of the body. A
+move lasts 1.5 to 10 s; the SDK refuses longer poses before anything is sent. The body still holds each joint
+to its own reach.
+
+The station takes its own body lease for the length of the move, sends the move, waits for the `done` of the
+body, and releases the lease. The call answers how the move ended: `finished`, `cut_short` or `dropped`. A lamp
+that does not report the end gets the length of the move as its wait. The station refuses a move during STOP,
+while IMU mode is on, and while another move plays; it refuses `lamp_gesture` while a move plays. STOP sends
+the lamp-control `stop` op, which ends the station's own move at once, and closes the link.
+
+#### IMU mode
+
+The command is the same as for the Polybot: `imu_mode` with `{"robot":"lamp","enabled":true}`, or **IMU mode
+on** on the dashboard. IMU mode steers one robot at a time: the station refuses `imu_mode` on the lamp while it
+steers the Polybot, and the reverse. Aim with the stick as for the Polybot: turn it for yaw, tilt the top of
+the screen for pitch, and press B to centre the yaw again. Turn IMU mode off: **IMU mode off**, `imu_mode` with
+`enabled: false`, or STOP.
 
 The first fresh aim takes this station's own 500 ms body lease and captures the live head pose as the centre;
 it sends no target. Each later aim renews the lease and sends a `joints` target. A full stick aim (pan or tilt
@@ -539,12 +651,12 @@ When the stick is silent for 0.5 s, or body state is older than 0.5 s, the stati
 lamp then returns to its own pose and life. IMU mode stays on, and the next fresh aim takes a new lease around
 the new live pose. A refusal (for example `busy` from another operator), a transport failure, or the loss of
 the lease ends the link, and the station turns IMU mode off. Nothing is retried or replayed, and the station
-never takes or releases another operator's lease. While IMU mode is on, the station refuses `lamp_gesture`;
-speech and lights still work. STOP releases the lease and ends IMU mode. Release is **not emergency
-motor-off**. The robot state shows the link as `imu_link`.
+never takes or releases another operator's lease. While IMU mode is on, the station refuses `lamp_gesture` and
+`lamp_move`; speech and lights still work. STOP releases the lease and ends IMU mode. Release is **not
+emergency motor-off**. The robot state shows the link as `control_link`.
 
-Offline checks: `python3 -m unittest tests.test_lampos tests.test_lamp_imu tests.test_lamp_imu_mode tests.test_lamp_pair`.
-IMU mode of the lamp is fixture-tested only; it was not tested on a lamp.
+Offline checks: `python3 -m unittest tests.test_lampos tests.test_lamp_control tests.test_lamp_fleet tests.test_lamp_pair`.
+Moves and IMU mode of the lamp are fixture-tested only; they were not tested on a lamp.
 
 ## Voice commands
 
@@ -786,6 +898,8 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | Gorino card: "does not answer as expected" or link lost | The Mac does not reach the Console, or does not trust its certificate | Open the address of `[gorino] console` in a browser on the Mac. Set `ca_file`. |
 | Gorino card: the Console says 'MuJoCo simulation' | The Console runs the simulator, but `target = "robot"` | Start Onboard with the robot, or set `target = "simulation"`. |
 | Gorino card: "The walk run did not start" | The Console refused the run, for example an older run is not over | Read the reason on the card. End the older run with Cancel skill in the Console. |
+| Gorino card: "The robot ended the walk run: ..." (`target = "m3"`) | The sidecar or the walk program ended the run | Read the reason on the card, and the output of the walk program at `/api/sidecar/log` of the sidecar. |
+| Gorino card: "needs 'm3 walk session'" | `console` is the address of an Onboard Console, not of the sidecar | Start the sidecar and `just gorino-tunnel`, and name the forwarded port in `console`. |
 | Gorino card: "did not confirm the end of the walk run" | The robot did not give its motors back in 30 s | Look at the robot, and at Run details in the Console. The station asks again. |
 | Camera of the Gorino is `lost`: "gives no picture" | The Console has no camera stream, or the Mac has no `ffmpeg` | Check the camera in the Console. `brew install ffmpeg`. |
 | `/venue3d` says that the files are missing | `data/venue3d/` does not exist | See "The 3D view". |

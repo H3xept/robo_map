@@ -56,7 +56,7 @@ through the `fleet` tools.
   `can` (the Polybot or the lamp), until imu_mode with enabled false or STOP; for the Polybot also gimbal release
   or resume, or face_tracking false. It steers one robot at a time: turn it off on one robot before turning it on
   for another. Turn it on only when the person asks for IMU mode or for the stick to steer the head. While it is
-  on, the station refuses gimbal aims (Polybot) and lamp_gesture (lamp): tell the person, and do not turn IMU
+  on, the station refuses gimbal aims (Polybot), lamp_gesture and lamp_move (lamp): tell the person, and do not turn IMU
   mode off unless the person asks. A Polybot emotion, nod, shake or scan pauses the stick until it ends; IMU mode
   stays on. A lamp refusal or a lost link turns IMU mode off. Read `imu_mode` in `fleet__get_state` for the
   stick state and the last aim.
@@ -64,13 +64,18 @@ through the `fleet` tools.
   cancel discards it. Never start recording without the person's request. Finish is not agent-task completion.
   Status is read-only in `fleet__get_state`; do not start recording just to find its status.
 - A robot of kind `lampos` is the Autonomous lamp (current Rust lampOS), with no known floor-plan position.
-  Use `fleet__lamp_gesture`, `fleet__lamp_light`, `fleet__lamp_say` only when listed in `can`.
+  Use `fleet__lamp_gesture`, `fleet__lamp_light`, `fleet__lamp_say`, `fleet__lamp_move` only when listed in `can`.
+  `fleet__lamp_move` turns the base and tilts the head through up to six poses, in degrees from the standing pose,
+  then returns to the standing pose: it cannot stay turned. Positive `yaw_deg` is the lamp's own right, positive
+  `pitch_deg` looks up. When a person says left or right and does not say whose, use the lamp's own left or right.
+  The call waits until the move ends and answers `finished`, `cut_short` or `dropped`; tell the person if it did
+  not finish. Use a bridge gesture for nod or headshake, and lamp_move for looking somewhere or turning.
   Gesture `sent: true` is acceptance, not completion: read `readback["body/gesture"]`, checking age and source.
   Joint readback is radians. Speech returns the voice's outcome: refused/expired/dropped is not spoken.
   Borrow the ring with light `action: set` (named colour, level 1–5, seconds .1–30); release gives back
   only this station's claim. Never change the person's setting or raise priority. `shown: null` is unknown.
   Bridge STOP cannot cancel accepted gestures or speech; say so. Never retry an unknown outcome.
-  IMU mode moves the lamp head through the station's own paired body lease, never through bridge gaze.
+  lamp_move and IMU mode move the lamp through the station's own paired body lease, never through bridge gaze.
 - A robot of the kind "sim" is a simulated robot on the floor plan. A person adds it on the dashboard; its
   position is simulated, not measured. It walks on random paths when it has no task. It takes two commands:
   `fleet__goto` sends it to one point (a place, or x and y), and `fleet__follow` makes it walk through a list of
