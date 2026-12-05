@@ -429,7 +429,7 @@ first sessions, keep the robot on its stand or on its safety line, and keep a pe
 3. Press **Go to**, then click the floor. Or press **Draw path**, click the points in order, and press **Send
    path**. A dashed line shows the way. The agent sends the same commands (`goto`, `follow`), and `walk` for a
    short move, for example "gorino, two steps forward".
-4. **STOP**, a spoken "stop" and the stop tool make the robot stand. The robot keeps its balance and the walk run
+4. **STOP**, a spoken "stop" (the word alone) and the stop tool make the robot stand. The robot keeps its balance and the walk run
    goes on. After Release STOP, the robot takes the next task.
 5. To end, hold the robot or put it on its stand. Then press **End walk run** and confirm. The robot switches its
    motors off. The card shows `walk run: not started` when the robot confirmed it.
@@ -559,8 +559,10 @@ speech into text with Parakeet on the Mac, and gives the text to the agent. The 
 
 What the station does with the text:
 
-- A text with the word "stop", "halt" or "freeze" stops every robot at once, before the agent reads the text. This
-  stop is the same as the agent tool `stop`: it does not press the STOP button of the dashboard.
+- A text that is only a stop word ("stop", "halt" or "freeze", also repeated: "Stop, stop!") stops every robot at once,
+  before the agent reads the text. A sentence with a stop word, such as "Halt the arm." or "sing Don't Stop
+  Believing", goes to the agent as a normal request. This stop is the same as the agent tool `stop`: it does not
+  press the STOP button of the dashboard.
 - The station gives the text to the agent as the message `Voice: <text>`, through the wake hook of the Gateway.
   The answer of the agent is in the chat at http://127.0.0.1:18789/.
 - The dashboard shows the text that the station heard, and whether the agent got it.
