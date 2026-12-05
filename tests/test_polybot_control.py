@@ -210,6 +210,7 @@ class ControlSafetyTest(unittest.TestCase):
                      (('nod', 9), ('shake', 10), ('scan', 11), ('resume', 15))]
         commands += [('prompt', {'action': action}, code) for action, code in
                      (('start', 12), ('finish', 13), ('cancel', 14))]
+        commands += [('face_tracking', {'enabled': True}, 16), ('face_tracking', {'enabled': False}, 17)]
         for kind, arguments, code in commands:
             with self.subTest(kind=kind, arguments=arguments):
                 h = Harness()
@@ -465,10 +466,11 @@ class ControlSafetyTest(unittest.TestCase):
             path.write_text(json.dumps({'updated_at': 100, 'running': True, 'stick_manual': False,
                                         'pan_us': 1500, 'tilt_us': 1450, 'command_phase': 'dictating',
                                         'command_error': 'room transcript', 'transcript': 'private room',
-                                        'key': KEY.hex(), 'expression': 'curious'}))
+                                        'key': KEY.hex(), 'expression': 'curious', 'face_tracking': False}))
             state = helper.safe_status(path, now=100)
             self.assertEqual(state['command_phase'], 'dictating')
             self.assertEqual(state['pan_us'], 1500)
+            self.assertIs(state['face_tracking'], False)
             self.assertNotIn('private', json.dumps(state))
             self.assertNotIn('transcript', json.dumps(state))
             self.assertNotIn(KEY.hex(), json.dumps(state))
@@ -487,7 +489,10 @@ class ControlSafetyTest(unittest.TestCase):
                    ('gimbal', {'action': 'aim', 'seconds': 11}),
                    ('gimbal', {'action': 'aim', 'seconds': 10**1000}),
                    ('prompt', {'action': 'submit', 'text': 'arbitrary root text'}),
-                   ('emotion', {'mode': 'unknown'})]
+                   ('emotion', {'mode': 'unknown'}),
+                   ('face_tracking', {'enabled': 1}),
+                   ('face_tracking', {'enabled': 'false'}),
+                   ('face_tracking', {})]
         for kind, arguments in invalid:
             with self.subTest(kind=kind, arguments=arguments):
                 h = Harness()

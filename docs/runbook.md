@@ -161,13 +161,14 @@ key stays on the Pi. Installation does not restart the camera/tracker, move moto
 The helper talks only to the existing tracker owner; it never writes PWM or opens the eye serial device.
 
 The robot appears in Fleet even without a localization camera; its position remains unknown until a real camera
-supplies one. The dashboard and agent use the same three tools:
+supplies one. The dashboard and the agent use the first three tools; only the agent has `face_tracking`:
 
 | Tool | Controls |
 |---|---|
 | `emotion` | `curious`, `delighted`, `surprised`, `love`, `sleepy`, `angry`, `sad`, `excited` |
 | `gimbal` | `aim` with normalized integer pan/tilt -1000..1000 and a finite 0.1..10-second hold; `release`, `resume`, `nod`, `shake`, `scan` |
 | `prompt` | `start`, `finish`, `cancel` for the existing onboard-microphone dictation override |
+| `face_tracking` | `enabled: true` turns on the onboard face-following loop; `enabled: false` holds the head straight ahead |
 
 For example, the agent calls `emotion` with `{"robot":"polybot","mode":"curious"}`. A gimbal aim is bounded:
 `{"robot":"polybot","action":"aim","pan":200,"tilt":0,"seconds":0.25}`. The dashboard's held controls refresh
@@ -179,9 +180,22 @@ Prompt Start deliberately activates the Pi microphone's existing dictation workf
 text to the existing onboard agent, and Cancel drops an unsubmitted prompt. Acceptance is not completion of the
 agent's work. Opening the dashboard does not start recording.
 
+### Face tracking mode
+
+Face tracking is off when the tracker starts. The head then holds the gimbal's boot home (the default position,
+straight ahead), and the eyes keep their idle gaze. The tracker still detects faces: a face still turns the eyes
+green and still opens voice listening. It starts no ambient or search head motion. Explicit emotions, gestures,
+aims and prompts work in both modes. `face_tracking` with `{"robot":"polybot","enabled":true}` turns on the full
+face-following loop again; a tracker restart turns it off. `get_state` reports the mode as `face_tracking`.
+
+The station sends tracker actions 16 (on) and 17 (off). The tracker on the Pi needs a matching change:
+[polybot-tracker-face-tracking.patch](polybot-tracker-face-tracking.patch) patches
+`/usr/local/sbin/cerberus-face-tracker` and `/home/orangepi/DualEye/stick_control.py`. An unpatched tracker
+rejects these actions, and the tool reports the refusal.
+
 **STOP is not motor power-off for Polybot.** It ends station overrides and blocks new station commands until
-Release STOP. Releasing an override returns control to the existing onboard autonomy, which may continue face
-tracking. Use the robot's physical/operator safety controls for an emergency. The transport-inhibit marker
+Release STOP. Releasing an override returns control to the existing onboard autonomy, which follows faces when
+face tracking is on. Use the robot's physical/operator safety controls for an emergency. The transport-inhibit marker
 `/etc/cerberus-motors-disabled` is never bypassed or cleared by this integration.
 
 ### Verify without moving or recording
@@ -192,7 +206,7 @@ curl --fail http://127.0.0.1:8780/api/state
 ```
 
 The configured robot should report `link: "ok"` and `state_live: true`; without a localization camera its
-`pose` remains null. MCP `tools/list` exposes `emotion`, `gimbal` and `prompt`. Opening, refreshing or leaving an
+`pose` remains null. MCP `tools/list` exposes `emotion`, `gimbal`, `prompt` and `face_tracking`. Opening, refreshing or leaving an
 untouched control panel must send no `/api/command` requests. A supervised `gimbal` request with
 `action: "release"` checks real tracker acknowledgment without sending ARM/AIM or starting dictation.
 Physical aiming, emotions and microphone capture require separate operator-supervised acceptance; software

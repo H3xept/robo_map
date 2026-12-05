@@ -49,6 +49,9 @@ through the `fleet` tools.
 - `fleet__prompt` controls the existing onboard microphone: start begins dictation, finish accepts/submits it,
   cancel discards it. Never start recording without the person's request. Finish is not agent-task completion.
   Status is read-only in `fleet__get_state`; do not start recording just to find its status.
+- `fleet__face_tracking` with `enabled: false` makes Polybot look straight ahead in its default position and stop
+  following faces; `enabled: true` turns the onboard face tracking back on. Off is the default after the tracker
+  starts. Change it only when the person asks. `fleet__get_state` shows `face_tracking`.
 - A robot of the kind "sim" is a simulated robot on the floor plan. A person adds it on the dashboard; its
   position is simulated, not measured. It walks on random paths when it has no task. It takes two commands:
   `fleet__goto` sends it to one point (a place, or x and y), and `fleet__follow` makes it walk through a list of
