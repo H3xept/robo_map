@@ -41,11 +41,18 @@ fps = 2.0
 # bind = "0.0.0.0"
 # token = "change-me"                 # every device sends this token; make one with: openssl rand -hex 24
 
-# The robot arm. The agent can make it wave. Leave this section out when the arm is not there.
+# The robot arm. The agent can make it wave, and draw the graph of a function in the air ("graph x squared").
+# Leave this section out when the arm is not there.
 # [arm]
 # host = "root@192.168.116.102"       # the computer of the arm
 # name = "arm"
 # wave = "wave"                       # the motion robomap/station/motions/wave.json (python3 -m robomap.station.motion wave)
+# The board of the graphs: a vertical rectangle in front of the arm. The station refuses a board that the arm cannot
+# reach with the gripper level. python3 -m robomap.station.graph "x**2" -2 2 shows a plan without the arm.
+# board_forward_m = 0.40              # distance in front of the axis of the base joint
+# board_up_m = 0.42                   # height of its centre above the foot of the arm
+# board_width_m = 0.30
+# board_height_m = 0.20
 
 # The shoulder robot (Orange Pi with a camera that can yaw and pitch). The station reads its tracking state.
 # [shoulder]
