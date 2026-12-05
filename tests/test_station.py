@@ -582,22 +582,25 @@ class SettingsTest(unittest.TestCase):
 
     def test_mistakes_are_named(self):
         cases = {
-            '[[camera]]\nname = "a"\nkind = "push"': "token",
-            '[[camera]]\nname = "a"\nkind = "usb"': "kind must be one of",
-            '[[camera]]\nname = "a b"\nkind = "maixcam-usb"': "letters, digits",
+            '[[camera]]\nname = "a"\nkind = "push"\nfocal_px = 500': "token",
+            '[[camera]]\nname = "a"\nkind = "push"\n[inbox]\ntoken = "t"': "focal_px",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 0': "focal_px must be",
+            '[[camera]]\nname = "a"\nkind = "usb"\nfocal_px = 500': "kind must be one of",
+            '[[camera]]\nname = "a b"\nkind = "maixcam-usb"\nfocal_px = 500': "letters, digits",
             '[halo]\nhots = "x"': "hots",
             '[shoulder]\nhost = "pi"\ncamera = "none"': "not the name of a [[camera]]",
             '[arm]\nname = "arm"': "host",
-            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[[robot]]\nname = "r"\ncamera = "b"': "not the name of a [[camera]]",
-            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[[robot]]\nname = "a"\n[[robot]]\nname = "r"\ncamera = "a"':
-                "one robot only",
-            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[[camera]]\nname = "b"\nkind = "maixcam-usb"\n'
-            '[[robot]]\nname = "a"\ncamera = "b"': "its own name",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[[robot]]\nname = "r"\ncamera = "b"':
+                "not the name of a [[camera]]",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[[robot]]\nname = "a"\n[[robot]]\nname = "r"\n'
+            'camera = "a"': "one robot only",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[[camera]]\nname = "b"\nkind = "maixcam-usb"\n'
+            'focal_px = 500\n[[robot]]\nname = "a"\ncamera = "b"': "its own name",
             '[station]\nport = "8780"': "port must be of type int",
             '[voice]\npython = ""': "must name the command",
             '[voice]\npython = "uv \'run"': "not a command",
-            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[camera.mount]\nyaw_deg = 270': "yaw_deg must be",
-            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\n[camera.mount]\nup_m = 1': "up_m",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[camera.mount]\nyaw_deg = 270': "yaw_deg must be",
+            '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[camera.mount]\nup_m = 1': "up_m",
         }
         for text, expected in cases.items():
             with self.subTest(text=text), self.assertRaises(settings.SettingsError) as error:

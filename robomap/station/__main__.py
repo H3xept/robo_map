@@ -57,6 +57,9 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--step", type=int, default=2, help="replay every n-th picture")
     parser.add_argument("--replay-cameras", type=int, default=1, metavar="N",
                         help="replay the folder as N cameras at the same time, to measure the rate with N cameras")
+    parser.add_argument("--replay-focal", type=float, default=745.0, metavar="PX",
+                        help="calibrated focal length of the camera that took the replayed pictures, in pixels "
+                             "(745 = the MaixCAM2 at 1280x720, which took walk-b/frames/maixcam)")
     parser.add_argument("--compare", default="out/fixes-walk-b_frames_maixcam.csv",
                         help="batch fixes on the Halo, relative to its data root, that the replay is checked against")
     parser.add_argument("--playback", metavar="SESSION", type=Path, help="folder of a recorded session")
@@ -67,8 +70,8 @@ def arguments() -> argparse.Namespace:
         parser.error("use --replay or --playback, not both")
     if args.playback and args.record:
         parser.error("--record cannot record a playback")
-    if args.speed <= 0 or args.step < 1 or args.replay_cameras < 1:
-        parser.error("--speed, --step and --replay-cameras must be positive")
+    if args.speed <= 0 or args.step < 1 or args.replay_cameras < 1 or args.replay_focal <= 0:
+        parser.error("--speed, --step, --replay-cameras and --replay-focal must be positive")
     return args
 
 
@@ -174,11 +177,11 @@ def main() -> int:
         elif names:
             say(f"copying the locator to the Halo ({settings.halo.host})")
             deploy(settings.halo)
-            for name in names:                              # the replay measures a camera that the Halo has never seen
+            for name in names:
                 camera = settings.camera(name) if mode == "live" else None
                 mount = dataclasses.asdict(camera.mount) if camera and camera.mount else None
-                links.append(Link(tracker, settings.halo, name, forget_focal=mode == "replay", recorder=recorder,
-                                  mount=mount))
+                focal = camera.focal_px if camera else args.replay_focal
+                links.append(Link(tracker, settings.halo, name, focal, recorder=recorder, mount=mount))
                 links[-1].start()
         else:
             say("station.toml has no camera: the dashboard shows the robots only")
