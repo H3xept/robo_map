@@ -212,7 +212,8 @@ The station sends no command to this robot.
 ## The robot arm
 
 Add the `[arm]` section to `station.toml`. The station then runs `robomap/devices/arm_sidecar.py` on the arm
-computer over ssh. The agent can make the arm wave ("wave" in the chat).
+computer over ssh. The agent can make the arm wave ("wave" in the chat) and draw the graph of a function in the air
+("graph x squared", by chat or by voice).
 
 The wave is a motion that a person recorded on the teleoperation rig of the Halo:
 `robomap/station/motions/wave.json`. The arm plays it from its own rest pose. Each joint moves by the change that
@@ -221,6 +222,57 @@ the recording shows. Joints that stand still in the recording stay off, and the 
 Stand next to the arm, with its power switch in reach, each time the arm can move. STOP on the dashboard takes the
 arm back to its rest pose, then the motors switch off. The sidecar does the same when the station is silent for 2 s.
 When a motor goes off or a joint does not follow its target, all motors switch off at once. A raised arm then falls.
+
+### The limits of every motion
+
+The sidecar refuses a wave or a graph before a motor switches on when the motion breaks one of these limits. The
+values are in `arm_sidecar.py`.
+
+| Limit | Value |
+|---|---|
+| Angle of each joint (`LIMITS_DEG`) | J1 −140 to 140°, J2 and J3 −180 to 2°, J4 −75 to 85°, J5 and J6 −80 to 80° |
+| Speed of each joint (`TOP_DEG_S`) | J1 and J2 90°/s, J3 120°/s, J4 to J6 180°/s |
+| Acceleration of each joint over 0.1 s (`TOP_DEG_S2`) | J1 and J2 300°/s², J3 400°/s², J4 to J6 900°/s² |
+| Height of the elbow, the wrist and the tip of the gripper (`FLOOR_M`) | at least 5 cm above the foot of the arm |
+| Time of the motion (`MAX_S`) | 40 s |
+
+The height check uses the vendor model of the arm (`CHAIN`, from `ReBot_Arm_DM.urdf` of Seeed-Projects/reBot-DevArm).
+
+### Graphs of functions
+
+The agent turns the spoken function into a formula ("x squared" becomes `x**2`) and calls the `graph` tool. The
+station (`robomap/station/graph.py`) scales the curve to fill the board: a vertical rectangle in front of the arm,
+30 cm wide and 20 cm high by default, centred 40 cm in front of the base joint and 42 cm above the foot of the arm.
+For a person who faces the arm, x grows to the right and y grows up. `board_left_m` moves the board to the left of
+that person (a negative value moves it to the right). The tip of the gripper stays level and draws
+the curve at 10 cm/s at most. It slows down in sharp turns. The station slows the whole drawing down when a joint
+would need more than half of its speed or acceleration limit.
+
+The arm moves from its rest pose to the left end of the curve at 30°/s, draws the curve once, and goes back to the
+rest pose. A graph takes about 15 s in total. STOP takes the arm back to the rest pose from any point of the curve.
+
+See a plan without the arm, with the board of `station.toml`:
+
+```
+python3 -m robomap.station.graph "x**2" -2 2
+python3 -m robomap.station.graph "sin(x)" -6.28 6.28 --y-range -1.5 1.5
+```
+
+The plan prints the time and, for each joint, the range, the top speed and the top acceleration next to the limits.
+
+The first time on a new arm:
+
+1. Clear the space within 80 cm of the arm: that is its reach. Keep the power switch in reach.
+2. Make the board smaller for the first run, for example `board_width_m = 0.10` and `board_height_m = 0.06`, then
+   restart the station.
+3. Ask the agent to "graph x squared". Check that the arm rises to the front, that the gripper points forward and
+   level, and that the tip draws a parabola open at the top.
+4. When the arm moves another way (for example the gripper points down, or the curve is upside down), press STOP.
+   The model of the arm in `CHAIN` then does not match the zero or the direction of a motor.
+5. Set the board back to its full size.
+
+The motors hold the arm with a stiffness and no gravity compensation, so the extended arm sags a little: the curve
+can sit 1 to 2 cm lower than the board.
 
 ### Record a new wave
 
@@ -340,7 +392,9 @@ python3 -m robomap.station --record                     # writes data/sessions/<
 python3 -m robomap.station --playback data/sessions/<time> [--speed 2] [--loop]
 ```
 
-To put a session in git, copy only `venue.json` and `answers.jsonl`. `venue/sample-session/` is such a copy.
+To put a session in git, copy only `venue.json` and `answers.jsonl`. `venue/sample-session/` is such a copy. The
+playback of a session with pictures shows them in the Feeds tab of the dashboard; a copy without pictures shows
+none.
 
 ## Acceptance test (replay)
 

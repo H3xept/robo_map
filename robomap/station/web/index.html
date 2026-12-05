@@ -134,7 +134,7 @@ details li + li{margin-top:4px}
 .floor.picking #over{cursor:crosshair}
 .pick-num{font:600 11px/1 var(--mono);fill:var(--floor-ink)}
 
-/* ---- the panel tabs: fleet, chat, log ---- */
+/* ---- the panel tabs: fleet, feeds, chat, log ---- */
 .tabs{flex:none;display:flex;padding:8px 16px 0;border-bottom:1px solid var(--enamel-line)}
 .tabs button{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;background:none;border:0;border-bottom:3px solid transparent;padding:9px 6px 6px;font:17px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted)}
 .tabs button:hover{color:var(--paint)}
@@ -191,12 +191,31 @@ details li + li{margin-top:4px}
 .ev .what{overflow-wrap:anywhere;white-space:pre-wrap}
 .ev.read .what{color:var(--paint-muted)}
 
+/* ---- the live feeds of the cameras ---- */
+.panel.feeds{width:clamp(340px,46vw,760px)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;padding:14px 0 0}
+.tiles .empty{grid-column:1/-1}
+.tile{background:var(--enamel-2);border-radius:6px;overflow:hidden;display:flex;flex-direction:column;margin:0}
+.tile header{display:flex;align-items:center;gap:8px;padding:8px 10px}
+.tile .sw{width:12px;height:12px;border-radius:50%;border:1.5px solid #E9EDE6;flex:none}
+.tile .name{font-weight:600;overflow-wrap:anywhere}
+.tile .kind{font:12px/1 var(--mono);color:var(--paint-muted);white-space:nowrap}
+.tile .link{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--paint-muted);white-space:nowrap}
+.screen{position:relative;aspect-ratio:16/9;background:#141A18;display:grid;place-items:center}
+.screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.screen.old img{filter:grayscale(1) brightness(.7)}
+.screen .none{margin:0;padding:12px 16px;text-align:center;font-size:13px;color:var(--paint-muted)}
+.stamp{position:absolute;left:8px;bottom:8px;font:11px/1 var(--mono);background:#000B;color:var(--paint);padding:4px 6px 3px;border-radius:3px}
+.screen.old .stamp{background:var(--old);color:#fff}
+.tile figcaption{padding:7px 10px 9px;font-size:13px;color:var(--paint-muted);overflow-wrap:anywhere}
+.tile figcaption b{color:var(--paint);font-weight:600}
+
 @media (max-width:1000px){.feed span:last-child{display:none}.mode i{display:none}}
 @media (max-width:760px){
   body{overflow:auto}
   .app{flex-direction:column}
   .floor{flex:none;height:58vh}
-  .panel,.panel.wide{width:auto;border-left:0;border-top:1px solid var(--enamel-line);overflow:visible}
+  .panel,.panel.wide,.panel.feeds{width:auto;border-left:0;border-top:1px solid var(--enamel-line);overflow:visible}
   .pane{overflow:visible}
   .chat{height:72vh}
   .bar{gap:10px;padding-left:12px}
@@ -236,6 +255,7 @@ details li + li{margin-top:4px}
   <aside class=panel id=panel aria-label="Station">
     <nav class=tabs role=tablist aria-label="Panel">
       <button type=button role=tab id=tab-fleet aria-controls=pane-fleet aria-selected=true>Fleet</button>
+      <button type=button role=tab id=tab-feeds aria-controls=pane-feeds aria-selected=false tabindex=-1>Feeds <small id=feeds-n></small></button>
       <button type=button role=tab id=tab-chat aria-controls=pane-chat aria-selected=false tabindex=-1>Chat <i class=dot id=chat-dot hidden></i></button>
       <button type=button role=tab id=tab-log aria-controls=pane-log aria-selected=false tabindex=-1>Log <small id=log-n></small></button>
     </nav>
@@ -252,6 +272,9 @@ details li + li{margin-top:4px}
         <li><svg width=22 height=22 viewBox="-11 -11 22 22" aria-hidden=true><rect x=-7 y=-7 width=14 height=14 rx=3 fill="#7340DB" stroke="#fff" stroke-width=2 /></svg>Square: a simulated robot; it walks at random until it gets a command</li>
         <li><svg width=22 height=22 viewBox="0 0 22 22" aria-hidden=true><path d="M2 19L11 12L17 6" fill=none stroke="#7340DB" stroke-width=2.5 stroke-dasharray="4 3" /><circle cx=17 cy=6 r=3.5 fill="#fff" stroke="#7340DB" stroke-width=2 /></svg>Dashed line: the way of a simulated robot to the end of its task</li>
       </ul></details>
+    </div>
+    <div class=pane id=pane-feeds role=tabpanel aria-labelledby=tab-feeds hidden>
+      <div class=tiles id=tiles></div>
     </div>
     <div class="pane chat" id=pane-chat role=tabpanel aria-labelledby=tab-chat hidden>
       <ol class=messages id=messages aria-live=polite aria-label="Chat with the OpenClaw agent"></ol>
@@ -832,13 +855,18 @@ function onState(state) {
   showStop(stopPressed);
   if (state.voice !== undefined) $('talk').hidden = !state.voice;
   if (state.mode) showMode(state.mode);
+  if (state.mode) stationMode = state.mode;
   carriers.clear();
+  places.clear();
   for (const robot of state.robots || []) if (robot.camera) carriers.set(robot.camera, robot.robot);
+  for (const person of state.people || []) places.set(person.name, person.nearest_place);
+  for (const robot of state.robots || []) if (robot.camera) places.set(robot.camera, robot.nearest_place);
   learnNames([...(state.people || []).map(p => p.name), ...(state.cameras || []).map(c => c.name),
               ...(state.robots || []).map(r => r.camera).filter(Boolean)]);
   if (state.people) showPeople(state.people);
   if (state.robots) showRobots(state.robots);
   if (state.cameras) showCameras(state.cameras);
+  if (tab === 'feeds') drawFeeds();
   const lost = (state.cameras || []).filter(c => c.state === 'lost');
   alertSet('cameras', lost.length ? `${lost.map(c => c.name).join(', ')}: ${lost[0].message || 'the camera is lost'}` : '', 'warn');
   if (state.robots) robotNames = state.robots.map(r => r.robot);
@@ -1187,8 +1215,8 @@ function drawPick() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The panel tabs: Fleet, Chat, Log.
-const TABS = ['fleet', 'chat', 'log'];
+// The panel tabs: Fleet, Feeds, Chat, Log.
+const TABS = ['fleet', 'feeds', 'chat', 'log'];
 let tab = 'fleet';
 function showTab(name) {
   if (name !== 'fleet') endAllAims();
@@ -1198,8 +1226,10 @@ function showTab(name) {
     $(`tab-${t}`).tabIndex = t === tab ? 0 : -1;
     $(`pane-${t}`).hidden = t !== tab;
   }
-  $('panel').classList.toggle('wide', tab !== 'fleet');
+  $('panel').classList.toggle('wide', tab === 'chat' || tab === 'log');
+  $('panel').classList.toggle('feeds', tab === 'feeds');
   try { localStorage.setItem('robomap.tab', tab); } catch { /* private mode: the tab is not kept */ }
+  if (tab === 'feeds') { drawFeeds(); loadFrames(); }
   if (tab === 'chat') { $('chat-dot').hidden = true; drawChat(true); }
   if (tab === 'log') drawLog();
 }
@@ -1210,6 +1240,148 @@ document.querySelector('.tabs').addEventListener('keydown', event => {
   showTab(TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length]);
   $(`tab-${tab}`).focus();
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// The live feeds: the newest picture of each camera (tracker.frame). The event stream gives the number of each new
+// picture. The page gets the picture itself (GET /api/frame) only while the Feeds tab shows, with one request per
+// camera at a time: a slow page skips pictures and never falls behind.
+const feeds = new Map();       // camera -> {n, taken: the newest picture; shown, shownTaken: the one on the screen; url, busy, error, times, tile}
+const places = new Map();      // camera -> the nearest named place of its person or robot (state.people, state.robots)
+let stationMode = '', feedsGen = 0, tilesKey = '';
+const RATE_MS = 10000;         // the picture rate counts the pictures of this time
+const feedsShown = () => tab === 'feeds' && !document.hidden;
+const pictureAge = ms => ms < 10000 ? `${(Math.max(0, ms) / 1000).toFixed(1)} s` : ageText(ms);
+
+function feedOf(name) {
+  let f = feeds.get(name);
+  if (!f) {
+    f = {n: 0, taken: 0, shown: 0, shownTaken: 0, url: '', busy: false, error: '', times: [], tile: null};
+    feeds.set(name, f);
+  }
+  return f;
+}
+
+// The snapshot of the event stream: the station may have started again, so its picture numbers start again.
+function resetFeeds(frames) {
+  feedsGen++;
+  for (const f of feeds.values()) { f.n = f.shown = 0; f.times = []; }
+  for (const [name, info] of Object.entries(frames || {})) Object.assign(feedOf(name), {n: info.n, taken: info.taken});
+  if (tab === 'feeds') { drawFeeds(); loadFrames(); }
+}
+
+function onFrame(name, n, taken) {
+  const f = feedOf(name), now = serverNow();
+  if (n > f.n) Object.assign(f, {n, taken});
+  f.times.push(now);
+  while (f.times.length && now - f.times[0] > RATE_MS) f.times.shift();
+  if (!f.tile && tab === 'feeds') drawFeeds();
+  loadFrame(name);
+}
+
+function loadFrames() {
+  for (const name of feeds.keys()) loadFrame(name);
+}
+
+async function loadFrame(name) {
+  const f = feeds.get(name);
+  if (!f || f.busy || f.n <= f.shown || !feedsShown()) return;
+  f.busy = true;
+  const asked = f.n, gen = feedsGen;
+  let url = '', shown = asked, shownTaken = f.taken, error = '';
+  try {
+    const response = await fetch(`/api/frame?camera=${encodeURIComponent(name)}`, {cache: 'no-store'});
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `the station answered ${response.status}`);
+    shown = Number(response.headers.get('X-Frame-N')) || asked;
+    shownTaken = Number(response.headers.get('X-Frame-Taken')) || f.taken;
+    url = URL.createObjectURL(await response.blob());
+  } catch (failure) {
+    error = `The picture did not load (${failure.message}). The next picture tries again.`;
+  }
+  f.busy = false;
+  if (gen !== feedsGen) {                        // a new snapshot came meanwhile: its numbers count
+    if (url) URL.revokeObjectURL(url);
+  } else {
+    const old = url && f.url;
+    if (url) Object.assign(f, {url, shownTaken});
+    Object.assign(f, {shown, error, n: Math.max(f.n, shown)});
+    drawFeed(name);
+    if (old) URL.revokeObjectURL(old);
+  }
+  loadFrame(name);
+}
+
+function feedTile() {
+  const tile = element('figure', 'tile');
+  const head = element('header', '', null, tile);
+  tile.sw = element('span', 'sw', null, head);
+  tile.name = element('span', 'name', null, head);
+  tile.kind = element('span', 'kind', null, head);
+  const link = element('span', 'link', null, head);
+  tile.lamp = element('span', 'lamp', null, link);
+  tile.state = element('span', '', null, link);
+  tile.screen = element('div', 'screen', null, tile);
+  tile.img = element('img', '', null, tile.screen);
+  tile.none = element('p', 'none', null, tile.screen);
+  tile.stamp = element('span', 'stamp', null, tile.screen);
+  tile.stamp.title = 'Age of this picture';
+  tile.caption = element('figcaption', '', null, tile);
+  return tile;
+}
+
+function noPicture(info) {
+  if (info.state === 'lost') return info.message || 'The camera is lost.';
+  if (stationMode === 'playback') return 'No picture: this session has none. A session from --record keeps its pictures.';
+  return 'No picture yet. The newest picture of the camera shows here.';
+}
+
+function drawFeed(name) {
+  const f = feeds.get(name), tile = f && f.tile;
+  if (!tile) return;
+  const info = cameraStates.get(name) || {state: 'unknown', message: ''};
+  const age = serverNow() - f.shownTaken, old = !!f.url && age > OLD_MS;
+  tile.sw.style.background = old ? OLD_COLOUR : colourOf(name);
+  tile.name.textContent = shownName(name);
+  tile.kind.textContent = carriers.has(name) ? `camera ${name}` : 'camera';
+  tile.lamp.className = `lamp ${lampOf(info.state)}`;
+  tile.state.textContent = info.state;
+  if (f.url && tile.img.getAttribute('src') !== f.url) tile.img.src = f.url;
+  tile.img.alt = `Newest picture of the camera ${name}`;
+  tile.img.hidden = !f.url;
+  tile.screen.classList.toggle('old', old);
+  tile.stamp.hidden = !f.url;
+  tile.stamp.textContent = `${pictureAge(age)} old${f.error ? ' · the next one did not load' : ''}`;
+  tile.none.hidden = !!f.url;
+  tile.none.textContent = f.error || (f.n ? 'Loading the picture…' : noPicture(info));
+
+  const parts = [];
+  if (f.times.length >= 2) {
+    const perS = (f.times.length - 1) / ((f.times[f.times.length - 1] - f.times[0]) / 1000 || 1);
+    parts.push(perS >= 1 ? `${perS.toFixed(1)} pictures/s` : `${Math.round(perS * 60)} pictures/min`);
+  }
+  const last = cams.get(name)?.last, place = places.get(name);
+  if (last) parts.push(last.fix ? 'fix' : `no fix${last.rejected ? `: ${last.rejected}` : ''}`);
+  tile.caption.replaceChildren();
+  if (place) {
+    tile.caption.append('near ');
+    element('b', '', place.name, tile.caption);
+    tile.caption.append(`, ${place.distance_m.toFixed(1)} m${parts.length ? ' · ' : ''}`);
+  }
+  tile.caption.append(parts.join(' · ') || (place ? '' : 'No position yet'));
+}
+
+function drawFeeds() {
+  const names = [...new Set([...cameraStates.keys(), ...feeds.keys()])].filter(name => !cams.get(name)?.sim).sort();
+  $('feeds-n').textContent = names.length || '';
+  if (tab !== 'feeds') return;
+  const key = names.join('\n');
+  if (key !== tilesKey) {
+    tilesKey = key;
+    $('tiles').replaceChildren(...(names.length ? names.map(name => (feedOf(name).tile ||= feedTile()))
+      : [element('p', 'empty', 'This station has no cameras. Add a [[camera]] to station.toml.')]));
+  }
+  for (const name of names) drawFeed(name);
+}
+document.addEventListener('visibilitychange', loadFrames);
 
 // ---------------------------------------------------------------------------------------------------------------
 // The event log of the station (journal.py): the chat, the tool calls of the agent, the buttons, the robot commands.
@@ -1228,6 +1400,7 @@ function richText(text, parent) {
 function toolText(tool, a) {
   if (tool === 'get_state') return 'read the state';
   if (tool === 'wave') return `wave ${a.robot}${a.times ? `, ${a.times} time${a.times === 1 ? '' : 's'}` : ''}`;
+  if (tool === 'graph') return `graph on ${a.robot}: y = ${a.function}, x from ${a.x_min} to ${a.x_max}${a.y_min !== undefined ? `, y from ${a.y_min} to ${a.y_max}` : ''}`;
   if (tool === 'wait') return `wait for task ${(a.tasks || []).join(', ')}, ${a.seconds} s at most`;
   if (tool === 'stop') return `stop ${a.robot}`;
   if (tool === 'goto') return `goto ${a.robot} → ${a.place || `x ${a.x}, y ${a.y}`}`;
@@ -1290,7 +1463,7 @@ function onLogged(event) {
 
 // ---- the chat ----
 let chatOn = false, chatKnown = false, sending = false;
-const ASKS = ['Where is everyone?', 'Wave the arm', 'What can the robots do?'];
+const ASKS = ['Where is everyone?', 'Wave the arm', 'Graph x squared with the arm', 'What can the robots do?'];
 
 // The person message that waits for its answer, or null. It comes from the log, so every open page shows it.
 function waiting() {
@@ -1507,6 +1680,9 @@ function connect() {
       view = null;
       drawCams();
       drawCameraRows();
+      resetFeeds(m.frames);
+    } else if (m.type === 'frame') {
+      onFrame(m.camera, m.n, m.taken);
     } else if (m.type === 'answer') {
       apply(m);
       drawCams();
@@ -1514,6 +1690,7 @@ function connect() {
       learnNames(Object.keys(m.cameras || {}));
       for (const [name, info] of Object.entries(m.cameras || {})) cameraStates.set(name, info);
       drawCameraRows();
+      drawFeeds();
     } else if (m.type === 'venue') {
       loadVenue();
     } else if (m.type === 'log') {
@@ -1531,7 +1708,7 @@ function connect() {
 }
 
 new ResizeObserver(() => { view = null; drawCams(); }).observe($('floor'));
-setInterval(() => { drawCams(); drawCameraRows(); }, 1000);
+setInterval(() => { drawCams(); drawCameraRows(); drawFeeds(); }, 1000);
 setInterval(() => { if (tab === 'log') drawLanes(); if (waiting()) drawChat(false); }, 2000);
 try { showTab(localStorage.getItem('robomap.tab')); } catch { showTab('fleet'); }
 loadVenue();
