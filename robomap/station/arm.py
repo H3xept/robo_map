@@ -11,8 +11,10 @@ import json
 import math
 import os
 import select
+import secrets
 import shlex
 import subprocess
+import threading
 import time
 
 from robomap.devices import arm_sidecar as sidecar
@@ -29,7 +31,7 @@ JOINTS = {1: "base", 2: "shoulder", 3: "elbow", 4: "wrist 1", 5: "wrist 2", 6: "
 
 class Arm:
     kind = "arm"
-    can = ["wave", "graph"]
+    can = ["wave", "graph", "imu_control"]
     camera = ""                                   # the arm carries no camera: it has no position
 
     def __init__(self, config: settings.Arm):
@@ -52,30 +54,118 @@ class Arm:
         self.heard = -math.inf                    # time of the newest report on the monotonic clock
         self.pinged = 0.0
         self.ssh: subprocess.Popen | None = None
+        self._imu_condition = threading.Condition(threading.RLock())
+        self._imu_epoch = 0
+        self._imu_serial = 0
+        self._imu_session = ""
+        self._imu_pending = {}
+        self._imu_state = {"enabled": False, "state": "disabled", "origin_deg": None,
+                           "controlled_joints": [1, 3], "restored": False, "problem": None}
+
+    @property
+    def imu_epoch(self):
+        with self._imu_condition:
+            return self._imu_epoch
+
+    @property
+    def imu_state(self):
+        with self._imu_condition:
+            state = dict(self._imu_state)
+            state["controlled_joints"] = list(state["controlled_joints"])
+            if state["origin_deg"] is not None:
+                state["origin_deg"] = list(state["origin_deg"])
+            return state
+
+    def _interrupt_imu(self, problem):
+        self._imu_epoch += 1
+        for pending in self._imu_pending.values():
+            if pending["action"] not in ("release", "disable"):
+                pending["error"] = problem
+        self._imu_condition.notify_all()
+
+    def _small_write(self, command):
+        """Never queue/retry an IMU target behind a full SSH pipe."""
+        if self.pipe is None:
+            raise OSError("the arm SSH link is unavailable")
+        data = (json.dumps(command, separators=(",", ":"), allow_nan=False) + "\n").encode()
+        if len(data) > 4096:
+            raise ValueError("arm IMU request is too large")
+        try:
+            if os.write(self.pipe, data) != len(data):
+                raise OSError("partial arm command write")
+        except OSError:
+            self.close()
+            raise OSError("arm SSH write failed; return to the original pose is unconfirmed") from None
+
+    def imu_command(self, action, *, expected_epoch=None, **fields):
+        if action not in ("enable", "engage", "sample", "release", "disable"):
+            raise ValueError("unknown arm IMU action")
+        with self._imu_condition:
+            epoch = self._imu_epoch
+            if expected_epoch is not None and expected_epoch != epoch:
+                raise OSError("arm IMU admission expired; no command sent")
+            if self.pipe is None or self.link() != "ok":
+                raise OSError("the arm SSH link is unavailable")
+            if action == "enable" and self._imu_state["enabled"]:
+                return self.imu_state
+            session = secrets.token_hex(16) if action == "enable" else self._imu_session
+            if not session:
+                if action in ("release", "disable") and self._imu_state["state"] == "disabled":
+                    return self.imu_state
+                raise ValueError("enable arm IMU control first")
+            if set(fields) - {"yaw_deg", "pitch_deg"} or (fields and action != "sample"):
+                raise ValueError("unexpected arm IMU fields")
+            self._imu_serial += 1
+            ident = self._imu_serial
+            pending = {"action": action, "error": None, "answer": None}
+            self._imu_pending[ident] = pending
+            try:
+                self._small_write({"do": "imu", "action": action, "session": session, "id": ident, **fields})
+                if action == "enable":
+                    self._imu_session = session
+                deadline = time.monotonic() + 1.5
+                while pending["answer"] is None and pending["error"] is None:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        self.halt()
+                        raise OSError("arm IMU reply timed out; original-pose return is unconfirmed")
+                    self._imu_condition.wait(left)
+                if pending["error"]:
+                    raise OSError(pending["error"])
+                return pending["answer"]
+            finally:
+                self._imu_pending.pop(ident, None)
+
+    def _refuse_imu_motion(self):
+        if self._imu_state["enabled"] or self._imu_state["state"] == "returning":
+            raise ValueError("disable IMU control and wait for its original-pose return first")
 
     def send(self, **command) -> None:
         """Write one command line. A command that finds no room in the link for SEND_S is lost. When a part of it went
         out already, the station ends the link, so that the arm program never reads half a command."""
-        if self.pipe is None:
-            return
-        data = (json.dumps(command, separators=(",", ":")) + "\n").encode()
-        size, deadline = len(data), time.monotonic() + SEND_S
-        try:
-            while data:
-                try:
-                    data = data[os.write(self.pipe, data):]
-                except BlockingIOError:
-                    left = deadline - time.monotonic()
-                    if left <= 0:
-                        raise
-                    select.select([], [self.pipe], [], left)
-        except OSError:       # a full or closed link: the arm program ends a motion by itself after 2 s of silence
-            if len(data) < size:
-                self.close()
+        with self._imu_condition:
+            if self.pipe is None:
+                return
+            data = (json.dumps(command, separators=(",", ":")) + "\n").encode()
+            size, deadline = len(data), time.monotonic() + SEND_S
+            try:
+                while data:
+                    try:
+                        data = data[os.write(self.pipe, data):]
+                    except BlockingIOError:
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            raise
+                        select.select([], [self.pipe], [], left)
+            except OSError:
+                if len(data) < size:
+                    self.close()
 
     def wave(self, times: int) -> float:
         """Start a wave. Returns its time in seconds."""
-        self.send(do="wave", times=times)
+        with self._imu_condition:
+            self._refuse_imu_motion()
+            self.send(do="wave", times=times)
         return round(times * (self.wave_s + 1), 1)
 
     def plan(self, function, x_min: float, x_max: float, y_min: float | None = None,
@@ -86,6 +176,7 @@ class Arm:
     def check(self, drawing: graph.Drawing) -> float:
         """The time of a drawing in seconds from the pose of the newest report: the way to the board, the curve and the
         way back. The checks are the ones of the arm program. Raises ValueError with the reason."""
+        self._refuse_imu_motion()
         angles = {joint["joint"]: math.radians(joint["angle_deg"]) for joint in self.joints}
         if not set(sidecar.JOINTS) <= set(angles):
             raise ValueError("the arm program reported no joint angles yet")
@@ -97,18 +188,31 @@ class Arm:
 
     def draw(self, drawing: graph.Drawing) -> None:
         """Start a drawing that check() accepted."""
-        self.send(do="draw", hz=graph.HZ, frames=drawing.frames)
+        with self._imu_condition:
+            self._refuse_imu_motion()
+            self.send(do="draw", hz=graph.HZ, frames=drawing.frames)
 
     def link(self) -> str:
         return "ok" if time.monotonic() - self.heard < SILENT_S else "lost"
 
     def halt(self) -> None:
-        self.send(do="stop")
+        with self._imu_condition:
+            self._interrupt_imu("arm IMU was interrupted by STOP")
+            if self.pipe is not None:
+                try:
+                    self._small_write({"do": "stop"})
+                except OSError:
+                    pass
 
     def close(self) -> None:
         """End the ssh session. The arm program then switches the motors off and ends."""
-        if self.ssh and self.ssh.poll() is None:
-            self.ssh.terminate()
+        with self._imu_condition:
+            self._interrupt_imu("the arm SSH link closed; original-pose return is unconfirmed")
+            self.pipe = None
+            self._imu_state.update(enabled=False, state="fault", restored=False,
+                                   problem="arm link lost; original-pose return is unconfirmed")
+            if self.ssh and self.ssh.poll() is None:
+                self.ssh.terminate()
 
     def tick(self) -> None:
         now = time.monotonic()
@@ -123,6 +227,16 @@ class Arm:
             self.joints, self.problem = report["joints"], ""
         if "problem" in report:
             self.problem = report["problem"]
+        with self._imu_condition:
+            if isinstance(report.get("imu"), dict):
+                self._imu_state = dict(report["imu"])
+            pending = self._imu_pending.get(report.get("imu_id"))
+            if pending is not None:
+                if report.get("imu_ok") is True:
+                    pending["answer"] = self.imu_state
+                else:
+                    pending["error"] = report.get("imu_error") or "the arm refused IMU control"
+                self._imu_condition.notify_all()
         ended = report.get("motion", "started")
         if ended == "started":
             return None
@@ -132,7 +246,8 @@ class Arm:
         lost = self.link() == "lost"
         return {"link": "lost" if lost else "ok",
                 "problem": self.problem or ("The station has no link to the computer of the arm." if lost else None),
-                "joints": [{**joint, "name": JOINTS[joint["joint"]]} for joint in self.joints]}
+                "joints": [{**joint, "name": JOINTS[joint["joint"]]} for joint in self.joints],
+                "imu": self.imu_state}
 
 
 def watch(arm: Arm, lock, on_report) -> None:
@@ -152,7 +267,12 @@ def watch(arm: Arm, lock, on_report) -> None:
             pass                      # ssh ended: its error text follows on stdout
         os.set_blocking(ssh.stdin.fileno(), False)        # a full link must not block the station
         with lock:
-            arm.pipe, arm.ssh = ssh.stdin.fileno(), ssh
+            with arm._imu_condition:
+                arm._interrupt_imu("the arm SSH session changed")
+                arm._imu_session = ""
+                arm._imu_state = {"enabled": False, "state": "disabled", "origin_deg": None,
+                                  "controlled_joints": [1, 3], "restored": False, "problem": None}
+                arm.pipe, arm.ssh = ssh.stdin.fileno(), ssh
         for line in ssh.stdout:
             try:
                 report = json.loads(line)
@@ -164,7 +284,7 @@ def watch(arm: Arm, lock, on_report) -> None:
                 with lock:
                     arm.problem = f"The computer of the arm says: {line.decode(errors='replace').strip()}"
         with lock:
-            arm.pipe = None           # before the file closes: its number can go to another file
+            arm.close()
         ssh.stdin.close()
         ssh.wait()
         time.sleep(RETRY_S)

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from robomap.station import sim
 from robomap.station.arm import MAX_WAVES, Arm
+from robomap.station.arm_imu import Controller as ArmImu
 from robomap.station.graph import FUNCTIONS
 from robomap.station.journal import Journal
 from robomap.station.tracker import Tracker
@@ -75,6 +76,7 @@ class Fleet:
         self.monotonic = monotonic                # the clock of the simulated robots, in seconds
         self.floor: sim.Floor | None = None       # the free floor of the simulated robots, built at the first one
         self.rng = random.Random()
+        self.arm_imu = ArmImu(self)
 
     # ---- the tools of the agent --------------------------------------------------------------------------------
 
@@ -184,6 +186,18 @@ class Fleet:
                     "robot": {"type": "string", "enum": arms},
                     "times": {"type": "integer", "minimum": 1, "maximum": MAX_WAVES,
                               "description": "How many times to play the wave. 1 when the person gives no number."}}}})
+        imu_arms = [name for name, target in self.robots.items()
+                    if isinstance(target, Arm) and "imu_control" in target.can]
+        if imu_arms:
+            specs.append({
+                "name": "imu_control",
+                "description": "Enable or disable human-held Stick IMU control for one robot arm. Enable captures "
+                               "its actual original pose without moving. Hold A for bounded base yaw and elbow "
+                               "motion only. Disable returns those joints to the captured pose; returning is not "
+                               "completion. Read get_state for restored status. Never replaces another selected arm.",
+                "inputSchema": {"type": "object", "required": ["robot", "enabled"], "additionalProperties": False,
+                                "properties": {"robot": {"type": "string", "enum": imu_arms},
+                                               "enabled": {"type": "boolean"}}}})
         drawers = {name: robot for name, robot in self.robots.items() if "graph" in robot.can}
         if drawers:
             board = next(iter(drawers.values())).board
@@ -241,6 +255,7 @@ class Fleet:
             places = venue["places"] if venue else []
             carried = {robot.camera for robot in self.robots.values() if robot.camera}
             return {"stop_pressed": self.stop_pressed,
+                    "imu_control": self.arm_imu.status(),
                     "robots": [self.describe(robot, positions, places) for robot in self.robots.values()],
                     "people": [{"name": name, "kind": "person", "pose": pose_of(position),
                                 "nearest_place": near(places, position)}
@@ -382,8 +397,40 @@ class Fleet:
             # Never retry a transport error: this request may already have reached the lamp.
             raise Refused(str(error)) from None
 
-    def lamp_imu(self, message: dict) -> dict:
-        """Human-only authenticated inbox route, not an agent tool. Never journal session secrets."""
+    def imu_control(self, robot: str, enabled: bool) -> dict:
+        if type(enabled) is not bool:
+            raise Refused("enabled must be true or false")
+        with self.changed:
+            if not isinstance(robot, str):
+                raise Refused("robot must be an exact robot name")
+            arm = self.robot(robot)
+            if not isinstance(arm, Arm) or "imu_control" not in arm.can:
+                raise Refused(f"{robot} cannot do imu_control")
+        try:
+            answer = self.arm_imu.enable(arm) if enabled else self.arm_imu.disable(arm)
+        except (RuntimeError, ValueError, OSError) as error:
+            raise Refused(str(error)) from None
+        self.journal.add("command", robot=robot, command="imu_control", detail="enable" if enabled else "disable")
+        return answer
+
+    def imu(self, message: dict) -> dict:
+        """Human-only authenticated inbox; never journal session or token secrets."""
+        if isinstance(message, dict) and message == {"action": "status"}:
+            return self.arm_imu.status()
+        with self.changed:
+            if not isinstance(message, dict) or not isinstance(message.get("robot"), str):
+                raise Refused("robot must name a configured lamp or the selected arm")
+            target = self.robot(message["robot"])
+        if not isinstance(target, Arm):
+            return self._lamp_imu(message)
+        try:
+            answer = self.arm_imu.process(target, message)
+        except (RuntimeError, ValueError, OSError) as error:
+            raise Refused(str(error)) from None
+        self.journal.add("command", robot=target.name, command="imu", detail=message.get("action"))
+        return answer
+
+    def _lamp_imu(self, message: dict) -> dict:
         with self.changed:
             if not isinstance(message, dict) or not isinstance(message.get("robot"), str):
                 raise Refused("robot must name the configured lamp")
@@ -397,7 +444,7 @@ class Fleet:
             answer = target.manual.process(message, epoch=epoch)
         except (RuntimeError, ValueError, OSError) as error:
             raise Refused(str(error)) from None
-        self.journal.add("command", robot=target.name, command="lamp_imu", detail=message.get("action"))
+        self.journal.add("command", robot=target.name, command="imu", detail=message.get("action"))
         return answer
 
     def wait(self, tasks: list, seconds) -> dict:
@@ -434,6 +481,7 @@ class Fleet:
         """Take one report of the arm program."""
         with self.changed:
             ended = arm.hear(report)
+            self.arm_imu.observe()
             if ended:
                 self.end(arm.name, *ended)
 
@@ -476,6 +524,8 @@ class Fleet:
         arm = self.robot(robot)
         if kind not in arm.can:
             raise Refused(f"{robot} cannot do {kind}")
+        if isinstance(arm, Arm) and kind in ("wave", "graph") and self.arm_imu.blocks(arm):
+            raise Refused(f"{robot} has IMU control selected or is returning; disable it and wait for restoration")
         running = self.latest.get(robot)
         if running and running.state == "running":
             raise Refused(f"{robot} is busy with task {running.id} ({running.kind} {running.target}). Wait for that "
@@ -554,6 +604,7 @@ class Fleet:
 
     def halt(self, robot: str, detail: str) -> None:
         """Send stop to a robot. The journal shows it only for a robot that takes commands: a read-only robot gets nothing."""
+        self.arm_imu.interrupt(robot)
         self.robots[robot].halt()
         if self.robots[robot].can:
             self.journal.add("command", robot=robot, command="stop", detail=detail)
@@ -577,6 +628,7 @@ class Fleet:
                 ended = robot.tick()
                 if ended:
                     self.end(name, *ended)
+        self.arm_imu.tick()  # Acknowledged arm RPCs must not hold the fleet/report condition.
 
     def run(self) -> None:
         while True:

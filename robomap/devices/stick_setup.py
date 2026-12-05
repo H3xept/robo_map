@@ -13,7 +13,11 @@ gives it without the question. The stick only uses 2.4 GHz WiFi.
 station.toml. --token is the [inbox] token; the default comes from station.toml. Run the program again when the
 address of the Mac changes. The stick keeps its settings in its flash, also through a new firmware.
 The lamp target (--lamp) is persistent; --mode voice/lamp is explicitly volatile and every boot starts in voice
-mode. Changing mode requires A released and no recording. Lamp mode never records, and --talk is refused.
+mode. Changing mode requires both buttons released and no recording. IMU modes never record, and --talk is refused.
+Arm IMU is selected by the station's voice/MCP imu_control command, not USB provisioning. The stick polls the
+authenticated /api/imu status while idle; a new selection generation enters Arm IMU after both buttons release.
+Hold A to clutch yaw/pitch; B disables the arm selection and returns to voice, even before the first clutch.
+A reboot stays in voice and does not resume an existing selection. --mode voice also disables a selected arm.
 """
 import argparse
 import getpass
@@ -99,7 +103,7 @@ def main() -> int:
     parser.add_argument("--token", help="the [inbox] token of station.toml")
     parser.add_argument("--config", type=Path, default=ROOT / "station.toml", help="settings of the station")
     parser.add_argument("--lamp", metavar="NAME", help="persist the exact configured lamp robot name (default on stick: lamp)")
-    parser.add_argument("--mode", choices=("voice", "lamp"), help="switch mode for this boot only, with A released")
+    parser.add_argument("--mode", choices=("voice", "lamp"), help="switch mode for this boot with both buttons released; voice disables Arm IMU")
     parser.add_argument("--show", action="store_true", help="show the settings and current volatile mode of the stick")
     parser.add_argument("--talk", type=float, metavar="SECONDS", help="record now for this time, then send")
     args = parser.parse_args()

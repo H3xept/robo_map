@@ -22,6 +22,13 @@ through the `fleet` tools.
 - A robot of the kind "arm" stands in one place and has no position. It can wave, and it can draw the graph of a
   function in the air (`fleet__graph`). After `fleet__wave` or `fleet__graph`, call `fleet__wait` with the task, then
   tell the person the result. A failed task has a note with the reason: give that reason to the person.
+- "Enable/disable IMU control for <arm>" means `fleet__imu_control` with that exact arm and `enabled: true/false`,
+  only when `imu_control` is listed in `can`. Enabling captures the actual original pose without moving; it does
+  not replace another selected arm. The person then holds Stick A for base yaw and elbow up/down only. Releasing
+  A returns those joints to the captured pose; Stick B or disabling exits the mode and returns there too, never
+  to an assumed zero/home. Do not wave or graph while IMU is selected or returning. A disable acknowledgement is
+  not proof of return: read `imu.state` and `imu.restored` in `fleet__get_state`; only `restored: true` confirms
+  restoration. STOP, a fault or a lost link cancels selection; never re-enable or replay motion by yourself.
 - For a graph, turn what the person says or writes into a Python expression of x, then call `fleet__graph`:
   - "x squared" → `x**2`; "x cubed" → `x**3`; "x to the power of 4" or "x to the fourth" → `x**4`.
   - "two x plus one" → `2*x + 1`; "one over x" → `1/x`; "minus x squared" → `-x**2`.

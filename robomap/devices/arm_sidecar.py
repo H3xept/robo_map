@@ -51,6 +51,7 @@ import struct
 import sys
 import time
 from importlib.machinery import SourceFileLoader
+from collections import deque
 
 REBOTCTL = "/usr/local/bin/rebotctl"
 JOINTS = (1, 2, 3, 4, 5, 6)   # the joints that a motion may move; the gripper (7) has another zero on each arm
@@ -86,6 +87,11 @@ OTHER_DEG = 5.0               # no joint that is off may move more than this dur
 SILENCE_S = 2.0               # the motion ends when the hub is silent for this time
 WATCHDOG = 5000               # 250 ms, in counts of 50 microseconds
 REPORT_S = 0.5
+IMU_JOINTS = (1, 3)
+IMU_SPAN_DEG = (30.0, 15.0)
+IMU_SPEED_DEG_S = 8.0
+IMU_ACCEL_DEG_S2 = 40.0
+IMU_INPUT_S = .5
 
 rebot = None                  # the module of rebotctl; main() loads it, so that the tests need no arm
 closing = False               # SIGHUP or SIGTERM arrived: end the motion the soft way, then end the program
@@ -113,9 +119,12 @@ class Inbox:
         os.set_blocking(0, False)
         self.rest = b""
         self.heard = time.monotonic()
+        self.orders = deque()
 
     def read(self, wait_s: float) -> list:
         """Commands that arrived, after at most wait_s. EOFError when the link is closed."""
+        if self.orders:
+            return [self.orders.popleft()]
         if not select.select([0], [], [], wait_s)[0]:
             return []
         chunk = os.read(0, 65536)
@@ -123,7 +132,8 @@ class Inbox:
             raise EOFError
         self.heard = time.monotonic()
         *lines, self.rest = (self.rest + chunk).split(b"\n")
-        return [json.loads(line) for line in lines if line.strip()]
+        self.orders.extend(json.loads(line) for line in lines if line.strip())
+        return [self.orders.popleft()] if self.orders else []
 
 
 def described(joint: int, data: bytes, scale) -> dict:
@@ -336,12 +346,247 @@ def drive_replies(bus, joints: list) -> dict:
     return replies
 
 
-def play(bus, inbox: Inbox, ranges: dict, plan_for) -> None:
-    """Play the motion that plan_for(angles) gives: a wave or a drawing."""
+def imu_return(source: list, goal: list) -> list:
+    """Cosine return with bounded speed AND acceleration, including very short returns."""
+    far = max(abs(a - b) for a, b in zip(source, goal))
+    seconds = max(math.pi * far / (2 * math.radians(IMU_SPEED_DEG_S)),
+                  math.pi * math.sqrt(far / (2 * math.radians(IMU_ACCEL_DEG_S2))))
+    steps = max(1, math.ceil(seconds * HZ))
+    return [[a + (b - a) * (.5 - .5 * math.cos(math.pi * k / steps))
+             for a, b in zip(source, goal)] for k in range(1, steps + 1)]
+
+
+class ImuMotion:
+    """Enable-time origin and one held two-joint session; pings never renew its input deadline."""
+
+    def __init__(self):
+        self.origin = None
+        self.session = ""
+        self.enabled = False
+        self.state = "disabled"
+        self.restored = False
+        self.problem = ""
+
+    def describe(self):
+        return {"enabled": self.enabled, "state": self.state, "restored": self.restored,
+                "origin_deg": [math.degrees(self.origin[j]) for j in JOINTS] if self.origin else None,
+                "controlled_joints": list(IMU_JOINTS), "problem": self.problem or None}
+
+    def reply(self, command=None, error=""):
+        fields = {"imu": self.describe()}
+        if command is not None:
+            fields.update(imu_id=command.get("id"), imu_ok=not error, imu_error=error or None)
+        emit(**fields)
+
+    def owns(self, command):
+        return self.enabled and command.get("session") == self.session
+
+    def prepare(self, angles):
+        if any(abs(angles[j] - self.origin[j]) > math.radians(.3) for j in JOINTS):
+            raise Refusal("the arm moved since IMU was enabled; disable and enable again")
+        standing(angles, list(IMU_JOINTS))
+        start = [angles[j] for j in IMU_JOINTS]
+        clear(list(IMU_JOINTS), [start], angles)
+        return list(IMU_JOINTS), [start]
+
+    def handle(self, bus, inbox, ranges, command):
+        action = command.get("action")
+        try:
+            if action == "enable":
+                session = command.get("session")
+                if (not isinstance(session, str) or len(session) != 32 or
+                        any(c not in "0123456789abcdef" for c in session)):
+                    raise Refusal("invalid IMU session")
+                if self.enabled:
+                    if session != self.session:
+                        raise Refusal("disable the existing IMU mode first")
+                else:
+                    def capture(angles):
+                        standing(angles, list(IMU_JOINTS))
+                        row = [angles[j] for j in IMU_JOINTS]
+                        clear(list(IMU_JOINTS), [row], angles)
+                        return list(IMU_JOINTS), [row]
+                    _, _, angles, _, _ = checked(bus, ranges, capture)
+                    self.origin, self.session = angles, session
+                    self.enabled, self.restored = True, True
+                    self.state, self.problem = "ready", ""
+                self.reply(command)
+            elif (action in ("release", "disable") and command.get("session") == self.session
+                  and self.state == "disabled" and self.restored):
+                self.reply(command)
+            elif not self.owns(command):
+                raise Refusal("IMU session is disabled or no longer owns the arm")
+            elif action == "engage":
+                play(bus, inbox, ranges, self.prepare, manual=self, command=command)
+            elif action in ("release", "disable"):
+                angles = {j: rebot.position(bus.feedback(j), ranges[j][0]) for j in JOINTS}
+                restored = all(abs(angles[j] - self.origin[j]) <= math.radians(.3) for j in JOINTS)
+                if not restored:
+                    raise Refusal("the idle arm moved externally; original pose is not confirmed")
+                self.enabled = action != "disable"
+                self.state = "ready" if self.enabled else "disabled"
+                self.restored, self.problem = True, ""
+                self.reply(command)
+            else:
+                raise Refusal("hold the IMU clutch before sending targets")
+        except (Refusal, rebot.CanError) as error:
+            self.reply(command, str(error))
+
+    def stop(self, problem=""):
+        self.enabled = False
+        self.state = "disabled"
+        self.problem = problem
+        self.reply()
+
+    def finish(self, success, problem):
+        self.restored = success
+        self.problem = problem
+        if not success:
+            self.enabled = False
+        self.state = ("ready" if self.enabled else "disabled") if success else "fault"
+        self.reply()
+
+    def drive(self, bus, inbox, go, seen, scales, angles, command):
+        start = [self.origin[j] for j in IMU_JOINTS]
+        target, goal, velocity = start[:], start[:], [0.0, 0.0]
+        history = deque([target[:]] * (2 * PUSH_STEPS + 1), maxlen=2 * PUSH_STEPS + 1)
+        self.state, self.restored, self.problem = "held", False, ""
+        self.reply(command)
+        began = last_tick = time.monotonic()
+        deadline = began + IMU_INPUT_S
+        why, closed, step = "", False, 0
+        others = [j for j in rebot.JOINTS if j not in IMU_JOINTS]
+
+        def read_orders():
+            nonlocal closed, why
+            try:
+                return inbox.read(0)
+            except EOFError:
+                closed, why, self.enabled = True, "the link to the hub closed", False
+                return []
+
+        def end(order=None, reason=""):
+            nonlocal why
+            why = reason
+            if order is None or order.get("action") == "disable":
+                self.enabled = False
+            self.state = "returning"
+            self.reply(order)
+
+        while self.state == "held":
+            tick = time.monotonic()
+            if tick >= deadline or tick - began >= MAX_S or tick - last_tick > .15 or closing:
+                end(reason="IMU input expired" if tick >= deadline else "IMU control ended")
+            for order in read_orders():
+                if order.get("do") == "stop":
+                    end(reason="STOP")
+                elif order.get("do") == "imu":
+                    action = order.get("action")
+                    if not self.owns(order) or self.state != "held":
+                        self.reply(order, "IMU session is no longer held")
+                    elif action in ("release", "disable"):
+                        end(order)
+                    elif action == "sample":
+                        try:
+                            values = [order.get("yaw_deg"), order.get("pitch_deg")]
+                            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or
+                                   not math.isfinite(v) or abs(v) > span
+                                   for v, span in zip(values, IMU_SPAN_DEG)):
+                                raise Refusal("IMU targets exceed the manual operator bounds")
+                            requested = [self.origin[1] + math.radians(values[0]),
+                                         self.origin[3] - math.radians(values[1])]
+                            goal = [max(math.radians(LIMITS_DEG[j][0]),
+                                        min(math.radians(LIMITS_DEG[j][1]), value))
+                                    for j, value in zip(IMU_JOINTS, requested)]
+                            live = {j: rebot.position(seen[j], scales[j]) for j in JOINTS}
+                            clear(list(IMU_JOINTS), [goal], live)
+                        except Refusal as error:
+                            self.reply(order, str(error))
+                            end(reason=str(error))
+                        else:
+                            deadline = tick + IMU_INPUT_S
+                            self.reply(order)
+                    else:
+                        self.reply(order, "IMU control is busy")
+                elif order.get("do") in ("wave", "draw"):
+                    emit(motion="refused", why="disable IMU control before another arm motion")
+            if closed and self.state == "held":
+                end(reason=why)
+            if self.state != "held":
+                break
+            last_tick = tick
+            candidate, next_velocity = [], []
+            for joint, q, v, wanted in zip(IMU_JOINTS, target, velocity, goal):
+                acceleration = max(-math.radians(IMU_ACCEL_DEG_S2),
+                                   min(math.radians(IMU_ACCEL_DEG_S2), 16 * (wanted - q) - 8 * v))
+                speed = max(-math.radians(IMU_SPEED_DEG_S),
+                            min(math.radians(IMU_SPEED_DEG_S), v + acceleration * STEP_S))
+                limit = IMU_SPAN_DEG[IMU_JOINTS.index(joint)]
+                low = max(math.radians(LIMITS_DEG[joint][0]), self.origin[joint] - math.radians(limit))
+                high = min(math.radians(LIMITS_DEG[joint][1]), self.origin[joint] + math.radians(limit))
+                position = max(low, min(high, q + speed * STEP_S))
+                candidate.append(position)
+                next_velocity.append((position - q) * HZ)
+            live = {j: rebot.position(seen[j], scales[j]) for j in JOINTS}
+            try:
+                clear(list(IMU_JOINTS), [candidate], live)
+                limited(list(IMU_JOINTS), [*history, candidate])
+            except Refusal as error:
+                end(reason=str(error))
+                break
+            go(candidate, next_velocity)
+            target, velocity = candidate, next_velocity
+            history.append(target)
+            step += 1
+            if step % 5 == 0:
+                other = others[(step // 5 - 1) % len(others)]
+                seen[other] = bus.feedback(other)
+                if (seen[other][0] >> 4 or
+                        abs(rebot.position(seen[other], scales[other]) - angles[other]) > math.radians(OTHER_DEG)):
+                    raise Failure(f"J{other} changed while IMU control left it off")
+            if step % 25 == 0:
+                emit(joints=[described(j, seen[j], scales[j]) for j in rebot.JOINTS], imu=self.describe())
+            time.sleep(max(0.0, STEP_S - (time.monotonic() - tick)))
+
+        back = imu_return(target, start)
+        live = {j: rebot.position(seen[j], scales[j]) for j in JOINTS}
+        clear(list(IMU_JOINTS), back, live)
+        limited(list(IMU_JOINTS), [*history, *back])
+        for index, row in enumerate(back):
+            tick = time.monotonic()
+            after = back[index + 1] if index + 1 < len(back) else row
+            go(row, [(b - a) * HZ for a, b in zip(row, after)])
+            for order in read_orders():
+                if order.get("do") == "stop":
+                    self.enabled = False
+                elif order.get("do") == "imu":
+                    if order.get("session") == self.session and order.get("action") in ("release", "disable"):
+                        if order["action"] == "disable":
+                            self.enabled = False
+                        self.reply(order)
+                    else:
+                        self.reply(order, "the arm is returning to its original pose")
+                elif order.get("do") in ("wave", "draw"):
+                    emit(motion="refused", why="the arm is returning from IMU control")
+            if index % 5 == 0:
+                other = others[(index // 5) % len(others)]
+                seen[other] = bus.feedback(other)
+                if (seen[other][0] >> 4 or
+                        abs(rebot.position(seen[other], scales[other]) - angles[other]) > math.radians(OTHER_DEG)):
+                    raise Failure(f"J{other} changed during IMU return")
+            time.sleep(max(0.0, STEP_S - (time.monotonic() - tick)))
+        return "done", why, closed
+
+
+def play(bus, inbox: Inbox, ranges: dict, plan_for, manual=None, command=None) -> None:
+    """Play a checked wave/drawing or a held IMU session, sharing the same motor guards."""
     try:
         moving, plan, angles, seen, modes = checked(bus, ranges, plan_for)
     except Refusal as refusal:
-        emit(motion="refused", why=str(refusal))
+        if manual:
+            manual.reply(command, str(refusal))
+        else:
+            emit(motion="refused", why=str(refusal))
         return
     scales = {joint: limits[0] for joint, limits in ranges.items()}
     start = [angles[joint] for joint in moving]
@@ -383,40 +628,48 @@ def play(bus, inbox: Inbox, ranges: dict, plan_for) -> None:
                 raise Failure(f"J{joint} moved when its motor went on")
         go(start, still)
         drain(bus)
-        emit(motion="started")
-        step, returning, target = 0, False, start
-        while step < len(plan):
-            tick = time.monotonic()
-            target = plan[step]
-            after = plan[step + 1] if step + 1 < len(plan) else target
-            go(target, [(b - a) * HZ for a, b in zip(target, after)])
-            step += 1
-            if not returning:
-                back = None
-                try:
-                    if any(order.get("do") == "stop" for order in inbox.read(0)):
-                        back = "stopped", ""
-                except EOFError:
-                    back, closed = ("failed", "the link to the hub closed"), True
-                if back is None and closing:
-                    back, closed = ("failed", "the arm program was asked to end"), True
-                if back is None and tick - inbox.heard > SILENCE_S:
-                    back = "failed", f"the hub was silent for {SILENCE_S:g} s"
-                if back:                          # the soft way: back to the start pose, then the motors go off
-                    (ended, why), returning = back, True
-                    plan, step = ramp(target, start), 0
-            if step % 10 == 0 and others:         # one joint that is off, each 0.2 s
-                other = others[step // 10 % len(others)]
-                data = seen[other] = bus.feedback(other)
-                if abs(rebot.position(data, scales[other]) - angles[other]) > math.radians(OTHER_DEG):
-                    raise Failure(f"J{other} moved during the motion")
-            if step % 25 == 0:                    # the newest reply of each motor, 2 times per second
-                emit(joints=[described(joint, seen[joint], scales[joint]) for joint in rebot.JOINTS])
-            time.sleep(max(0.0, STEP_S - (time.monotonic() - tick)))
-        settled = time.monotonic() + .5           # stand still before the motors go off
-        while time.monotonic() < settled and max(abs(a - s) for a, s in zip(go(start, still), start)) > math.radians(.3):
+        if manual:
+            ended, why, closed = manual.drive(bus, inbox, go, seen, scales, angles, command)
+            start = [manual.origin[j] for j in moving]
+        else:
+            emit(motion="started")
+            step, returning, target = 0, False, start
+            while step < len(plan):
+                tick = time.monotonic()
+                target = plan[step]
+                after = plan[step + 1] if step + 1 < len(plan) else target
+                go(target, [(b - a) * HZ for a, b in zip(target, after)])
+                step += 1
+                if not returning:
+                    back = None
+                    try:
+                        if any(order.get("do") == "stop" for order in inbox.read(0)):
+                            back = "stopped", ""
+                    except EOFError:
+                        back, closed = ("failed", "the link to the hub closed"), True
+                    if back is None and closing:
+                        back, closed = ("failed", "the arm program was asked to end"), True
+                    if back is None and tick - inbox.heard > SILENCE_S:
+                        back = "failed", f"the hub was silent for {SILENCE_S:g} s"
+                    if back:
+                        (ended, why), returning = back, True
+                        plan, step = ramp(target, start), 0
+                if step % 10 == 0 and others:
+                    other = others[step // 10 % len(others)]
+                    data = seen[other] = bus.feedback(other)
+                    if abs(rebot.position(data, scales[other]) - angles[other]) > math.radians(OTHER_DEG):
+                        raise Failure(f"J{other} moved during the motion")
+                if step % 25 == 0:
+                    emit(joints=[described(joint, seen[joint], scales[joint]) for joint in rebot.JOINTS])
+                time.sleep(max(0.0, STEP_S - (time.monotonic() - tick)))
+        settled = time.monotonic() + .5
+        actual = go(start, still)
+        while time.monotonic() < settled and max(abs(a - s) for a, s in zip(actual, start)) > math.radians(.3):
             time.sleep(STEP_S)
-    except (Failure, rebot.CanError) as error:
+            actual = go(start, still)
+        if manual and max(abs(a - s) for a, s in zip(actual, start)) > math.radians(.3):
+            raise Failure("the arm did not return to its captured IMU origin")
+    except (Failure, Refusal, rebot.CanError) as error:
         ended, why = "failed", str(error)
     finally:
         for joint in reversed(on):
@@ -429,6 +682,8 @@ def play(bus, inbox: Inbox, ranges: dict, plan_for) -> None:
                 unconfirmed.append(f"J{joint}")
         if unconfirmed:
             # the 250 ms watchdog stays set: the motor goes off by itself when this program ends
+            if manual:
+                manual.finish(False, "motor off was not confirmed")
             emit(motion="failed", why=f"{', '.join(unconfirmed)}: the arm program could not confirm that the motor "
                                     "is off. Cut the motor power at the arm.")
             raise rebot.CanError(f"{', '.join(unconfirmed)} did not confirm off")
@@ -436,13 +691,18 @@ def play(bus, inbox: Inbox, ranges: dict, plan_for) -> None:
             bus.watchdog(joint, original_watchdogs[joint])
         for joint in switched:
             write_register(bus, joint, 10, modes[joint])
-    emit(motion=ended, why=why)
+    if manual:
+        manual.finish(ended == "done", why)
+        report(bus, scales)
+    else:
+        emit(motion=ended, why=why)
     if closed:
         raise EOFError
 
 
 def serve(bus, inbox: Inbox) -> None:
     ranges, scales, due, motion = None, None, 0.0, None
+    imu = ImuMotion()
     while not closing:
         if time.monotonic() >= due:
             due = time.monotonic() + REPORT_S
@@ -451,11 +711,20 @@ def serve(bus, inbox: Inbox) -> None:
                     ranges = {joint: rebot.positions(bus, joint) for joint in rebot.JOINTS}
                     scales = {joint: limits[0] for joint, limits in ranges.items()}
                 report(bus, scales)
+                imu.reply()
             except rebot.CanError as error:
                 emit(problem=f"The motors of the arm do not answer ({error}). Is the power of the arm on?")
         for command in inbox.read(max(0.0, due - time.monotonic())):
             if command["do"] == "learn":
                 motion = command
+            elif command["do"] == "stop":
+                imu.stop("STOP")
+            elif command["do"] == "imu" and ranges is None:
+                imu.reply(command, "the motors of the arm do not answer")
+            elif command["do"] == "imu":
+                imu.handle(bus, inbox, ranges, command)
+            elif command["do"] in ("wave", "draw") and imu.enabled:
+                emit(motion="refused", why="disable IMU control before another arm motion")
             elif command["do"] in ("wave", "draw") and ranges is None:
                 emit(motion="refused", why="the motors of the arm do not answer")
             elif command["do"] == "wave":

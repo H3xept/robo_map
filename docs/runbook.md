@@ -244,6 +244,7 @@ The station sends no command to this robot.
 Add the `[arm]` section to `station.toml`. The station then runs `robomap/devices/arm_sidecar.py` on the arm
 computer over ssh. The agent can make the arm wave ("wave" in the chat) and draw the graph of a function in the air
 ("graph x squared", by chat or by voice).
+The current voice StickS3 can also control the base and forearm through the IMU mode below.
 
 The wave is a motion that a person recorded on the teleoperation rig of the Halo:
 `robomap/station/motions/wave.json`. The arm plays it from its own rest pose. Each joint moves by the change that
@@ -267,6 +268,53 @@ values are in `arm_sidecar.py`.
 | Time of the motion (`MAX_S`) | 40 s |
 
 The height check uses the vendor model of the arm (`CHAIN`, from `ReBot_Arm_DM.urdf` of Seeed-Projects/reBot-DevArm).
+
+### StickS3 IMU control (Seeed arm)
+
+This uses the current voice-to-server firmware, not the old direct-UDP Polybot controller.
+Keep a person by the arm's power switch and clear its workspace before enabling it.
+The arm needs its existing `[arm]` SSH configuration; the Stick needs its existing WiFi/station/inbox
+token setup and this branch's firmware. No extra arm SDK is required.
+
+1. With the arm stationary and its motors off, say **"enable IMU control for arm"** through the voice
+   Stick or chat. Use the configured arm name. The agent calls
+   `fleet__imu_control({"robot":"arm","enabled":true})`.
+2. The sidecar captures the actual current pose; enabling sends no new motion target. An idle connected
+   Stick observes the server selection and enters arm IMU mode after both buttons are released.
+3. Hold **A** as the clutch. Turning the Stick controls **J1 (base rotation)**; up/down pitch controls
+   **J3 (elbow/forearm flexion)**. Positive pitch decreases J3, raising the forearm in the normal working
+   pose. J2, wrists J4–J6 and gripper J7 are never enabled or targeted by IMU.
+4. Release **A** to return to the enable-time pose while leaving the mode selected. A new clutch uses
+   the same original pose, never a recaptured offset.
+5. Press **B** to disable the selection and return to voice mode, or say **"disable IMU control for arm"**
+   through chat/dashboard voice (`enabled:false`). Disabling returns to the captured original pose,
+   not zero/home. Read `get_state` → arm `imu`: `returning` is in progress; only `restored:true` after
+   completion confirms the return. Wave/graph are refused while IMU is enabled or returning.
+
+Manual offsets are bounded to ±30° base / ±15° forearm, further restricted by the existing joint limits
+and vendor-model floor check. The arm sidecar limits manual speed to 8°/s and steering acceleration
+to 40°/s²; its cosine return also limits speed and acceleration. These are operator bounds, not a
+claim of collision-free workspace. J3 remains a joint rotation, not Cartesian tip-height control.
+
+IMU samples use authenticated `POST /api/imu` (also the lamp's common endpoint), fresh single-use
+tokens and one clutch owner. Normal station pings cannot keep stale IMU input alive. STOP, input loss
+after 500 ms, SSH closure or the 40 s hold limit ends the session and initiates original-pose return.
+No reconnection or reboot resumes old motion; a boot observes the current selection without adopting it.
+Motor/CAN faults or unexpected passive-joint movement switch motors off and report unconfirmed return,
+not fake restoration. This is not emergency motor-off; a motor fault can allow a raised arm to fall.
+
+Verification: **115 focused tests passed** across arm hardware-loop/transport, fleet, inbox,
+Stick native C++ state/packet/provisioning checks, and existing arm/lamp/station regressions:
+
+```sh
+python3 -m unittest tests.test_arm_imu_hardware tests.test_arm_imu_fleet tests.test_arm_imu_inbox \
+  tests.test_stick_imu tests.test_arm_sidecar tests.test_lamp_imu tests.test_lamp_inbox tests.test_station
+```
+
+The CAN tests execute the actual motor loop and MIT encoder against a deterministic transport, not
+real motors. No arm actuation, deployment or Stick flashing was performed. Full ESP32/M5Unified
+compilation, on-device display, physical gyro orientation and physical return remain unverified;
+`arduino-cli` is unavailable. Build/flash only when ready for a supervised hardware check.
 
 ### Graphs of functions
 

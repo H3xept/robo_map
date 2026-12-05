@@ -25,6 +25,7 @@ On the network (port 8781, only when station.toml has a camera of the kind push,
 with the header "Authorization: Bearer <inbox token>":
   POST /api/picture?camera=<name>   one JPEG of a push camera
   POST /api/speech                  audio of a voice device, for example the StickS3 (robomap/devices/stick_voice)
+  POST /api/imu                     authenticated human-held lamp/arm IMU, or read-only arm selection status
 
 A picture may come as a snapshot of a board on WiFi (robomap/devices/maixcam_snapshot.py), with three more headers:
   X-Snapshot-Age-Ms   milliseconds from the moment the camera took the picture to the start of the request. The station
@@ -121,8 +122,7 @@ class Handler(BaseHTTPRequestHandler):
     voice: Voice | None  # None: station.toml has no [voice]
     mode: str
     hosts: set          # the Host values of the loopback server
-    token: str | None   # None: the loopback server. A text: the inbox on the network: pictures and speech only
-    senders: dict       # camera name -> network address of its last picture; shared by both servers
+    token: str | None   # None: loopback; otherwise authenticated network pictures, speech and human-held IMU
     recorder: Recorder | None   # keeps the IMU samples of a session (--record)
 
     def log_message(self, *args) -> None:
@@ -149,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.token is not None:
-            self.reply(404, {"error": "this port takes pictures and speech only"})
+            self.reply(404, {"error": "this port takes pictures, speech and authenticated IMU only"})
             return
         if self.foreign():
             return
@@ -226,8 +226,17 @@ class Handler(BaseHTTPRequestHandler):
         started = self.tracker.clock()            # before the body, which takes seconds on a slow WiFi
         imu_started = time.monotonic()
         url = urlparse(self.path)
-        length = int(self.headers.get("Content-Length") or 0)
-        if url.path == "/api/lamp-imu" and not 0 < length <= 1024:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.close_connection = True
+            self.reply(400, {"error": "invalid Content-Length"})
+            return
+        if length < 0:
+            self.close_connection = True
+            self.reply(400, {"error": "invalid Content-Length"})
+            return
+        if url.path == "/api/imu" and not 0 < length <= 1024:
             self.close_connection = True
             self.reply(413, {"error": "IMU request must be 1..1024 bytes"})
             return
@@ -239,18 +248,18 @@ class Handler(BaseHTTPRequestHandler):
         kind = self.headers.get_content_type()
         if self.token is not None:
             sent = self.headers.get("Authorization", "")
-            if url.path not in ("/api/picture", "/api/speech", "/api/lamp-imu"):
-                self.reply(404, {"error": "this port takes pictures, speech and authenticated lamp IMU only"})
+            if url.path not in ("/api/picture", "/api/speech", "/api/imu"):
+                self.reply(404, {"error": "this port takes pictures, speech and authenticated IMU only"})
             elif not hmac.compare_digest(sent.encode(), f"Bearer {self.token}".encode()):
                 self.reply(401, {"error": "send the inbox token: Authorization: Bearer <token>"})
-            elif url.path == "/api/lamp-imu":
+            elif url.path == "/api/imu":
                 if kind != "application/json":
                     self.reply(415, {"error": "send application/json"})
                 elif time.monotonic() - imu_started > .1:
                     self.reply(409, {"error": "IMU request body stale; release A and engage again"})
                 else:
                     try:
-                        answer = self.fleet.lamp_imu(json_object(body))
+                        answer = self.fleet.imu(json_object(body))
                     except Refused as error:
                         self.reply(409, {"error": str(error)})
                     else:
@@ -403,7 +412,7 @@ def serve(tracker: Tracker, fleet: Fleet, chat: Chat, mode: str, port: int,
           inbox: tuple[str, int, str] | None = None, voice: Voice | None = None,
           recorder: Recorder | None = None) -> list[Server]:
     """Start the loopback server and, with inbox = (address, port, token), the inbox on the network. The inbox
-    takes pictures and speech with the token; the chat and everything else come through the loopback server."""
+    takes pictures, speech and human-held IMU with the token; everything else uses the loopback server."""
     shared = {"tracker": tracker, "fleet": fleet, "chat": chat, "mode": mode, "voice": voice, "senders": {},
               "recorder": recorder,
               "hosts": {f"{host}:{port}" for host in ("127.0.0.1", "localhost", "host.docker.internal")}}

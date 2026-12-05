@@ -49,7 +49,7 @@ class InboxTest(unittest.TestCase):
         self.fleet = Fleet(self.tracker, [self.robot])
         self.servers = serve(self.tracker, self.fleet, Chat('http://127.0.0.1:1', None, self.fleet.journal),
                              'live', 0, ('127.0.0.1', 0, 'fixture-token'))
-        self.url = 'http://127.0.0.1:' + str(self.servers[1].server_port) + '/api/lamp-imu'
+        self.url = 'http://127.0.0.1:' + str(self.servers[1].server_port) + '/api/imu'
 
     def tearDown(self):
         self.robot.close()
