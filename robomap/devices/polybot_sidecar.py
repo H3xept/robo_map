@@ -50,6 +50,10 @@ def validate_command(kind, arguments):
         if set(arguments) != {'mode'} or arguments['mode'] not in EMOTIONS:
             raise ValueError('Choose a supported Polybot emotion.')
         return dict(arguments)
+    if kind == 'face_tracking':
+        if set(arguments) != {'enabled'} or type(arguments['enabled']) is not bool:
+            raise ValueError('Face tracking needs enabled: true or false.')
+        return dict(arguments)
     if kind == 'prompt':
         if set(arguments) != {'action'} or arguments['action'] not in PROMPTS:
             raise ValueError('Prompt action must be start, finish or cancel.')
@@ -80,7 +84,8 @@ def safe_status(path=STATUS_PATH, now=None):
         if type(updated) not in (int, float) or not now - 2 <= updated <= now or not math.isfinite(updated):
             raise ValueError
         state = {'tracker_available': True}
-        for key in ('running', 'dry_run', 'stick_control', 'stick_manual', 'stick_centering', 'eyes_connected'):
+        for key in ('running', 'dry_run', 'face_tracking', 'stick_control', 'stick_manual', 'stick_centering',
+                    'eyes_connected'):
             if type(data.get(key)) is bool:
                 state[key] = data[key]
         for key in ('pan_us', 'tilt_us'):
@@ -340,6 +345,8 @@ class Control:
                 action = EMOTIONS.index(arguments['mode']) + 1
             elif kind == 'prompt':
                 action = PROMPTS.index(arguments['action']) + 12
+            elif kind == 'face_tracking':
+                action = 16 if arguments['enabled'] else 17
             else:
                 action = {'nod': 9, 'shake': 10, 'scan': 11, 'resume': 15}[arguments['action']]
             steps.append((ACTION, 0, 0, action))

@@ -21,7 +21,7 @@ class PolybotDouble:
 
     def __init__(self, name="polybot"):
         self.name = name
-        self.can = ["emotion", "gimbal", "prompt"]
+        self.can = ["emotion", "gimbal", "prompt", "face_tracking"]
         self.problem = ""
         self.link_state = "ok"
         self.command_epoch = 0
@@ -78,7 +78,7 @@ class PolybotFleetTest(unittest.TestCase):
     def test_real_roster_has_no_invented_pose_and_reading_never_commands(self):
         shown = self.fleet.get_state()["robots"][0]
         self.assertEqual((shown["robot"], shown["kind"], shown["can"]),
-                         ("polybot", "polybot", ["emotion", "gimbal", "prompt"]))
+                         ("polybot", "polybot", ["emotion", "gimbal", "prompt", "face_tracking"]))
         self.assertIsNone(shown["pose"])
         self.assertIsNone(shown["camera"])
         self.assertNotIn("nearest_place", shown)
@@ -87,14 +87,14 @@ class PolybotFleetTest(unittest.TestCase):
     def test_each_tool_routes_to_the_exact_robot_and_returns_sdk_acceptance_unchanged(self):
         cases = [("emotion", {"mode": "love"}),
                  ("gimbal", {"action": "aim", "pan": -1000, "tilt": 1000, "seconds": .1}),
-                 ("prompt", {"action": "finish"})]
+                 ("prompt", {"action": "finish"}), ("face_tracking", {"enabled": False})]
         for tool, args in cases:
             self.assertIs(self.fleet.call(tool, {"robot": "other", **args}), self.other.acceptance)
         self.assertEqual(self.other.sent, cases)
         self.assertEqual(self.robot.sent, [])
         self.assertEqual(self.fleet.tasks, {})
         commands = [event for event in self.fleet.journal.events() if event["kind"] == "command"]
-        self.assertEqual([event["acceptance"] for event in commands], [self.other.acceptance] * 3)
+        self.assertEqual([event["acceptance"] for event in commands], [self.other.acceptance] * 4)
 
     def test_invalid_inputs_never_reach_the_sdk(self):
         cases = [("emotion", {"mode": value}) for value in ("happy", "LOVE", None, True, [], {})]
@@ -108,6 +108,8 @@ class PolybotFleetTest(unittest.TestCase):
         cases += [("emotion", {"mode": "love", "extra": 1}), ("emotion", {}),
                   ("prompt", {"action": "start", "text": "arbitrary text"}),
                   ("gimbal", {"action": "release", "pan": True})]
+        cases += [("face_tracking", {"enabled": value}) for value in (0, 1, "true", None, [])]
+        cases += [("face_tracking", {}), ("face_tracking", {"enabled": True, "mode": "on"})]
         for tool, args in cases:
             with self.subTest(tool=tool, arguments=args), self.assertRaises(Refused):
                 self.fleet.call(tool, {"robot": "polybot", **args})
