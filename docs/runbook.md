@@ -210,18 +210,24 @@ The stick needs the `[inbox]` token of `station.toml`; the station then logs `in
 1. Press **IMU mode on** on the dashboard, or ask the agent. The agent calls `imu_mode` with
    `{"robot":"polybot","enabled":true}`.
 2. Within 1 s, the stick shows the title "IMU mode" and "IMU" in its status line.
-3. Hold the stick upright, with the screen toward you. Turn it right or left, and the head pans. Tilt the
-   back of the stick up or down, and the head tilts. The direction of the stick at the first reading is the centre.
-4. Press the side button (B) to make the present direction the new centre.
+3. Hold the stick flat, with the screen up and the top of the screen toward the head's forward: the head looks
+   forward. Turn the stick right or left, and the head pans. Tilt the top of the screen up or down, and the head
+   tilts. The turn of the stick at the first reading is the centre of the pan; a flat stick always aims at tilt 0.
+4. Press the side button (B) to make the present turn the new centre of the pan.
 5. Turn IMU mode off: **IMU mode off**, `imu_mode` with `enabled: false`, gimbal release or resume,
    face tracking disable, or STOP.
 
 A turn of 40° to one side aims at pan ±1000, and an elevation of 30° aims at tilt ∓1000. Each aim holds
 0.5 s. When the stick is silent for 0.6 s, the station sends no more aims, and the head returns to its selected
 mode after the hold. IMU mode stays on, and the next reading aims again. While IMU mode is on, the station refuses
-other gimbal commands, and an emotion or a prompt can get the answer busy. `imu_mode` in the robot state shows the
-stick (`live` or `silent`), the last accepted aim and the last problem. The stick drifts slowly about the vertical:
-press B to centre again.
+gimbal aims, and a prompt can get the answer busy. An emotion, nod, shake or scan pauses the aims: the station
+releases the gimbal, plays the expression, and aims again when the expression ends. `imu_mode` in the robot state
+shows the stick (`live` or `silent`), `paused`, the last accepted aim and the last problem. The stick drifts slowly
+about the vertical: press B to centre again.
+
+Expressions play one at a time, with or without IMU mode. The tracker plays an emotion for about 7 s, and a new
+expression would cut it short. So a second `emotion` (or nod, shake, scan) call waits until the expression of the
+first ends, up to 50 s, and then starts. Calls that arrive together play in the order of arrival.
 
 ### Verify without moving or recording
 
@@ -449,8 +455,9 @@ The stick also steers the Polybot head in [IMU mode](#imu-mode-the-voice-stick-s
 posts its orientation to `POST /api/stick` on the inbox: once per second while IMU mode is off, and up to 10 times
 per second while it is on. Each post waits for the answer, so the WiFi sets the rate: on MUSZ_Welcome, a ping to
 the stick takes 160 ms on average, and the stick sends about 5 readings per second. While IMU mode is on, the WiFi
-of the stick does not sleep, so the battery lasts less. `--show` prints `imu=on|off` and the turn and elevation of
-the stick.
+of the stick does not sleep, so the battery lasts less. `--show` prints `imu=on|off`, the turn and the elevation of
+the top of the screen, and `up`: the up direction in the axes of the IMU (`0,0,1` when the stick lies flat, screen
+up; `0,1,0` when the top of the screen points up).
 
 ## Record and play back
 
