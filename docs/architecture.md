@@ -73,7 +73,8 @@ flowchart LR
    4-byte length, a JSON header, then the JPEG bytes.
 5. The locate service extracts SIFT features, matches them against the map frames near the last fix of that
    camera, and solves the camera pose (`locator/localize.py`). `floor.json` turns the pose into plan metres and a
-   heading. The answer has `fix` = true when the pose has at least 30 inliers. With gravity, the pose must also
+   heading. The answer has `fix` = true when the pose has at least 30 inliers (`min_inliers` of the camera in
+   `station.toml` changes the 30). With gravity, the pose must also
    tilt the camera at most 25° away from it: a false match gives a pose that tilts the camera away. With a mount,
    `locator/mount.py` moves the position and the heading from the camera to the wearer.
 6. The tracker keeps the answers of the last 60 s and the newest fix of each camera. It sends each answer to the

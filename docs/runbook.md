@@ -167,6 +167,13 @@ supervised hardware deployment: the head may return to its calibrated default. I
 It does not restart the camera, record speech, or modify the S3. The helper still uses the tracker's existing
 guarded PWM/eye ownership rather than writing actuators itself.
 
+The tracker also sets the camera controls for its mode. With face tracking on it uses gain 50, brightness 12 and
+backlight compensation 2: the face detector needs them in a dim room. In forward idle it uses the camera
+defaults (gain 0, brightness 0, backlight compensation 1), because the sensitive settings clip a bright hall to
+white and the station then cannot locate the robot. The installer removes the older drop-in
+`robot-control-gui.service.d/camera-sensitivity.conf`, which set the sensitive values at each start of the robot
+dashboard, and keeps a copy with the other previous files.
+
 Face tracking is **disabled on every tracker start, restart and boot**. The idle head holds the calibrated boot
 home reported by `gimbal-hardware-pwm home` (the commissioned robot: pan 1500 µs, tilt 900 µs). Face steering,
 face greetings, random expressions/search and camera cutaways stay off. Explicit gimbal, emotion and prompt
@@ -207,24 +214,31 @@ robot's physical/operator safety controls for an emergency. The transport-inhibi
 
 ### IMU mode: the voice stick steers the head
 
-In IMU mode, the [voice stick](#the-voice-stick-m5stack-sticks3) aims the Polybot head with its motion sensor.
+In IMU mode, the [voice stick](#the-voice-stick-m5stack-sticks3) aims the Polybot head with its motion sensor. It
+can aim the lamp head instead ([IMU mode of the lamp](#imu-mode-of-the-lamp)); IMU mode steers one robot at a time.
 The stick needs the `[inbox]` token of `station.toml`; the station then logs `inbox for the IMU mode of the voice stick`.
 
 1. Press **IMU mode on** on the dashboard, or ask the agent. The agent calls `imu_mode` with
    `{"robot":"polybot","enabled":true}`.
 2. Within 1 s, the stick shows the title "IMU mode" and "IMU" in its status line.
-3. Hold the stick upright, with the screen toward you. Turn it right or left, and the head pans. Tilt the
-   back of the stick up or down, and the head tilts. The direction of the stick at the first reading is the centre.
-4. Press the side button (B) to make the present direction the new centre.
+3. Hold the stick flat, with the screen up and the top of the screen toward the head's forward: the head looks
+   forward. Turn the stick right or left, and the head pans. Tilt the top of the screen up or down, and the head
+   tilts. The turn of the stick at the first reading is the centre of the pan; a flat stick always aims at tilt 0.
+4. Press the side button (B) to make the present turn the new centre of the pan.
 5. Turn IMU mode off: **IMU mode off**, `imu_mode` with `enabled: false`, gimbal release or resume,
    face tracking disable, or STOP.
 
 A turn of 40° to one side aims at pan ±1000, and an elevation of 30° aims at tilt ∓1000. Each aim holds
-0.5 s. When the stick is silent for 0.3 s, the station sends no more aims, and the head returns to its selected
+0.5 s. When the stick is silent for 0.6 s, the station sends no more aims, and the head returns to its selected
 mode after the hold. IMU mode stays on, and the next reading aims again. While IMU mode is on, the station refuses
-other gimbal commands, and an emotion or a prompt can get the answer busy. `imu_mode` in the robot state shows the
-stick (`live` or `silent`), the last accepted aim and the last problem. The stick drifts slowly about the vertical:
-press B to centre again.
+gimbal aims, and a prompt can get the answer busy. An emotion, nod, shake or scan pauses the aims: the station
+releases the gimbal, plays the expression, and aims again when the expression ends. `imu_mode` in the robot state
+shows the stick (`live` or `silent`), `paused`, the last accepted aim and the last problem. The stick drifts slowly
+about the vertical: press B to centre again.
+
+Expressions play one at a time, with or without IMU mode. The tracker plays an emotion for about 7 s, and a new
+expression would cut it short. So a second `emotion` (or nod, shake, scan) call waits until the expression of the
+first ends, up to 50 s, and then starts. Calls that arrive together play in the order of arrival.
 
 ### Verify without moving or recording
 
@@ -267,6 +281,9 @@ The shoulder robot is a camera on a gimbal (yaw and pitch) that a person wears. 
    The calibrated focal length of this camera is 513 px at 640x480: `focal_px = 513.0` in its `[[camera]]`.
    It comes from a 4-minute walk on 2026-12-05. A new camera or a new picture size needs its own value: see
    [Calibrate a camera](#calibrate-a-camera).
+
+   The pictures of this camera give 10 to 20 inliers where a MaixCAM2 gives 50 to 100. Set `min_inliers = 12` in
+   its `[[camera]]`, and read [No fix for a camera](#no-fix-for-a-camera).
 3. The station opens an ssh tunnel to the Pi and reads `GET /gimbal/tracking/state`. The dashboard shows the
    robot at the position of its camera, with the tracking state.
 
@@ -447,6 +464,88 @@ So put the robot on its stand before you stop the station, and keep the Mac awak
   The simulator has no position in your venue, so `goto` and `follow` are refused: use `walk`. The station
   starts no walk run when the Console is not the one that `target` names.
 
+## lampOS (Autonomous lamp)
+
+This is the current Rust lampOS on upstream's **lamp-voice**, not the old V1 OS on its `main`.
+The source contract is pinned to
+[`bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af`](https://github.com/autonomous-ai/lampOS/tree/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS):
+[`wire.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/dev/reference/wire.md),
+[`services.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/dev/reference/services.md),
+and the official [`Python kit`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/dev/python/README.md).
+
+1. Install only the client in the station's Python environment: `python3 -m pip install -e '.[lamp]'`.
+   This declares the official `lampos-kit` 0.1.51 wheel (`websockets>=15,<17`); do not install or deploy lampOS.
+2. Add `[lamp]`, `name = "lamp"`, `host = "lamp-340d.local"` to private `station.toml`.
+   `340d` is the four-hex **device-label suffix**, not a WiFi password or pairing secret.
+   The source-supported endpoint is `ws://lamp-340d.local:8765`, Foxglove JSON subprotocol
+   `foxglove.websocket.v1`; IDs are discovered per connection by the kit, never hardcoded.
+3. When ready for real hardware, the owner enables **Connect SDK** in the app on the same WiFi.
+   The bridge has no password: any client on that WiFi can reach it while enabled.
+4. Start the station normally. `fleet__get_state` lists the lamp, its link and readback with age/old flags.
+   `body/joint_states` positions are **radians**, not degrees or floor-plan coordinates.
+   Ages are since receipt; a kept bridge value can already be old when first received.
+
+The agent can request `fleet__lamp_gesture` (nod, headshake, greeting, laugh, shy, stretching),
+`fleet__lamp_light` (set or release; ten named colours, integer levels 1–5, .1–30 seconds),
+and `fleet__lamp_say` (exact nonblank text, at most 900 UTF-8 bytes).
+Gestures use `body/mood` at **skill** priority, source `skill:robomap`; `sent: true` is only datagram
+acceptance. Read the `body/gesture` event for what the body reported. Speech returns the actual
+`voice/say` outcome, including refused/dropped/expired, not invented success.
+Lights use the kit's unique borrowed claims and automatic timed return; never write `light/state`,
+the person's setting. `shown: null` means unknown; `light/drawn` is current display, not a promise.
+
+STOP gives back only this station's borrowed light and refuses new commands until the person releases
+dashboard STOP. **The bridge cannot cancel an already accepted gesture or speech**, and stopping the
+client doesn't cancel it. This is not an emergency motor-off. Timeouts mean unknown, never retry or
+raise priority to force an action. Reconnects restore read-only subscriptions, never replay commands.
+IMU mode ([below](#imu-mode-of-the-lamp)) uses the real lease of the paired body, not bridge gaze.
+
+The integration is source-inferred and offline-fixture tested only. No lamp was contacted, SDK access
+enabled, dependencies installed, or movement/speech verified as part of this change.
+
+### IMU mode of the lamp
+
+In IMU mode, the voice stick can also aim the lamp head. The command is the same as for the Polybot:
+`imu_mode` with `{"robot":"lamp","enabled":true}`, or **IMU mode on** on the dashboard. IMU mode steers one
+robot at a time: the station refuses `imu_mode` on the lamp while it steers the Polybot, and the reverse.
+
+The developer bridge has no cancellable body lease, so IMU mode uses the **current Rust lamp-control** protocol
+v1: [`control.md`](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/docs/control.md)
+and the [`lampos` SDK](https://github.com/autonomous-ai/lampOS/blob/bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af/lampOS/sdk/python/README.md).
+The endpoint is `wss://<lamp host>:7731/v1`, with certificate pinning and owner pairing. There is no
+bridge gaze, SSH or direct servo fallback.
+
+1. Run `python3 -m pip install -e '.[lamp,lamp-imu]'` in the station environment.
+2. In the owner app, enable developer access and request an **owner pairing with the body grant**. Then run
+   `python3 -m robomap.station.lamp_pair --config station.toml`. Type the eight-digit one-time code and the
+   64-hex certificate fingerprint at its private prompts, never in shell history or TOML. The command pairs
+   only; it sends no motion. The private identity is in `~/.config/robomap/lamp-imu/`. If more than one
+   pairing matches the host, set `[lamp] pairing` to the exact lamp ID.
+3. Set `[lamp] imu = true` and an `[inbox]` token in `station.toml`, and start the station. The lamp then
+   lists `imu_mode` in `can`. Startup and status never pair, move or take a lease.
+4. Turn IMU mode on. The station connects with the pairing and checks that the body knows its limits.
+   A missing pairing refuses the command with `unpaired` and the setup command. Connecting sends no motion.
+5. Aim with the stick as for the Polybot: turn it for yaw, tilt the top of the screen for pitch, and press B
+   to centre the yaw again.
+6. Turn IMU mode off: **IMU mode off**, `imu_mode` with `enabled: false`, or STOP.
+
+The first fresh aim takes this station's own 500 ms body lease and captures the live head pose as the centre;
+it sends no target. Each later aim renews the lease and sends a `joints` target. A full stick aim (pan or tilt
+±1000) is 10° yaw or 5° pitch from the centre. The head moves at most 4°/s, with at most five targets per
+second and no catch-up. These bounds are the station's envelope, not the calibrated reach of the lamp; the
+body's own reach and easing stay in charge. Acceptance is not arrival: read real body state.
+
+When the stick is silent for 0.5 s, or body state is older than 0.5 s, the station releases the lease. The
+lamp then returns to its own pose and life. IMU mode stays on, and the next fresh aim takes a new lease around
+the new live pose. A refusal (for example `busy` from another operator), a transport failure, or the loss of
+the lease ends the link, and the station turns IMU mode off. Nothing is retried or replayed, and the station
+never takes or releases another operator's lease. While IMU mode is on, the station refuses `lamp_gesture`;
+speech and lights still work. STOP releases the lease and ends IMU mode. Release is **not emergency
+motor-off**. The robot state shows the link as `imu_link`.
+
+Offline checks: `python3 -m unittest tests.test_lampos tests.test_lamp_imu tests.test_lamp_imu_mode tests.test_lamp_pair`.
+IMU mode of the lamp is fixture-tested only; it was not tested on a lamp.
+
 ## Voice commands
 
 A person holds **Hold to talk** on the dashboard (or the T key), speaks, and lets go. The station turns the
@@ -526,9 +625,13 @@ A recording is at most 30 s; at 30 s the stick sends what it has. A press shorte
 stick logs the level of each recording (`peak`, `rms`, `clipped`) on its USB serial port: `clipped` above 0 means
 that the person spoke too close or too loud.
 
-The stick also steers the Polybot head in [IMU mode](#imu-mode-the-voice-stick-steers-the-head). For this, it
-posts its orientation to `POST /api/stick` on the inbox: once per second while IMU mode is off, and 10 times per
-second while it is on. `--show` prints `imu=on|off` and the turn and elevation of the stick.
+The stick also steers the head of the Polybot or the lamp in [IMU mode](#imu-mode-the-voice-stick-steers-the-head). For this, it
+posts its orientation to `POST /api/stick` on the inbox: once per second while IMU mode is off, and up to 10 times
+per second while it is on. Each post waits for the answer, so the WiFi sets the rate: on MUSZ_Welcome, a ping to
+the stick takes 160 ms on average, and the stick sends about 5 readings per second. While IMU mode is on, the WiFi
+of the stick does not sleep, so the battery lasts less. `--show` prints `imu=on|off`, the turn and the elevation of
+the top of the screen, and `up`: the up direction in the axes of the IMU (`0,0,1` when the stick lies flat, screen
+up; `0,1,0` when the top of the screen points up).
 
 ## Record and play back
 
@@ -600,6 +703,24 @@ A focal length in pixels holds for one picture size. Measure it again after a ch
 Calibrated values: MaixCAM2 at 1280x720 745 px (USB stream) and 748 px (body snapshots); the Polybot camera
 through its dashboard stream at 640x480 513 px. The head camera of the Gorino has no calibrated value yet.
 
+### No fix for a camera
+
+The dashboard shows the inliers and the matches of each answer. A fix needs a pose with at least `min_inliers`
+inliers (`station.toml`, default 30).
+
+- Matches under 12: the locate service solves no pose, and `min_inliers` changes nothing. The picture shares too
+  little with the map. Point the camera at fixed parts of the venue (walls, signs, shelves). People, chair backs
+  and the ceiling give no matches. A lower limit than 12 is not safe: false matches then give poses with up to 50
+  inliers that are kilometres from the venue.
+- Matches of 12 to 40 and inliers of 12 to 29: the pose is correct, and the limit of 30 rejects it. Set
+  `min_inliers = 12` for that camera. On walk B the poses with 12 to 29 inliers were 0.1 to 1.2 m from their
+  neighbours, and the poses with 30 or more were 0.2 m (median). Keep 30 for a MaixCAM2.
+- The Polybot camera with the settings for face tracking (gain 50, brightness 12, backlight compensation 2)
+  clips the bright parts of the hall to white, and gives 0 to 5 matches. The camera defaults gave 4 to 17 matches
+  on the same view. The tracker sets the defaults in forward idle, so turn face tracking off for a fix. A robot
+  with an older tracker keeps the sensitive settings: run the installer of the
+  [Polybot section](#polybot-controllable-shoulderbot) again.
+
 ## Build a map
 
 Run these by hand, in this order. Each tool explains its options at the top of its file.
@@ -641,6 +762,7 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | The stick shows "Voice off" | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
 | The status line of the stick says `no <WiFi name>` | The stick does not see the network | The stick joins 2.4 GHz networks only. |
 | The stick does not show "IMU mode" after IMU mode on | The station has no `[inbox]` token, or the stick runs older firmware | Add the token, start the station again, and flash the stick. |
+| IMU mode is on, but the head moves late or `imu_mode` shows `stick: silent` | The WiFi delays the posts of the stick (USB log: `IMU mode off (the station answered -11)`) | Move the stick nearer to the access point. `ping <address of the stick>` should average below 200 ms. |
 | "the speech service did not start" | `uv` or `ffmpeg` is missing, or the model download failed | Read the `[voice]` lines of the station log. |
 | Gorino card: "does not answer as expected" or link lost | The Mac does not reach the Console, or does not trust its certificate | Open the address of `[gorino] console` in a browser on the Mac. Set `ca_file`. |
 | Gorino card: the Console says 'MuJoCo simulation' | The Console runs the simulator, but `target = "robot"` | Start Onboard with the robot, or set `target = "simulation"`. |

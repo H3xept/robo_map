@@ -54,6 +54,10 @@ For Polybot controls, add `[polybot]` to `station.toml` and deploy its bridge an
 `python3 -m robomap.station.polybot_install --config station.toml`. This restarts the tracker into calibrated forward idle.
 See the [Polybot setup](docs/runbook.md#polybot-controllable-shoulderbot).
 
+For the Autonomous lamp, add `[lamp]` with `host = "lamp-340d.local"` and install only the optional
+client with `python3 -m pip install -e '.[lamp]'`. The label suffix is a device identity, not a password.
+See [lampOS setup and safety](docs/runbook.md#lampos-autonomous-lamp) before enabling SDK access.
+
 ## What it supports
 
 | Device | How it connects | State |
@@ -64,8 +68,9 @@ See the [Polybot setup](docs/runbook.md#polybot-controllable-shoulderbot).
 | Polybot / shoulderbot | A fixed SSH control bridge uses the existing tracker owner and its authenticated protocol | Forward-facing idle by default; MCP face-tracking enable/disable, eight emotions, bounded gimbal override/gestures, prompt controls, and IMU mode (the voice stick steers the head) |
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave, and draw the graph of a spoken function such as "x squared" in the air |
 | Gorino M3 (`[gorino]`; walks on two legs, camera in its head) | The station uses the Onboard Web Console of the robot: it reads the camera pictures and sends the walk speed | Optional; a person starts and ends each walk run on the dashboard, then the dashboard and the agent send `goto`, `follow` and `walk`. Tested against a fake Console only, not yet on the robot. See the [Gorino setup](docs/runbook.md#gorino-a-robot-that-walks-on-two-legs) |
+| Autonomous lamp (current Rust lampOS) | Official developer kit, Foxglove JSON bridge on port 8765 | Agent state, skill-priority gestures, borrowed ring and exact speech; source/fixture verified only, no live hardware test |
 | Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); a spoken "stop" stops the robots at once |
-| Voice stick (M5Stack StickS3) | Hold the front button and speak; the stick sends the audio to the station over WiFi | Optional (`[voice]` and an `[inbox]` token); tested on the stick. In IMU mode it also aims the Polybot head (`[polybot]` and an `[inbox]` token); not yet tested on the robot |
+| Voice stick (M5Stack StickS3) | Hold the front button and speak; the stick sends the audio to the station over WiFi | Optional (`[voice]` and an `[inbox]` token); tested on the stick. In IMU mode it also aims the head of one robot: the Polybot (`[polybot]`) or the lamp (`[lamp] imu` and a body pairing); both need an `[inbox]` token and are not yet tested on the robot |
 | Simulated robots | Press + Sim robot on the dashboard; the station moves them on the floor plan | Up to 6; each walks at random until the dashboard or the agent sends goto (a setpoint) or follow (a path) |
 
 ## Where things are
