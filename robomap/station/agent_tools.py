@@ -29,9 +29,15 @@ STOP_PRESSED = ("A person pressed STOP on the dashboard. No new station control 
                 "Tell the person; do not try again by yourself.")
 EMOTIONS = ("curious", "delighted", "surprised", "love", "sleepy", "angry", "sad", "excited")
 GIMBAL_ACTIONS = ("aim", "release", "resume", "nod", "shake", "scan")
+GESTURES = ("nod", "shake", "scan")
 PROMPT_ACTIONS = ("start", "finish", "cancel")
 IMU_ON = ("IMU mode steers the gimbal of {robot}: the voice stick aims it. Turn IMU mode off first (imu_mode with "
           "enabled false, gimbal release or resume, or STOP).")
+# Expressions: an emotion (6.8 to 7.8 s on the tracker) or a nod, shake or scan (2.5 to 5.2 s). One at a time.
+EXPRESSION_QUEUE_S = 50     # a call waits this long for the expressions before it; MCP gives up on a call at 60 s
+EXPRESSION_START_S = 0.6    # the state of the robot names a new expression within this time
+EXPRESSION_MAX_S = 12.0     # the longest expression, and the delay of the state
+EXPRESSION_POLL_S = 0.05
 
 
 class Refused(Exception):
@@ -78,6 +84,8 @@ class Fleet:
         self.floor: sim.Floor | None = None       # the free floor of the simulated robots, built at the first one
         self.rng = random.Random()
         self.stick = stick_imu.StickImu(monotonic)    # IMU mode: the voice stick steers the gimbal of one Polybot
+        self.lines: dict[str, list] = {}          # robot name -> the expression calls that wait, the first first
+        self.playing: dict[str, list] = {}        # robot name -> [name, start time, seen in the state] of its expression
 
     # ---- the tools of the agent --------------------------------------------------------------------------------
 
@@ -123,14 +131,18 @@ class Fleet:
                                                                        "maxItems": sim.MAX_POINTS}}}}]
         specs.extend([
             {"name": "emotion",
-             "description": "Ask a robot that lists emotion in can for an expression. Returns actual tracker "
-                            "acceptance, not proof that physical movement completed.",
+             "description": "Ask a robot that lists emotion in can for an expression; it plays for about 7 s. "
+                            "Expressions play one at a time: while an expression that the station started still "
+                            "plays, the call waits until it ends (up to 50 s). To play several, call emotion once "
+                            "per expression, one after the other. In IMU mode, an expression pauses the stick until "
+                            "it ends. Returns actual tracker acceptance, not proof that physical movement completed.",
              "inputSchema": {"type": "object", "required": ["robot", "mode"], "additionalProperties": False,
                              "properties": {"robot": robot, "mode": {"type": "string", "enum": list(EMOTIONS)}}}},
             {"name": "gimbal",
              "description": "Control a robot that lists gimbal in can. Aim is a bounded, dead-man hold using "
                             "normalized integer pan/tilt. Release and resume return to the selected tracking mode "
-                            "(default static forward), not motor-off, and are allowed during STOP. Nod, shake and scan are one-shot gestures. "
+                            "(default static forward), not motor-off, and are allowed during STOP. Nod, shake and "
+                            "scan are one-shot gestures that wait in line with the emotions, as emotion explains. "
                             "Returns tracker acceptance, not physical completion. Read get_state for status.",
              "inputSchema": {"type": "object", "required": ["robot", "action"], "additionalProperties": False,
                              "properties": {
@@ -155,13 +167,14 @@ class Fleet:
                              "properties": {"robot": robot, "enabled": {"type": "boolean"}}}},
             {"name": "imu_mode",
              "description": "Turn IMU mode of a robot that lists imu_mode in can on or off. While it is on, the "
-                            "voice stick (StickS3) steers the gimbal with its motion sensor: the head turns and "
-                            "tilts as the stick turns and tilts, from the direction of the stick when IMU mode "
-                            "starts. It stays on until imu_mode with enabled false, gimbal release or resume, "
-                            "face_tracking false or STOP. While it is on, other gimbal commands are refused, and "
-                            "the tracker may answer busy to emotions and prompts. A silent stick aims nothing: "
-                            "the head returns to its selected mode until the stick sends again. Off is allowed "
-                            "during STOP. Read get_state for imu_mode: the stick (live or silent) and the last aim.",
+                            "voice stick (StickS3) steers the gimbal with its motion sensor. A stick that lies flat, "
+                            "screen up, aims the head forward; the head turns as the stick turns, from the turn of "
+                            "the stick when IMU mode starts, and tilts as the front end of the stick tilts. It stays "
+                            "on until imu_mode with enabled false, gimbal release or resume, face_tracking false or "
+                            "STOP. While it is on, gimbal aims are refused; an emotion, nod, shake or scan pauses the "
+                            "stick until it ends; the tracker may answer busy to prompts. A silent stick aims "
+                            "nothing: the head returns to its selected mode until the stick sends again. Off is "
+                            "allowed during STOP. Read get_state for imu_mode: the stick (live or silent) and the last aim.",
              "inputSchema": {"type": "object", "required": ["robot", "enabled"], "additionalProperties": False,
                              "properties": {"robot": robot, "enabled": {"type": "boolean"}}}}
         ])
@@ -293,7 +306,7 @@ class Fleet:
     def emotion(self, robot: str, mode: str) -> dict:
         if not isinstance(mode, str) or mode not in EMOTIONS:
             raise Refused(f"mode must be one of {', '.join(EMOTIONS)}")
-        return self.polybot_command(robot, "emotion", mode=mode)
+        return self.express(robot, "emotion", mode, mode=mode)
 
     def gimbal(self, robot: str, action: str, pan=0, tilt=0, seconds=0.25) -> dict:
         if not isinstance(action, str) or action not in GIMBAL_ACTIONS:
@@ -304,6 +317,8 @@ class Fleet:
         if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
                 or not 0.1 <= seconds <= 10 or not math.isfinite(seconds)):
             raise Refused("seconds must be a finite number from 0.1 to 10")
+        if action in GESTURES:
+            return self.express(robot, "gimbal", action, action=action, pan=pan, tilt=tilt, seconds=seconds)
         return self.polybot_command(robot, "gimbal", action=action, pan=pan, tilt=tilt, seconds=seconds)
 
     def prompt(self, robot: str, action: str) -> dict:
@@ -346,6 +361,46 @@ class Fleet:
                     "meaning": f"IMU mode is off. The last aim ends by itself within {stick_imu.HOLD_S} s."}
         return {"imu_mode": False, "release": release}
 
+    def express(self, robot: str, kind: str, name: str, **arguments) -> dict:
+        """Start an expression (an emotion, or a gimbal nod, shake or scan) when the one before it ended. A new
+        expression cuts the playing one short on the tracker, so the calls wait in line. In IMU mode, the tracker
+        refuses an expression while an aim holds: the station pauses the aims and releases the gimbal first, and
+        imu_tick resumes the aims when the expression ends."""
+        turn = object()
+        with self.changed:
+            target = self.polybot(robot, kind)
+            line = self.lines.setdefault(robot, [])
+            line.append(turn)
+        paused = False
+        try:
+            with self.changed:
+                deadline = self.monotonic() + EXPRESSION_QUEUE_S
+                while not (self.stop_pressed or (line[0] is turn and self.expression_over(robot))):
+                    if self.monotonic() >= deadline:
+                        raise Refused(f"{robot} still plays the expressions asked before this one; ask again when "
+                                      "they end")
+                    self.changed.wait(EXPRESSION_POLL_S)
+                paused = self.stick.robot == robot and not self.stop_pressed
+                if paused:
+                    self.stick.pause()
+                    self.journal.add("command", robot=robot, command="imu_mode", detail=f"paused for {name}")
+            if paused:
+                try:
+                    target.command("gimbal", action="release")
+                except (OSError, ValueError) as refusal:
+                    raise Refused(str(refusal)) from None
+            answer = self.polybot_command(robot, kind, **arguments)
+            with self.changed:
+                self.playing[robot] = [name, self.monotonic(), False]
+                paused = False             # imu_tick resumes the aims when the expression ends
+            return answer
+        finally:
+            with self.changed:
+                line.remove(turn)
+                if paused and self.stick.robot == robot:
+                    self.stick.resume()
+                self.changed.notify_all()
+
     def polybot_command(self, robot: str, kind: str, **arguments) -> dict:
         safe = ((kind == "gimbal" and arguments["action"] in ("release", "resume"))
                 or (kind == "prompt" and arguments["action"] == "cancel")
@@ -355,7 +410,7 @@ class Fleet:
             if self.stick.robot == robot:
                 if safe and kind != "prompt":
                     self.end_imu(robot, "face_tracking off" if kind == "face_tracking" else f"gimbal {arguments['action']}")
-                elif kind == "gimbal":
+                elif kind == "gimbal" and arguments["action"] == "aim":
                     raise Refused(IMU_ON.format(robot=robot))
             if self.stop_pressed and not safe:
                 raise Refused(STOP_PRESSED)
@@ -454,6 +509,9 @@ class Fleet:
     def imu_tick(self) -> None:
         """Send one gimbal aim from the newest stick reading, when IMU mode is on and an aim is due."""
         with self.changed:
+            robot = self.stick.robot
+            if self.stick.paused and not self.lines.get(robot) and self.expression_over(robot):
+                self.stick.resume()
             due = self.stick.due()
             if due is None:
                 return
@@ -508,6 +566,24 @@ class Fleet:
         if target.kind != "polybot" or kind not in target.can:
             raise Refused(f"{robot} cannot do {kind}")
         return target
+
+    def expression_over(self, robot: str) -> bool:
+        """True when no expression that the station started plays on `robot`. The state of the robot names the
+        playing expression: the expression is over when the state stops naming it, when the state has not named it
+        within EXPRESSION_START_S, or after EXPRESSION_MAX_S."""
+        playing = self.playing.get(robot)
+        if playing is None:
+            return True
+        name, started, seen = playing
+        age = self.monotonic() - started
+        if self.robots[robot].describe().get("expression") == name:
+            playing[2] = True
+            over = age >= EXPRESSION_MAX_S
+        else:
+            over = seen or age >= EXPRESSION_START_S
+        if over:
+            del self.playing[robot]
+        return over
 
     def end_imu(self, robot: str, why: str) -> bool:
         """Turn IMU mode of `robot` off. True when it was on."""
