@@ -56,7 +56,7 @@ fps = 2.0
 # board_left_m = 0.0                  # its centre to the left of the axis of the base joint, for a person who faces the arm
 
 # Polybot: the controllable shoulderbot. The station uses trusted SSH and the existing tracker; it never writes PWM.
-# Install its fixed helper once: python3 -m robomap.station.polybot_install --config station.toml
+# Deploy its bridge and default-off tracker (supervised restart): python3 -m robomap.station.polybot_install --config station.toml
 # [polybot]
 # host = "orangepi@192.168.117.167"
 # name = "polybot"
