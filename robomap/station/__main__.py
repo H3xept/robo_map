@@ -196,7 +196,8 @@ def main() -> int:
                 camera = settings.camera(name) if mode == "live" else None
                 mount = dataclasses.asdict(camera.mount) if camera and camera.mount else None
                 focal = camera.focal_px if camera else args.replay_focal
-                links.append(Link(tracker, settings.halo, name, focal, recorder=recorder, mount=mount))
+                min_inliers = camera.min_inliers if camera else config.Camera.min_inliers
+                links.append(Link(tracker, settings.halo, name, focal, min_inliers, recorder=recorder, mount=mount))
                 links[-1].start()
         else:
             say("station.toml has no camera: the dashboard shows the robots only")

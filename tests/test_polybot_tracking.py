@@ -132,6 +132,8 @@ class TrackerHarness:
         self.camera_calls = 0
         self.inference_calls = 0
         self.model_loads = 0
+        self.camera_controls = []
+        self.camera_control_error = None
         self.face = face
         self.argv = ['tracker', *(['--voice-emotions'] if voice else []), *argv]
         self.stack = ExitStack()
@@ -190,6 +192,7 @@ class TrackerHarness:
         self.stack.enter_context(patch.object(self.tracker.signal, 'signal'))
         self.stack.enter_context(patch.object(self.tracker.subprocess, 'check_output',
                                               return_value=f'{self.home[0]} {self.home[1]}'.encode()))
+        self.stack.enter_context(patch.object(self.tracker.subprocess, 'run', side_effect=self.camera_control))
         self.stack.enter_context(patch.object(self.tracker, 'STICK_KEY', Mock(
             exists=lambda: True, read_text=lambda **_kw: '12' * 32)))
         self.stack.enter_context(patch.object(self.tracker, 'TRANSPORT_HOLD', Mock(exists=lambda: self.held)))
@@ -224,6 +227,11 @@ class TrackerHarness:
     def camera(self):
         self.camera_calls += 1
         return types.SimpleNamespace(shape=(480, 640, 3))
+
+    def camera_control(self, command, **_kw):
+        if self.camera_control_error:
+            raise self.camera_control_error
+        self.camera_controls.append(command[-1])
 
     def write(self, path, pulse):
         axis = 0 if path == self.tracker.PAN_CONTROLLER else 1
@@ -334,6 +342,34 @@ class DefaultOffTrackerTest(unittest.TestCase):
                                 for state in h.frames[6:]))
             self.assertEqual(h.position, [1500, 900])
             self.assert_mode_status(h)
+
+    def test_camera_is_sensitive_only_while_face_tracking_is_on(self):
+        def step(h):
+            if h.steps == 1:
+                h.connect()
+                h.action(16)
+            elif h.steps == 6:
+                h.action(17)
+        with TrackerHarness() as h:
+            self.assertEqual(h.run(20, step), 0)
+            self.assertEqual(h.camera_controls, [
+                '--set-ctrl=gain=0,brightness=0,backlight_compensation=1',
+                '--set-ctrl=gain=50,brightness=12,backlight_compensation=2',
+                '--set-ctrl=gain=0,brightness=0,backlight_compensation=1'])
+
+    def test_missing_camera_control_tool_does_not_stop_mode_changes(self):
+        def step(h):
+            if h.steps == 1:
+                h.connect()
+                h.action(16)
+            elif h.steps == 6:
+                h.action(17)
+        with TrackerHarness() as h:
+            h.camera_control_error = FileNotFoundError('v4l2-ctl')
+            self.assertEqual(h.run(80, step), 0)
+            self.assertTrue(any(state['locked'] and state['face_tracking_enabled'] for state in h.frames))
+            self.assertFalse(h.frames[-1]['face_tracking_enabled'])
+            self.assertEqual(h.position, [1500, 900])
 
     def test_disable_during_inference_invalidates_same_frame_and_manual_centering(self):
         def step(h):
