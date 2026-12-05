@@ -135,15 +135,15 @@ def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: tracker.stop())
     try:
         if mode == "playback":
-            venue, answers = recording.load(args.playback)
+            venue, answers, motion = recording.load(args.playback)
             tracker.set_venue(venue)
-            for name in dict.fromkeys(answer["camera"] for answer in answers):
+            for name in dict.fromkeys(item["camera"] for item in answers + motion):
                 tracker.add_camera(name, "ready", f"Playback of {args.playback}")
         pictures = mode == "live" and bool(settings.push_cameras)
         speech = bool(voice and settings.inbox.token)       # voice devices, for example the StickS3
         inbox = settings.inbox if pictures or speech else None
         servers = serve(tracker, fleet, chat, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token),
-                        voice)
+                        voice, recorder)
         address = f"http://127.0.0.1:{settings.port}/"
         say(f"dashboard: {address}   (Ctrl-C stops everything)")
         if not chat.available:
@@ -164,8 +164,9 @@ def main() -> int:
             threading.Thread(target=shoulder.watch, args=(shoulder_robot, fleet.changed), daemon=True).start()
 
         if mode == "playback":
-            say(f"playback of {len(answers)} answers from {args.playback}")
-            threading.Thread(target=recording.play, args=(tracker, answers, args.speed, args.loop),
+            say(f"playback of {len(answers)} answers" + (f" and {len(motion)} batches of IMU samples" if motion else "")
+                + f" from {args.playback}")
+            threading.Thread(target=recording.play, args=(tracker, answers, motion, args.speed, args.loop),
                              kwargs={"folder": args.playback}, daemon=True).start()
         elif names:
             say(f"copying the locator to the Halo ({settings.halo.host})")
