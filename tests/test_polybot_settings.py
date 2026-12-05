@@ -9,6 +9,7 @@ class PolybotSettingsTests(unittest.TestCase):
 [[camera]]
 name = "head-camera"
 kind = "push"
+focal_px = 513
 [inbox]
 token = "local-test-token"
 [polybot]

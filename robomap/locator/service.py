@@ -3,7 +3,8 @@
   cd ~/venue-loc/app && python -u -m robomap.locator.service --instance maixcam --root ~/venue-loc/m1
 
 The station starts one service per camera, so each camera gets a position at its own rate. `--instance` names the
-copy: its memory folder, its process id file and its saved focal lengths carry that name.
+copy: its memory folder and its process id file carry that name. `--focal` is the calibrated focal length of the
+camera, in pixels at the size of its pictures (`focal_px` of the camera in station.toml).
 
 The service answers one picture at a time over standard input and output, so it opens no network port and it ends
 with the ssh session. The messages are those of robomap/wire.py:
@@ -11,7 +12,7 @@ with the ssh session. The messages are those of robomap/wire.py:
            mount and gravity are optional. mount: the body mount of the camera (locator/mount.py). gravity: the
            direction of gravity in camera axes (x right, y down, z forward), measured by the board for this picture.
   answer   {"camera", "fix", "x", "y", "heading_deg", "camera_x", "camera_y", "camera_heading_deg", "tilt_error_deg",
-            "inliers", "matches", "searched", "seconds", "focal", "focal_state"}, and "rejected" for a refused pose.
+            "inliers", "matches", "searched", "seconds"}, and "rejected" for a refused pose.
            camera_x, camera_y in plan metres (null without a pose). fix = at least --min-inliers inliers, and a tilt
            error of at most --max-tilt-error degrees.
            camera_heading_deg: direction of the optical axis on the floor, in degrees from plan +x towards plan +y
@@ -46,9 +47,6 @@ import pycolmap
 
 from robomap import wire
 from robomap.locator.localize import (
-    FOCAL_MIN_ESTIMATES,
-    FOCAL_MIN_INLIERS,
-    FOCAL_MIN_MATCHES,
     POSE_MIN_MATCHES,
     correspondences,
     extract,
@@ -62,10 +60,7 @@ from robomap.locator.localize import (
 from robomap.locator.mount import tilt_error_deg, wearer_pose
 
 MODULE = b"robomap.locator.service"             # how a running copy shows in /proc/<id>/cmdline
-STATE = Path("~/venue-loc/live").expanduser()   # focal lengths that the services keep, and their process ids
-FOCAL_KNOWN = 100                               # from this many estimates the median moves by a few px only (measured)
-FOCAL_HISTORY = 1000                            # newest focal estimates kept per camera
-FOCAL_SAVE = 10                                 # new estimates between two saves of the focal file
+STATE = Path("~/venue-loc/live").expanduser()   # the process ids of the running services
 FULL_SEARCH_AFTER = 3                           # pictures in a row without a fix before all map frames are searched
 INSTANCE_NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
@@ -100,10 +95,10 @@ def claim_process_id(instance: str) -> Path:
 
 class Locator:
     def __init__(self, root: Path, instance: str, map_step: int, radius: float, min_inliers: int, max_features: int,
-                 max_tilt_error: float, forget_camera: str | None = None):
+                 max_tilt_error: float, focal: float):
         self.work = Path(f"/dev/shm/venue-live-{instance}")    # memory copy of map.db and the picture being located
         self.radius, self.min_inliers, self.max_features = radius, min_inliers, max_features
-        self.max_tilt_error = max_tilt_error
+        self.max_tilt_error, self.focal = max_tilt_error, focal
         self.model = load_model(root)
         self.floor = json.loads((root / "out" / "floor.json").read_text())
         self.plan_rotation = np.array(self.floor["rotation"])  # model axes to plan axes
@@ -119,10 +114,6 @@ class Locator:
         shutil.copy(root / "out" / "map.db", self.db)
         self.forget()                                          # keep only features: the match tables hold one picture
 
-        self.focal_file = STATE / f"{instance}.json"            # per "<camera> <width>x<height>": newest estimates
-        saved = json.loads(self.focal_file.read_text()) if self.focal_file.exists() else {}
-        self.estimates: dict[str, list[float]] = {k: v for k, v in saved.items() if k.rsplit(" ", 1)[0] != forget_camera}
-        self.unsaved = 0
         self.cameras: dict[str, dict] = {}                     # per camera name: last fix (plan metres), misses
         self.count = 0
 
@@ -131,8 +122,7 @@ class Locator:
                 "walls": np.round(self.walls, 3).tolist(),
                 "stops": [{"point": s["point"], "xy": s["xy"]} for s in self.floor["stops"]],
                 "floor": {k: self.floor[k] for k in ("rotation", "scale", "offset")},
-                "cameras": {k: round(float(np.median(v))) for k, v in self.estimates.items()
-                            if len(v) >= FOCAL_MIN_ESTIMATES}}
+                "focal": self.focal}
 
     def candidates(self, state: dict) -> list:
         """All map frames, or only those near the last fix while the camera keeps getting fixes."""
@@ -159,15 +149,14 @@ class Locator:
             state["misses"] += 1
             return {"camera": name, "fix": False, "x": None, "y": None, "heading_deg": None, "camera_x": None,
                     "camera_y": None, "camera_heading_deg": None, "tilt_error_deg": None, "inliers": 0, "matches": 0,
-                    "searched": 0, "seconds": round(time.time() - start, 3), "focal": None, "focal_state": None,
-                    "error": "the picture could not be read"}
+                    "searched": 0, "seconds": round(time.time() - start, 3), "error": "the picture could not be read"}
         match_pairs(self.db, [(picture, m.name) for m in frames], self.work / "pairs.txt")
         with pycolmap.Database.open(self.db) as database:
             p2d, p3d = correspondences(database, self.model, query.image_id, frames, self.point_ids)
             camera = database.read_camera(query.camera_id)
         self.forget(query.image_id)
 
-        result, focal_state = self.pose(name, camera, p2d, p3d)
+        result = self.pose(camera, p2d, p3d)
         inliers = int(result["num_inliers"]) if result else 0
         cx = cy = heading = tilt = None
         if result:
@@ -188,49 +177,18 @@ class Locator:
         state["last"], state["misses"] = (np.array([cx, cy]), 0) if fix else (state["last"], state["misses"] + 1)
         answer = {"camera": name, "fix": fix, "x": x, "y": y, "heading_deg": wearer_heading, "camera_x": cx,
                   "camera_y": cy, "camera_heading_deg": heading, "tilt_error_deg": tilt, "inliers": inliers,
-                  "matches": len(p2d), "searched": len(frames), "seconds": round(time.time() - start, 3),
-                  "focal": round(camera.focal_length, 1), "focal_state": focal_state}
+                  "matches": len(p2d), "searched": len(frames), "seconds": round(time.time() - start, 3)}
         if rejected:
             answer["rejected"] = rejected
         return answer
 
-    def pose(self, name: str, camera, p2d: np.ndarray, p3d: np.ndarray):
-        """Pose with the focal-length rules of the batch locate. Changes `camera` to the focal length that was used.
-        Each picture with enough inliers adds a free-focal estimate, and the median of all estimates so far is the
-        focal length. The median never freezes: estimates from more places make it better. The newest estimates are
-        saved, so a restart continues from them."""
-        key = f"{name} {camera.width}x{camera.height}"
-        estimates = self.estimates.setdefault(key, [])
-        free = None
-        if len(p2d) >= FOCAL_MIN_MATCHES:
-            trial = pycolmap.Camera(camera.todict())
-            free = solve(p2d, p3d, trial, free_focal=True)
-            if free and free["num_inliers"] >= FOCAL_MIN_INLIERS:
-                estimates.append(round(trial.focal_length, 1))
-                del estimates[:-FOCAL_HISTORY]
-                if len(estimates) == FOCAL_KNOWN:
-                    log(f"camera {key}: focal length {np.median(estimates):.0f} px from {FOCAL_KNOWN} pictures")
-                self.unsaved += 1
-                if self.unsaved >= FOCAL_SAVE:
-                    self.save_focals()
-        if len(estimates) < FOCAL_MIN_ESTIMATES:                # too few estimates: this picture's own focal length
-            if free:
-                self.set_focal(camera, trial.focal_length)
-            return free, "learning"
-
-        self.set_focal(camera, float(np.median(estimates)))
-        return (solve(p2d, p3d, camera, free_focal=False) if len(p2d) >= POSE_MIN_MATCHES else None), \
-            "known" if len(estimates) >= FOCAL_KNOWN else "learning"
-
-    def save_focals(self) -> None:
-        self.focal_file.write_text(json.dumps({k: v for k, v in self.estimates.items() if v}))
-        self.unsaved = 0
-
-    @staticmethod
-    def set_focal(camera, focal: float) -> None:
+    def pose(self, camera, p2d: np.ndarray, p3d: np.ndarray):
+        """Pose of one picture with the calibrated focal length. Changes `camera` to that focal length: the camera
+        that the feature extraction made for the picture starts at 1.2 times the picture width."""
         params = camera.params.copy()
-        params[0] = focal
+        params[0] = self.focal
         camera.params = params
+        return solve(p2d, p3d, camera, free_focal=False) if len(p2d) >= POSE_MIN_MATCHES else None
 
     def forget(self, image_id: int | None = None) -> None:
         """Empty the match tables and drop the features of the located picture, so the copy does not grow.
@@ -254,11 +212,13 @@ def main() -> None:
     parser.add_argument("--max-tilt-error", type=float, default=25.0,
                         help="degrees between the gravity of the pose and the gravity that the board measured, above "
                              "which a pose is no fix. Walking moves the measured gravity by some degrees.")
-    parser.add_argument("--forget-camera", help="start this camera without its saved focal estimates (the replay "
-                                                "measures a camera that the service has never seen)")
+    parser.add_argument("--focal", type=float, required=True,
+                        help="calibrated focal length of the camera, in pixels at the size of its pictures")
     a = parser.parse_args()
     if not INSTANCE_NAME.match(a.instance):
         parser.error("--instance: use letters, digits, - or _")
+    if a.focal <= 0:
+        parser.error("--focal: give the focal length in pixels, more than 0")
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit(0))
     pycolmap.logging.minloglevel = 2
@@ -268,7 +228,7 @@ def main() -> None:
     try:
         start = time.time()
         locator = Locator(Path(a.root).expanduser(), a.instance, a.map_step, a.radius, a.min_inliers, a.max_features,
-                          a.max_tilt_error, a.forget_camera)
+                          a.max_tilt_error, a.focal)
         wire.write_message(PROTOCOL, {**locator.hello(), "load_seconds": round(time.time() - start, 1)})
         log(f"ready: {len(locator.frames)} map frames, loaded in {time.time() - start:.1f} s")
         while (request := wire.read_request(sys.stdin.buffer)) is not None:
@@ -278,8 +238,6 @@ def main() -> None:
     except BrokenPipeError:
         log("the station is gone")
     finally:
-        if locator and locator.unsaved:
-            locator.save_focals()
         if locator:
             shutil.rmtree(locator.work, ignore_errors=True)
         if pid_file.exists() and pid_file.read_text() == str(os.getpid()):
