@@ -15,7 +15,7 @@ flowchart LR
     stick["Voice stick<br/>StickS3, stick_voice"]
   end
   subgraph Mac["Mac: the station (python3 -m robomap.station)"]
-    inbox["inbox :8781, token<br/>POST /api/picture, /api/speech"]
+    inbox["inbox :8781, token<br/>POST /api/picture, /api/speech, /api/stick"]
     tracker["tracker<br/>newest picture, 60 s of answers"]
     fleet["fleet<br/>robots, tasks, STOP"]
     http["server :8780, loopback<br/>dashboard, /api, /mcp"]
@@ -40,6 +40,7 @@ flowchart LR
   http <-- "MCP tools" --> agent["OpenClaw agent<br/>Docker"]
   browser -- "speech" --> http
   stick -- "speech, WAV over WiFi" --> inbox --> speech
+  stick -- "orientation, JSON over WiFi (IMU mode)" --> inbox --> fleet
   http <-- "audio / text" --> speech
   http -. "Voice: text, wake hook" .-> agent
 ```
@@ -113,6 +114,10 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
   `face_tracking` tool changes the mode through authenticated actions 16/17; release/resume does not enable it.
   Fresh state carries the actual mode and calibrated home. Enable restores the prior behavioral loop, and every
   process restart returns to disabled idle. No second motor or eye owner is created.
+  In **IMU mode** (`station/stick_imu.py`), the voice stick steers the gimbal: the stick posts its turn and
+  elevation to `POST /api/stick` 10 times per second, and the fleet sends each new reading as a gimbal aim that
+  holds 0.5 s. The `imu_mode` tool turns it on. `imu_mode` off, gimbal release or resume, face-tracking disable
+  and STOP turn it off. A silent stick sends no aims, so the head returns to its selected mode.
 - A **camera robot** (`[[robot]]` in `station.toml`) carries a camera and takes no command. The position of
   its camera is the position of the robot. The station has no other link to it, so its link is its camera: the
   link is ok while the locator answers for a picture of that camera at least every 5 s
@@ -132,7 +137,7 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
 
 `station/agent_tools.py` holds this state (the fleet). The dashboard reads it at `GET /api/state`. The agent
 reads the same state with `get_state`, and commands with `wave`, `graph`, `goto`, `follow`, `emotion`, `gimbal`,
-`prompt`, `face_tracking`, `wait` and `stop`.
+`prompt`, `face_tracking`, `imu_mode`, `wait` and `stop`.
 The tool list stays the same when a person adds a simulated robot, because the agent can read it only once.
 
 STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
@@ -208,9 +213,10 @@ feed at the time of its answer. The sample session in git has no pictures, so it
   or a chat message only as `application/json`. So a web page of another site cannot reach it. Pictures
   (`image/jpeg`) and speech (`audio/...`) are the two exceptions: a page of another site cannot send these types
   without a preflight request, and the station refuses that request (it has no `OPTIONS` handler).
-- The inbox on port 8781 starts when `station.toml` has a camera of the kind `push`, or `[voice]` and an inbox
-  token. It takes two things, each with the inbox token: `POST /api/picture` for a camera name of `station.toml`,
-  and `POST /api/speech` from a voice stick. Speech commands the robots, so the token must stay secret.
+- The inbox on port 8781 starts when `station.toml` has a camera of the kind `push`, or `[voice]` or `[polybot]`
+  and an inbox token. It takes three things, each with the inbox token: `POST /api/picture` for a camera name of
+  `station.toml`, `POST /api/speech` from a voice stick, and `POST /api/stick` (the orientation of the voice stick
+  for IMU mode). Speech commands the robots and the stick aims the Polybot head, so the token must stay secret.
 - The locate services open no network port. They talk over the ssh session and end with it.
 - The agent container reaches the station tools at `host.docker.internal:8780/mcp`.
 

@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from robomap.station import stick_imu
 from robomap.station.agent_tools import EMOTIONS, GIMBAL_ACTIONS, PROMPT_ACTIONS, STOP_PRESSED, Fleet, Refused
 from robomap.station.chat import Chat
 from robomap.station.server import serve
@@ -21,7 +22,7 @@ class PolybotDouble:
 
     def __init__(self, name="polybot"):
         self.name = name
-        self.can = ["emotion", "gimbal", "prompt", "face_tracking"]
+        self.can = ["emotion", "gimbal", "prompt", "face_tracking", "imu_mode"]
         self.problem = ""
         self.link_state = "ok"
         self.face_tracking_enabled = False
@@ -81,8 +82,8 @@ class PolybotFleetTest(unittest.TestCase):
 
     def test_real_roster_has_no_invented_pose_and_reading_never_commands(self):
         shown = self.fleet.get_state()["robots"][0]
-        self.assertEqual((shown["robot"], shown["kind"], shown["can"]),
-                         ("polybot", "polybot", ["emotion", "gimbal", "prompt", "face_tracking"]))
+        self.assertEqual((shown["robot"], shown["kind"], shown["can"], shown["imu_mode"]),
+                         ("polybot", "polybot", ["emotion", "gimbal", "prompt", "face_tracking", "imu_mode"], None))
         self.assertIsNone(shown["pose"])
         self.assertIsNone(shown["camera"])
         self.assertNotIn("nearest_place", shown)
@@ -241,6 +242,136 @@ class PolybotFleetTest(unittest.TestCase):
         self.assertEqual(errors, ["Polybot command was invalidated by STOP or release."])
 
 
+class PolybotImuTest(unittest.TestCase):
+    """IMU mode: the voice stick steers the gimbal (stick_imu.py)."""
+
+    def setUp(self):
+        self.now = 100.0
+        self.robot = PolybotDouble()
+        self.other = PolybotDouble("other")
+        self.fleet = Fleet(Tracker(), [self.robot, self.other], monotonic=lambda: self.now)
+
+    def on(self, robot="polybot"):
+        return self.fleet.call("imu_mode", {"robot": robot, "enabled": True})
+
+    def read(self, yaw, pitch, zero=False):
+        return self.fleet.stick_reading({"yaw_deg": yaw, "pitch_deg": pitch, "zero": zero})
+
+    def tick(self):
+        self.now += stick_imu.AIM_S
+        self.fleet.imu_tick()
+
+    def aims(self):
+        return [(arguments["pan"], arguments["tilt"]) for kind, arguments in self.robot.sent
+                if kind == "gimbal" and arguments["action"] == "aim"]
+
+    def imu_state(self):
+        return self.fleet.get_state()["robots"][0]["imu_mode"]
+
+    def test_stick_turn_right_and_back_up_aim_right_and_up_from_the_first_reading(self):
+        self.assertEqual(self.read(10, 5), {"imu_mode": False})
+        self.on()
+        self.assertEqual(self.read(10, 5), {"imu_mode": True, "robot": "polybot", "pan": 0, "tilt": 0})
+        # 30° clockwise seen from above (yaw down) is right; the back 10° up is tilt up (negative).
+        self.assertEqual(self.read(-20, 15), {"imu_mode": True, "robot": "polybot", "pan": 750, "tilt": -333})
+        self.tick()
+        self.assertEqual(self.robot.sent[-1], ("gimbal", {"action": "aim", "pan": 750, "tilt": -333,
+                                                          "seconds": stick_imu.HOLD_S}))
+        self.read(100, -80)
+        self.tick()
+        self.assertEqual(self.aims()[-1], (-1000, 1000))
+        self.assertEqual(self.imu_state()["aim"], {"pan": -1000, "tilt": 1000})
+
+    def test_side_button_makes_the_present_direction_the_centre(self):
+        self.on()
+        self.read(0, 0)
+        self.assertEqual(self.read(-40, 0)["pan"], 1000)
+        self.assertEqual(self.read(-40, 0, zero=True)["pan"], 0)
+        self.assertEqual(self.read(-50, 0)["pan"], 250)
+
+    def test_a_silent_stick_aims_nothing_and_a_new_reading_aims_again(self):
+        self.on()
+        self.read(0, 0)
+        self.now += stick_imu.FRESH_S + 0.01
+        self.fleet.imu_tick()
+        self.assertEqual(self.aims(), [])
+        self.assertEqual(self.imu_state()["stick"], "silent")
+        self.read(-4, 0)
+        self.tick()
+        self.assertEqual(self.aims(), [(100, 0)])
+
+    def test_off_releases_the_gimbal_and_ends_the_aims(self):
+        self.on()
+        self.read(0, 0)
+        self.tick()
+        answer = self.fleet.call("imu_mode", {"robot": "polybot", "enabled": False})
+        self.assertEqual((answer["imu_mode"], self.robot.sent[-1]), (False, ("gimbal", {"action": "release"})))
+        self.assertEqual(self.read(0, 0), {"imu_mode": False})
+        self.tick()
+        self.assertEqual(len(self.aims()), 1)
+        self.assertIsNone(self.imu_state())
+
+    def test_stop_ends_imu_mode_and_refuses_to_start_it(self):
+        self.on()
+        self.read(0, 0)
+        self.fleet.press_stop()
+        self.tick()
+        self.assertEqual((self.aims(), self.imu_state(), self.read(0, 0)), ([], None, {"imu_mode": False}))
+        with self.assertRaises(Refused) as refused:
+            self.on()
+        self.assertEqual(str(refused.exception), STOP_PRESSED)
+        self.fleet.release()
+        self.on()
+        self.fleet.call("stop", {"robot": "polybot"})
+        self.assertIsNone(self.imu_state())
+
+    def test_stop_while_an_aim_waits_for_admission_sends_no_aim(self):
+        self.on()
+        self.read(0, 0)
+        self.robot.before_admit = self.fleet.press_stop
+        self.tick()
+        self.assertEqual((self.aims(), self.imu_state()), ([], None))
+
+    def test_other_gimbal_commands_are_refused_while_on_and_release_or_resume_end_it(self):
+        for action in ("release", "resume"):
+            with self.subTest(action=action):
+                self.on()
+                for refused in ({"action": "aim", "pan": 10}, {"action": "nod"}):
+                    with self.assertRaisesRegex(Refused, "IMU mode steers the gimbal of polybot"):
+                        self.fleet.call("gimbal", {"robot": "polybot", **refused})
+                self.assertEqual(self.robot.sent, [])
+                self.fleet.call("gimbal", {"robot": "polybot", "action": action})
+                self.assertIsNone(self.imu_state())
+                self.robot.sent.clear()
+        self.on()
+        self.fleet.call("face_tracking", {"robot": "polybot", "enabled": False})
+        self.assertIsNone(self.imu_state())
+
+    def test_one_stick_steers_one_robot(self):
+        self.on()
+        with self.assertRaisesRegex(Refused, "IMU mode steers polybot"):
+            self.on("other")
+        self.robot.can.remove("imu_mode")
+        with self.assertRaisesRegex(Refused, "cannot do imu_mode"):
+            self.fleet.call("imu_mode", {"robot": "polybot", "enabled": False})
+
+    def test_a_refused_aim_shows_its_reason_and_waits_before_the_next(self):
+        self.on()
+        self.read(0, 0)
+        self.robot.failure = ValueError("Polybot command is busy; no command queued.")
+        self.tick()
+        self.assertEqual(self.imu_state()["problem"], "Polybot command is busy; no command queued.")
+        self.robot.failure = None
+        self.read(0, 0)
+        self.now += stick_imu.AIM_S        # earlier than RETRY_S after the refusal
+        self.fleet.imu_tick()
+        self.assertEqual(self.aims(), [])
+        self.read(0, 0)
+        self.now += stick_imu.RETRY_S
+        self.fleet.imu_tick()
+        self.assertEqual(self.aims(), [(0, 0)])
+
+
 class PolybotServerTest(unittest.TestCase):
     JSON = {"Content-Type": "application/json"}
 
@@ -321,6 +452,22 @@ class PolybotServerTest(unittest.TestCase):
                                    headers={**self.JSON, "Authorization": "Bearer secret"})[0], 404)
         for tool in ("wave", "stop", "get_state", "arbitrary"):
             self.assertEqual(self.post("/api/command", {"tool": tool, "arguments": {}})[0], 400)
+        self.assertEqual(self.robot.sent, [])
+
+    def test_inbox_takes_stick_readings_with_the_token_only(self):
+        token = {**self.JSON, "Authorization": "Bearer secret"}
+        reading = {"yaw_deg": 0, "pitch_deg": 0, "zero": True}
+        self.assertEqual(self.post("/api/stick", reading, port=self.inbox)[0], 401)
+        self.assertEqual(self.post("/api/stick", reading, port=self.inbox,
+                                   headers={"Content-Type": "text/plain", "Authorization": "Bearer secret"})[0], 415)
+        for wrong in ({"yaw_deg": "0", "pitch_deg": 0}, {"yaw_deg": 0, "pitch_deg": 91},
+                      {"yaw_deg": 0, "pitch_deg": 0, "zero": 1}, {"yaw_deg": 0}):
+            self.assertEqual(self.post("/api/stick", wrong, port=self.inbox, headers=token)[0], 400)
+        self.assertEqual(self.post("/api/stick", reading, port=self.inbox, headers=token), (200, {"imu_mode": False}))
+        status, answer = self.post("/api/command", {"tool": "imu_mode", "arguments": {"robot": "polybot", "enabled": True}})
+        self.assertEqual((status, answer["robots"][0]["imu_mode"]["aim"]), (200, None))
+        self.assertEqual(self.post("/api/stick", {"yaw_deg": -8, "pitch_deg": 0}, port=self.inbox, headers=token),
+                         (200, {"imu_mode": True, "robot": "polybot", "pan": 0, "tilt": 0}))
         self.assertEqual(self.robot.sent, [])
 
 

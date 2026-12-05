@@ -982,13 +982,18 @@ const polybotCards = new Map();
 const EMOTIONS = ['curious', 'delighted', 'surprised', 'love', 'sleepy', 'angry', 'sad', 'excited'];
 const AIM_REFRESH_MS = 100, AIM_SECONDS = 0.25;
 function polybotAvailability(entry) {
-  const robot = entry.robot, linked = robot.link === 'ok';
+  const robot = entry.robot, linked = robot.link === 'ok', imuOn = !!robot.imu_mode;
   for (const button of entry.buttons) {
     const capable = (robot.can || []).includes(button.capability);
+    if (button.capability === 'imu_mode' && button.safe) {
+      button.disabled = !capable || !imuOn;     // turning IMU mode off needs no link: the station stops aiming
+      continue;
+    }
     const activeHold = entry.hold && entry.hold.button === button;
     const trackingUnavailable = button.capability === 'face_tracking' &&
       (!robot.state_live || typeof robot.face_tracking_enabled !== 'boolean' || robot.transport_hold !== false);
-    button.disabled = !linked || !capable || trackingUnavailable || (!button.safe &&
+    const steered = imuOn && !button.safe && ['gimbal', 'imu_mode'].includes(button.capability);
+    button.disabled = !linked || !capable || trackingUnavailable || steered || (!button.safe &&
       (stopPressed || robot.transport_hold || !!robot.problem || ((entry.busy > 0 || entry.hold) && !activeHold)));
   }
   entry.emotion.disabled = !linked || stopPressed || robot.transport_hold || !!robot.problem || entry.busy > 0
@@ -1100,6 +1105,7 @@ function polybotCard(robot) {
     entry.phase = row('command phase');
     entry.holdState = row('transport hold');
     entry.trackingState = row('face tracking mode');
+    entry.imuState = row('IMU mode');
     entry.idleHome = row('calibrated idle home');
     entry.promptState = row('onboard prompt');
     entry.readback = row('readback');
@@ -1123,6 +1129,10 @@ function polybotCard(robot) {
       () => polybotPost(entry, 'face_tracking', {enabled: true}));
     makeButton(tracking, 'Disable / park forward', 'face_tracking', true,
       () => polybotPost(entry, 'face_tracking', {enabled: false}));
+    const imu = element('div', 'acts', null, controls);
+    makeButton(imu, 'IMU mode on', 'imu_mode', false, () => polybotPost(entry, 'imu_mode', {enabled: true}));
+    makeButton(imu, 'IMU mode off', 'imu_mode', true, () => polybotPost(entry, 'imu_mode', {enabled: false}));
+    element('p', 'polybot-note', 'IMU mode: the voice stick aims the head until IMU mode off, release, resume, disable or STOP. The side button (B) of the stick sets the centre.', controls);
     const emotionRow = element('label', '', 'Emotion', controls);
     entry.emotion = element('select', '', null, emotionRow);
     entry.emotion.setAttribute('aria-label', `${name} emotion`);
@@ -1169,7 +1179,7 @@ function polybotCard(robot) {
     polybotCards.set(name, entry);
   }
   entry.robot = robot;
-  if (robot.link !== 'ok' || stopPressed || robot.transport_hold || robot.problem || !(robot.can || []).includes('gimbal')) endAim(entry);
+  if (robot.link !== 'ok' || stopPressed || robot.transport_hold || robot.problem || robot.imu_mode || !(robot.can || []).includes('gimbal')) endAim(entry);
   entry.link.replaceChildren(element('span', `lamp ${robot.link === 'ok' ? 'ok' : 'lost'}`),
     document.createTextNode(robot.link === 'ok' ? 'link ok' : 'link lost'));
   entry.problem.textContent = robot.problem || '';
@@ -1180,6 +1190,9 @@ function polybotCard(robot) {
   entry.trackingState.textContent = !robot.state_live ? 'unavailable (no fresh tracker state)'
     : typeof robot.face_tracking_enabled !== 'boolean' ? 'unsupported: upgrade onboard tracker'
     : robot.face_tracking_enabled ? 'enabled: autonomous behavior' : 'disabled: static forward idle';
+  const imu = robot.imu_mode;
+  entry.imuState.textContent = !imu ? 'off' : `on · stick ${imu.stick}${imu.stick_age_s == null ? '' : ` (${imu.stick_age_s} s)`}`
+    + ` · aim ${imu.aim ? `pan ${imu.aim.pan}, tilt ${imu.aim.tilt}` : 'none yet'}${imu.problem ? ` · ${imu.problem}` : ''}`;
   entry.idleHome.textContent = JSON.stringify({pan_us: robot.idle_pan_us ?? null, tilt_us: robot.idle_tilt_us ?? null});
   entry.readback.textContent = JSON.stringify({pan_us: robot.pan_us ?? null, tilt_us: robot.tilt_us ?? null,
     target: robot.target ?? null, expression: robot.expression ?? null});

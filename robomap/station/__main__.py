@@ -142,7 +142,8 @@ def main() -> int:
                 tracker.add_camera(name, "ready", f"Playback of {args.playback}")
         pictures = mode == "live" and bool(settings.push_cameras)
         speech = bool(voice and settings.inbox.token)       # voice devices, for example the StickS3
-        inbox = settings.inbox if pictures or speech else None
+        stick = bool(polybot_robot and settings.inbox.token)   # IMU mode: the StickS3 steers the Polybot gimbal
+        inbox = settings.inbox if pictures or speech or stick else None
         servers = serve(tracker, fleet, chat, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token),
                         voice, recorder)
         address = f"http://127.0.0.1:{settings.port}/"
@@ -153,6 +154,10 @@ def main() -> int:
             say(f"inbox for the push cameras: http://{inbox.bind}:{inbox.port}/api/picture  (0.0.0.0 = every address of this Mac)")
         if speech:
             say(f"inbox for the voice devices: http://{inbox.bind}:{inbox.port}/api/speech  (0.0.0.0 = every address of this Mac)")
+        if stick:
+            say(f"inbox for the IMU mode of the voice stick: http://{inbox.bind}:{inbox.port}/api/stick")
+        elif polybot_robot:
+            say("IMU mode of polybot: the voice stick cannot reach the station without an [inbox] token")
         if transcriber:
             if not token:
                 say("voice commands: no CLAW_HOOK_TOKEN, so the agent gets no text. A stop word still stops the robots. "
@@ -165,6 +170,7 @@ def main() -> int:
             threading.Thread(target=shoulder.watch, args=(shoulder_robot, fleet.changed), daemon=True).start()
         if polybot_robot:
             threading.Thread(target=polybot.watch, args=(polybot_robot, fleet.changed), daemon=True).start()
+            threading.Thread(target=fleet.run_imu, daemon=True).start()
 
         if mode == "playback":
             say(f"playback of {len(answers)} answers" + (f" and {len(motion)} batches of IMU samples" if motion else "")
