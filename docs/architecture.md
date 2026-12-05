@@ -169,6 +169,19 @@ The map page reads the log from its event stream (`GET /api/events?log=1`). The 
 per sender and per robot, and lists the events. The Chat tab shows the tool calls that the agent made for each
 message. A read-only robot such as the shoulder robot gets no stop, so the log shows none for it.
 
+## The live feeds
+
+The Feeds tab of the dashboard shows the newest picture of each camera, with its age, the state of its locate
+service and the last answer. The tracker keeps the newest picture of each camera (`Tracker.frame`), also after
+the locator took it. For each picture it sends a `frame` event with the number and the capture time of the
+picture, without the JPEG. The page then gets the picture with `GET /api/frame?camera=<name>`, only while the
+Feeds tab shows. Each camera has at most one such request at a time, so a slow page skips pictures and never
+falls behind. The 3D view ignores `frame` events.
+
+The feed shows each picture that reaches the station: about 2 per second on the USB cable, one snapshot per
+interval from a MaixCAM2 on WiFi. The playback of a session with pictures (`--record`) gives each picture to the
+feed at the time of its answer. The sample session in git has no pictures, so its feed stays empty.
+
 ## Network rules
 
 - The server on port 8780 binds the loopback of the Mac only. It checks the `Host` header, and takes a command

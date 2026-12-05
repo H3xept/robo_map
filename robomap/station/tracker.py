@@ -2,6 +2,8 @@
 
 The tracker does no input or output. A camera source gives it pictures (submit), the link to the locator of that
 camera takes them (take) and gives the answers back (record), and the dashboard listens (listen, snapshot).
+The tracker also keeps the newest picture of each camera for the Feeds tab of the dashboard (frame), after the
+locator took it.
 """
 import queue
 import threading
@@ -40,6 +42,13 @@ class Picture(NamedTuple):
     gravity: list[float] | None     # the direction of gravity in camera axes, when the board measured it
 
 
+class Frame(NamedTuple):
+    """The newest picture of one camera, for the live feed of the dashboard."""
+    jpeg: bytes
+    taken: int                      # when the camera took it, in station milliseconds
+    n: int                          # 1 for the first picture of this camera, then one more for each picture
+
+
 class Tracker:
     def __init__(self, clock=now_ms):
         self.clock = clock
@@ -48,6 +57,7 @@ class Tracker:
         self.waiting: dict[str, Picture] = {}               # name -> newest picture
         self.answers: deque[dict] = deque()                # answers of the last TRAIL_MS, oldest first
         self.last_fix: dict[str, dict] = {}                # newest answer with a fix per camera
+        self.frames: dict[str, Frame] = {}                 # name -> newest picture, also after the locator took it
         self.listeners: set[queue.Queue] = set()
         self.venue: dict | None = None                     # walls and taped points, known once a locator said hello
         self.seq = 0
@@ -70,7 +80,18 @@ class Tracker:
             if old and old.reply is not None:
                 old.reply.set({"camera": camera, "dropped": True})
             self.waiting[camera] = Picture(jpeg, self.clock() - age_ms, reply, gravity)
+            self.keep_frame(camera, jpeg, self.waiting[camera].taken)
             self.lock.notify_all()
+
+    def show(self, camera: str, jpeg: bytes, taken: int) -> None:
+        """Give a picture to the live feed only, not to the locator: a recorded picture in the playback."""
+        with self.lock:
+            self.keep_frame(camera, jpeg, taken)
+
+    def frame(self, camera: str) -> Frame | None:
+        """The newest picture of a camera. None before its first picture."""
+        with self.lock:
+            return self.frames.get(camera)
 
     def take(self, camera: str) -> Picture | None:
         """Wait for the next picture of a camera. None when the station stops."""
@@ -126,6 +147,7 @@ class Tracker:
             older = [a for a in self.last_fix.values() if a not in recent]
             return {"type": "snapshot", "now": self.clock(), "venue": self.venue is not None,
                     "cameras": {k: dict(v) for k, v in self.cameras.items()},
+                    "frames": {k: {"n": f.n, "taken": f.taken} for k, f in self.frames.items()},
                     "answers": sorted(older, key=lambda a: a["seq"]) + recent}
 
     def positions(self) -> dict[str, dict]:
@@ -182,6 +204,14 @@ class Tracker:
     def publish(self, event: dict | None) -> None:
         for inbox in self.listeners:
             inbox.put(event)
+
+    def keep_frame(self, camera: str, jpeg: bytes, taken: int) -> None:
+        """Keep the newest picture of a camera and tell the listeners its number. The event has no JPEG: a page
+        that shows the feed gets the picture from GET /api/frame."""
+        old = self.frames.get(camera)
+        frame = Frame(jpeg, taken, old.n + 1 if old else 1)
+        self.frames[camera] = frame
+        self.publish({"type": "frame", "camera": camera, "n": frame.n, "taken": taken})
 
     def trim(self) -> None:
         limit = self.clock() - TRAIL_MS
