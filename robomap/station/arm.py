@@ -1,29 +1,35 @@
-"""The robot arm (reBot Arm B601-DM). It stands in one place and can wave.
+"""The robot arm (reBot Arm B601-DM). It stands in one place. It can wave, and it can draw the graph of a function
+in the air.
 
 The wave is a motion that a person recorded on the teleoperation rig of the Halo (robomap/station/motion.py).
+A graph is a path of joint angles that graph.py computes from a formula such as x**2.
 The station starts robomap/devices/arm_sidecar.py on the computer of the arm over ssh and sends it the wave once.
-That program moves the motors and reports the joints; it ends a wave by itself when it does not hear the station for 2 s.
+That program moves the motors and reports the joints; it ends a motion by itself when it does not hear the station
+for 2 s.
 """
 import json
 import math
 import os
+import select
 import shlex
 import subprocess
 import time
 
-from robomap.station import motion, settings
+from robomap.devices import arm_sidecar as sidecar
+from robomap.station import graph, motion, settings
 
 SIDECAR = settings.ROOT / "robomap" / "devices" / "arm_sidecar.py"
 SILENT_S = 3.0        # the link to the arm is lost after this time without a report
 RETRY_S = 5.0
 PING_S = 0.5          # the arm program must hear the station 2 times per second
+SEND_S = 1.0          # the longest wait for room in the link: a drawing is larger than the pipe buffer
 MAX_WAVES = 3
 JOINTS = {1: "base", 2: "shoulder", 3: "elbow", 4: "wrist 1", 5: "wrist 2", 6: "wrist 3", 7: "gripper"}
 
 
 class Arm:
     kind = "arm"
-    can = ["wave"]
+    can = ["wave", "graph"]
     camera = ""                                   # the arm carries no camera: it has no position
 
     def __init__(self, config: settings.Arm):
@@ -35,6 +41,11 @@ class Arm:
         # J1 to J6: the gripper does not wave, and its zero is not the same on the rig
         self.learn = {"do": "learn", "hz": recorded["hz"], "frames": [row[:6] for row in recorded["frames"]]}
         self.wave_s = len(recorded["frames"]) / recorded["hz"]
+        self.board = graph.Board.of(config)
+        try:
+            graph.check_board(self.board)
+        except ValueError as error:
+            raise settings.SettingsError(f"[arm] board: {error}") from None
         self.pipe = None                          # file number for commands to the arm program; None = no link
         self.joints = []                          # the newest report of the arm program
         self.problem = "The station did not reach the computer of the arm yet."
@@ -43,17 +54,50 @@ class Arm:
         self.ssh: subprocess.Popen | None = None
 
     def send(self, **command) -> None:
+        """Write one command line. A command that finds no room in the link for SEND_S is lost. When a part of it went
+        out already, the station ends the link, so that the arm program never reads half a command."""
         if self.pipe is None:
             return
+        data = (json.dumps(command, separators=(",", ":")) + "\n").encode()
+        size, deadline = len(data), time.monotonic() + SEND_S
         try:
-            os.write(self.pipe, (json.dumps(command) + "\n").encode())
-        except OSError:
-            pass      # a full or closed link: the arm program ends a wave by itself after 2 s of silence
+            while data:
+                try:
+                    data = data[os.write(self.pipe, data):]
+                except BlockingIOError:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise
+                    select.select([], [self.pipe], [], left)
+        except OSError:       # a full or closed link: the arm program ends a motion by itself after 2 s of silence
+            if len(data) < size:
+                self.close()
 
     def wave(self, times: int) -> float:
         """Start a wave. Returns its time in seconds."""
         self.send(do="wave", times=times)
         return round(times * (self.wave_s + 1), 1)
+
+    def plan(self, function, x_min: float, x_max: float, y_min: float | None = None,
+             y_max: float | None = None) -> graph.Drawing:
+        """The drawing of y = function(x) on the board of this arm. Raises ValueError with the reason."""
+        return graph.plan(self.board, function, x_min, x_max, y_min, y_max)
+
+    def check(self, drawing: graph.Drawing) -> float:
+        """The time of a drawing in seconds from the pose of the newest report: the way to the board, the curve and the
+        way back. The checks are the ones of the arm program. Raises ValueError with the reason."""
+        angles = {joint["joint"]: math.radians(joint["angle_deg"]) for joint in self.joints}
+        if not set(sidecar.JOINTS) <= set(angles):
+            raise ValueError("the arm program reported no joint angles yet")
+        try:
+            _, whole = sidecar.traced(angles, {"hz": graph.HZ, "frames": drawing.frames})
+        except sidecar.Refusal as refusal:
+            raise ValueError(str(refusal)) from None
+        return round(len(whole) / graph.HZ + 1, 1)
+
+    def draw(self, drawing: graph.Drawing) -> None:
+        """Start a drawing that check() accepted."""
+        self.send(do="draw", hz=graph.HZ, frames=drawing.frames)
 
     def link(self) -> str:
         return "ok" if time.monotonic() - self.heard < SILENT_S else "lost"
@@ -73,13 +117,13 @@ class Arm:
             self.send(do="ping")
 
     def hear(self, report: dict) -> tuple[str, str] | None:
-        """Take one report of the arm program. Returns (state, reason) when the report ends a wave."""
+        """Take one report of the arm program. Returns (state, reason) when the report ends a motion."""
         self.heard = time.monotonic()
         if "joints" in report:
             self.joints, self.problem = report["joints"], ""
         if "problem" in report:
             self.problem = report["problem"]
-        ended = report.get("wave", "started")
+        ended = report.get("motion", "started")
         if ended == "started":
             return None
         return (ended if ended in ("done", "stopped") else "failed"), report.get("why", "")

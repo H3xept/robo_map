@@ -1,5 +1,6 @@
 import http.client
 import json
+import os
 import re
 import socket
 import tempfile
@@ -11,6 +12,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from robomap.devices import arm_sidecar as sidecar
 from robomap.station import acceptance, recording, settings
 from robomap.station.agent_tools import STOP_PRESSED, Fleet, Refused
 from robomap.station.arm import Arm
@@ -101,6 +103,58 @@ class FleetTest(unittest.TestCase):
                                  ("button", "stop", None, None, None),
                                  ("command", "arm", "stop", "task 1", None),
                                  ("task", "arm", "wave", None, "stopped")])
+
+    def joints_report(self) -> dict:
+        """A report of the arm program: every motor off, the arm in its folded rest pose."""
+        return {"joints": [{"joint": joint, "state": "disabled", "angle_deg": 0.0, "motor_c": 30} for joint in range(1, 8)]}
+
+    def link(self) -> list:
+        """Give the arm a pipe as its link to the arm program. Returns the lines that the arm program would read."""
+        read_end, write_end = os.pipe()
+        os.set_blocking(write_end, False)
+        self.arm.pipe, lines = write_end, []
+
+        def read() -> None:
+            with os.fdopen(read_end, "rb") as pipe:
+                lines.extend(json.loads(line) for line in pipe)
+
+        reader = threading.Thread(target=read)
+        reader.start()
+        self.addCleanup(reader.join)
+        self.addCleanup(os.close, write_end)
+        return lines
+
+    def test_graph_sends_the_arm_program_a_path_that_it_accepts(self):
+        self.arm.hear(self.joints_report())
+        lines = self.link()
+        answer = self.fleet.call("graph", {"robot": "arm", "function": "x^2", "x_min": -2, "x_max": 2})
+        self.assertEqual((answer["function"], answer["y_range"]), ("x**2", [0.0, 4.0]))
+        self.arm.pipe = None
+        self.doCleanups()
+        command = lines[0]
+        self.assertEqual(command["do"], "draw")
+        _, plan = sidecar.traced(dict.fromkeys(range(1, 8), 0.0), command)
+        self.assertAlmostEqual(answer["seconds"], len(plan) / sidecar.HZ + 1, delta=0.1)
+        task = self.fleet.call("wait", {"tasks": [answer["task"]], "seconds": 0})["tasks"][0]
+        self.assertEqual((task["kind"], task["target"], task["state"]), ("graph", "y = x**2, x from -2 to 2", "running"))
+        with self.assertRaises(Refused) as refusal:
+            self.fleet.call("wave", {"robot": "arm"})
+        self.assertIn("busy with task", str(refusal.exception))
+
+    def test_graph_of_a_function_without_a_value_is_refused_with_the_reason(self):
+        self.arm.hear(self.joints_report())
+        with self.assertRaises(Refused) as refusal:
+            self.fleet.call("graph", {"robot": "arm", "function": "1/x", "x_min": -1, "x_max": 1})
+        self.assertIn("no value at x = 0", str(refusal.exception))
+        self.assertFalse(any(e["kind"] == "command" for e in self.fleet.journal.events()))
+
+    def test_a_command_larger_than_the_pipe_buffer_reaches_the_arm_program_whole(self):
+        lines = self.link()
+        frames = [[round(0.01 * k, 2)] * 6 for k in range(5000)]          # about 200 kB
+        self.arm.send(do="draw", hz=50, frames=frames)
+        self.arm.pipe = None
+        self.doCleanups()
+        self.assertEqual(lines, [{"do": "draw", "hz": 50, "frames": frames}])
 
     def test_journal_shows_why_a_tool_call_was_refused(self):
         with self.assertRaises(Refused):
