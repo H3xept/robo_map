@@ -1,15 +1,18 @@
-"""The positions that the station knows: the newest picture of each camera, and the answers of the last 60 s.
+"""The positions that the station knows: the newest picture of each camera, the answers of the last 60 s, and the
+fused path of each camera that sends IMU samples (fusion.py).
 
-The tracker does no input or output. A camera source gives it pictures (submit), the link to the locator of that
-camera takes them (take) and gives the answers back (record), and the dashboard listens (listen, snapshot).
-The tracker also keeps the newest picture of each camera for the Feeds tab of the dashboard (frame), after the
-locator took it.
+The tracker does no input or output. A camera source gives it pictures (submit) and IMU samples (move), the link to
+the locator of that camera takes the pictures (take) and gives the answers back (record), and the dashboard listens
+(listen, snapshot). The tracker also keeps the newest picture of each camera for the Feeds tab of the dashboard
+(frame), after the locator took it.
 """
 import queue
 import threading
 import time
 from collections import deque
 from typing import NamedTuple
+
+from robomap.station.fusion import Fusion
 
 TRAIL_MS = 60_000     # the dashboard draws the answers of this time
 OLD_MS = 5_000        # a position older than this is not current
@@ -58,6 +61,8 @@ class Tracker:
         self.answers: deque[dict] = deque()                # answers of the last TRAIL_MS, oldest first
         self.last_fix: dict[str, dict] = {}                # newest answer with a fix per camera
         self.frames: dict[str, Frame] = {}                 # name -> newest picture, also after the locator took it
+        self.fusions: dict[str, Fusion] = {}               # the IMU fusion of each camera that sent IMU samples
+        self.fused: dict[str, dict] = {}                   # name -> {"points": fused path of TRAIL_MS, "refused": seqs}
         self.listeners: set[queue.Queue] = set()
         self.venue: dict | None = None                     # walls and taped points, known once a locator said hello
         self.seq = 0
@@ -93,6 +98,16 @@ class Tracker:
         with self.lock:
             return self.frames.get(camera)
 
+    def move(self, camera: str, samples: list[tuple[int, float, float]]) -> None:
+        """Give IMU samples of the board of a camera: (station time, yaw_deg, shake), oldest first. They extend the
+        fused path of the camera."""
+        with self.lock:
+            if camera not in self.cameras:
+                raise UnknownCamera(camera)
+            points = self.fusions.setdefault(camera, Fusion()).motion(samples)
+            if points:
+                self.fuse(camera, points[0]["t"], points, None)
+
     def take(self, camera: str) -> Picture | None:
         """Wait for the next picture of a camera. None when the station stops."""
         with self.lock:
@@ -112,6 +127,12 @@ class Tracker:
             if answer["fix"]:
                 self.last_fix[answer["camera"]] = answer
             self.publish(answer)
+            fusion = self.fusions.get(answer["camera"])
+            if fusion and answer["fix"]:
+                correction = fusion.fix(taken, answer["x"], answer["y"], answer.get("heading_deg"))
+                if correction:
+                    self.fuse(answer["camera"], correction.start, correction.points,
+                              answer["seq"] if correction.refused else None)
             return answer
 
     def set_camera(self, name: str, state: str, message: str) -> None:
@@ -126,10 +147,12 @@ class Tracker:
                 self.publish({"type": "venue"})
 
     def forget(self) -> None:
-        """Drop every answer. The playback calls this before it starts a session again."""
+        """Drop every answer and fused path. The playback calls this before it starts a session again."""
         with self.lock:
             self.answers.clear()
             self.last_fix.clear()
+            self.fusions.clear()
+            self.fused.clear()
             self.publish(self.snapshot())
 
     def drop(self, camera: str) -> None:
@@ -137,10 +160,13 @@ class Tracker:
         with self.lock:
             self.answers = deque(answer for answer in self.answers if answer["camera"] != camera)
             self.last_fix.pop(camera, None)
+            self.fusions.pop(camera, None)
+            self.fused.pop(camera, None)
             self.publish(self.snapshot())
 
     def snapshot(self) -> dict:
-        """All that a dashboard page needs when it opens: the trail of each camera and its newest fix."""
+        """All that a dashboard page needs when it opens: the trail of each camera, its newest fix and its fused path.
+        `fused`: name -> {"points": [{t, x, y, heading_deg}], "refused": seqs of the fixes that the fusion refused}."""
         with self.lock:
             self.trim()
             recent = list(self.answers)
@@ -148,7 +174,9 @@ class Tracker:
             return {"type": "snapshot", "now": self.clock(), "venue": self.venue is not None,
                     "cameras": {k: dict(v) for k, v in self.cameras.items()},
                     "frames": {k: {"n": f.n, "taken": f.taken} for k, f in self.frames.items()},
-                    "answers": sorted(older, key=lambda a: a["seq"]) + recent}
+                    "answers": sorted(older, key=lambda a: a["seq"]) + recent,
+                    "fused": {name: {"points": list(path["points"]), "refused": list(path["refused"])}
+                              for name, path in self.fused.items()}}
 
     def positions(self) -> dict[str, dict]:
         """The newest position of each camera that has one, with its age. `source` is "sim" for a simulated robot."""
@@ -213,7 +241,21 @@ class Tracker:
         self.frames[camera] = frame
         self.publish({"type": "frame", "camera": camera, "n": frame.n, "taken": taken})
 
+    def fuse(self, camera: str, start: int | None, points: list[dict], refused: int | None) -> None:
+        """Change the fused path of a camera: from `start` on, it is `points`. `refused`: the seq of a fix that the
+        fusion refused. The listeners get the change as a "fused" event."""
+        path = self.fused.setdefault(camera, {"points": [], "refused": []})
+        if start is not None:
+            path["points"] = [p for p in path["points"] if p["t"] < start] + points
+        if refused is not None:
+            path["refused"].append(refused)
+        self.publish({"type": "fused", "camera": camera, "from": start, "points": points, "refused": refused})
+
     def trim(self) -> None:
         limit = self.clock() - TRAIL_MS
         while self.answers and self.answers[0]["done"] < limit:
             self.answers.popleft()
+        first = self.answers[0]["seq"] if self.answers else self.seq + 1
+        for path in self.fused.values():
+            path["points"] = [p for p in path["points"] if p["t"] >= limit]
+            path["refused"] = [seq for seq in path["refused"] if seq >= first]

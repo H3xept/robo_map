@@ -69,7 +69,8 @@ The board runs a snapshot app that starts at boot. It joins the WiFi and posts o
 inbox of the station. Each snapshot is the steadiest frame of its interval: the frame with the smallest turn rate
 of the motion sensor (IMU). The snapshot carries the direction of gravity, and the locate service refuses a pose
 that tilts more than 25° away from that direction. The mount in `station.toml` turns the camera pose into the pose
-of the wearer.
+of the wearer. The snapshot also carries the IMU samples since the last snapshot: the dashboard draws a fused path
+from them and the camera fixes (button "IMU fused").
 
 1. In `station.toml`: add a `[[camera]]` with `kind = "push"` (for example `name = "maixcam-body"`), its
    `[camera.mount]` and `fps`, and an `[inbox]` section with a token (`openssl rand -hex 24`).
@@ -103,6 +104,13 @@ Install again after a change of the camera name, the inbox token, the inbox port
 `/maixapp/tmp/robomap_snapshot.log` on the board, one status line per minute. The station stops the app before it
 uses the board as a `maixcam-usb` camera; the app starts again at the next boot.
 
+The status line shows the snapshots, the median turn rate of the snapshots, the turn since the start, the IMU reads
+per second (about 200), the motion samples per second (10) and the largest shake. Check the IMU after an install:
+
+1. Put the board flat on a table for 1 minute. The largest shake is below 0.05 m/s², and the turn changes by less
+   than about 5°.
+2. Turn the board one full turn counter-clockwise, seen from above. The turn grows by 360° ± 10°.
+
 Any other device can be a push camera. It sends one JPEG per request:
 
 ```
@@ -112,13 +120,17 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: image/jpeg" \
 
 The inbox answers 202 when it took the picture, 401 for a missing or wrong token, 404 for a camera name
 that `station.toml` does not have, and 415 for another content type. With `&wait=1` the request waits for the
-position and returns it. Two headers are optional:
+position and returns it. Three headers are optional:
 
 - `X-Snapshot-Age-Ms`: milliseconds from the capture of the picture to the request (0 to 60000). The station
   dates the position at the capture.
 - `X-Gravity`: `x,y,z`, the direction of gravity in camera axes (x right, y down, z forward).
+- `X-Motion`: the IMU samples since the last snapshot, `age_ms,yaw_deg,shake` joined by `;`. `age_ms` is the time
+  from the end of the sample to the request (0 to 60000), `yaw_deg` the turn about the vertical since the start
+  (counter-clockwise seen from above; it never wraps), and `shake` the standard deviation of the size of the
+  acceleration in the sample (m/s², 0 or more).
 
-The inbox answers 400 for a wrong value of either header.
+The inbox answers 400 for a wrong value of any of these headers.
 
 ## Polybot (controllable shoulderbot)
 
@@ -392,9 +404,9 @@ python3 -m robomap.station --record                     # writes data/sessions/<
 python3 -m robomap.station --playback data/sessions/<time> [--speed 2] [--loop]
 ```
 
-To put a session in git, copy only `venue.json` and `answers.jsonl`. `venue/sample-session/` is such a copy. The
-playback of a session with pictures shows them in the Feeds tab of the dashboard; a copy without pictures shows
-none.
+To put a session in git, copy only `venue.json`, `answers.jsonl` and `motion.jsonl`. `venue/sample-session/` is
+such a copy without `motion.jsonl`: the walk had no IMU samples. The playback of a session with pictures shows them
+in the Feeds tab of the dashboard; a copy without pictures shows none.
 
 ## Acceptance test (replay)
 

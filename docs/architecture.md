@@ -27,7 +27,7 @@ flowchart LR
     map[("map: COLMAP model<br/>+ floor.json")]
   end
   usb -- "pictures, ssh" --> tracker
-  wifi -- "snapshots + gravity, HTTP" --> inbox --> tracker
+  wifi -- "snapshots + gravity + IMU samples, HTTP" --> inbox --> tracker
   pi -- "pictures, HTTP" --> inbox
   tracker <-- "picture / answer, ssh" --> loc1
   tracker <-- "picture / answer, ssh" --> loc2
@@ -56,10 +56,12 @@ flowchart LR
 ## From a picture to a dot
 
 1. A camera takes a picture (1280 x 720 JPEG, 2 per second). A MaixCAM2 on the body sends a snapshot instead: the
-   frame of each interval that its motion sensor found steadiest, with the direction of gravity.
+   frame of each interval that its motion sensor found steadiest, with the direction of gravity and the IMU samples
+   since the last snapshot (turn and shake, 10 per second).
 2. The picture reaches the station. A MaixCAM2 on the USB cable writes it to the ssh session that the station
    opened. Every other device sends it to the inbox with HTTP POST and the inbox token. The header
-   `X-Snapshot-Age-Ms` dates the picture at its capture, and `X-Gravity` carries the gravity.
+   `X-Snapshot-Age-Ms` dates the picture at its capture, `X-Gravity` carries the gravity, and `X-Motion` carries
+   the IMU samples.
 3. The tracker keeps only the newest picture of each camera. A picture that still waits when the next one comes
    is dropped. So a slow locator makes the position less frequent, and never late.
 4. The link of that camera (`station/locator.py`) sends the picture to its locate service over ssh, with the
@@ -72,6 +74,9 @@ flowchart LR
    `locator/mount.py` moves the position and the heading from the camera to the wearer.
 6. The tracker keeps the answers of the last 60 s and the newest fix of each camera. It sends each answer to the
    dashboard pages as a server-sent event.
+7. For a camera with IMU samples, `station/fusion.py` joins the fixes and the samples in an extended Kalman filter
+   (EKF). The samples move the path between the fixes, and the filter refuses a fix that is far from the path. The
+   tracker sends the fused path as a `fused` event. The dashboard draws it next to the path of the camera fixes.
 
 A position is "old" when its picture is more than 5 s old. The dashboard then draws the dot grey, and the agent
 says the age.
@@ -202,10 +207,10 @@ feed at the time of its answer. The sample session in git has no pictures, so it
 
 ## Sessions and playback
 
-`--record` writes a session to `data/sessions/<time>/`: `venue.json`, `answers.jsonl` and the pictures.
-`--playback <session>` gives the recorded answers to the tracker with the recorded timing. The dashboard and the
-agent then work without the Halo and without a camera. `venue/sample-session/` is one session in git (without
-pictures): walk B of the MaixCAM2, located by the Halo.
+`--record` writes a session to `data/sessions/<time>/`: `venue.json`, `answers.jsonl`, `motion.jsonl` (the IMU
+samples of each snapshot) and the pictures. `--playback <session>` gives the recorded answers and IMU samples to the
+tracker with the recorded timing. The dashboard and the agent then work without the Halo and without a camera.
+`venue/sample-session/` is one session in git (without pictures): walk B of the MaixCAM2, located by the Halo.
 
 ## Folders
 
