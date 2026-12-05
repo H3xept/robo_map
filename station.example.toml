@@ -86,7 +86,9 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # console = "https://gorino.local:8443"   # the address of the Onboard Web Console, without a path
 # camera = "gorino-head"              # the [[camera]] of the kind gorino
 # name = "gorino"
-# target = "robot"                    # "robot": the real robot. "simulation": the MuJoCo simulator of Onboard
+# target = "robot"                    # "robot": the real robot. "simulation": the MuJoCo simulator of Onboard.
+#                                     # "m3": a robot that walks with the program m3; `console` is then the
+#                                     # address of robomap/devices/gorino_sidecar.py (docs/runbook.md)
 # speed_m_s = 0.2                     # the speed of goto and follow, and the highest speed of the walk tool
 # turn_deg_s = 20.0                   # the turn rate of goto and follow, and the highest turn rate of the walk tool
 # clearance_m = 0.5                   # a way of the robot stays this far from the walls of the floor plan

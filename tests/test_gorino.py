@@ -504,6 +504,19 @@ class SteerTest(unittest.TestCase):
         self.assertEqual(gorino.steer((0.0, 0.0, 0.0), [(0.5, 0.0), (5.0, 0.0)], 0.2, 0.35), (0.2, 0.0))
         self.assertEqual(gorino.steer((0.0, 0.0, 0.0), [(0.5, 0.0)], 0.2, 0.35), (0.1, 0.0))
 
+    def test_speed_snaps_to_the_steps_of_a_robot_that_names_them(self):
+        walk = {"mode": "m3_walk", "grant": "1", "device_generation": "1", "phase": "Supporting", "last_adoption": None,
+                "walk_control": {"forward_m_per_s": [-0.4, 0.4], "lateral_m_per_s": [0.0, 0.0], "yaw_rad_per_s": [-1.0, 1.0],
+                                 "forward_step_m_per_s": 0.1, "yaw_step_rad_per_s": 0.1}}
+        live = onboard.live_of(walk)
+        self.assertEqual(gorino.clamp(live, 0.2, -0.35), (200, -300))        # on a step, and between two steps
+        self.assertEqual(gorino.clamp(live, 0.19, 0.29), (100, 200))         # never faster than the task asks
+        self.assertEqual(gorino.clamp(live, 0.02, -0.03), (100, -100))       # a slow robot still walks and turns
+        self.assertEqual(gorino.clamp(live, 0.0, 0.0), (0, 0))
+        self.assertEqual(gorino.clamp(live, 0.9, -3.0), (400, -1000))        # inside the range
+        del walk["walk_control"]["forward_step_m_per_s"], walk["walk_control"]["yaw_step_rad_per_s"]
+        self.assertEqual(gorino.clamp(onboard.live_of(walk), 0.137, -0.351), (137, -351))    # the Console of Onboard
+
     def test_reached_points_leave_the_path(self):
         path = [(0.1, 0.0), (0.2, 0.1), (3.0, 0.0)]
         gorino.steer((0.0, 0.0, 0.0), path, 0.2, 0.35)

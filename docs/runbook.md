@@ -397,6 +397,9 @@ the steps below with the robot on its stand.
 **State: the station part passes its tests against a fake Console. Nobody tested it on the robot yet.** For the
 first sessions, keep the robot on its stand or on its safety line, and keep a person at the robot.
 
+A robot whose software has no such Console walks with the program `m3` from a terminal. For that robot, see
+"A robot without the Onboard Web Console" below.
+
 ### Set it up
 
 1. Start Onboard on the robot. Open the Console in a browser on the Mac. When the browser warns about the
@@ -463,6 +466,94 @@ So put the robot on its stand before you stop the station, and keep the Mac awak
 - To try the station without the robot, run Onboard with its MuJoCo simulator and set `target = "simulation"`.
   The simulator has no position in your venue, so `goto` and `follow` are refused: use `walk`. The station
   starts no walk run when the Console is not the one that `target` names.
+
+### A robot without the Onboard Web Console (`target = "m3"`)
+
+Some Gorino robots have no Onboard Web Console that can start a walk. A person starts the walk program `m3`
+(`mg-infer-python` of MimicVerse) in a terminal on the robot, and steers the robot with keys. For such a robot,
+the program `robomap/devices/gorino_sidecar.py` runs on the robot. It answers the requests of the station as a
+Console does, and it presses the keys of the walk program. The dashboard, the agent and the steps of "Walk" stay
+the same.
+
+**State: the sidecar passes its tests against a stand-in walk program (`tests/fake_m3.py`). On the robot, it ran
+with the stand-in program and the real head camera. Nobody walked the robot with it yet.** For the first
+sessions, keep the robot on its stand or on its safety line, and keep a person at the robot.
+
+The sidecar needs two programs on the robot. They are not in this repository:
+
+- `/opt/teleop/m3-session.sh`: the walk session, as a person starts it in a terminal. It pauses Onboard, starts
+  `m3` with the task `walk` and the keyboard input, and starts Onboard again when `m3` ends. `--session` names
+  another command.
+- `/opt/teleop/camrec.py`: the recorder of the head camera. It writes each picture as `frame_<number>.jpg` into
+  the folder after `--out`. `--camera` names another command, and `--camera ""` runs the sidecar without the
+  camera.
+
+The sidecar needs Python 3.9 or newer, and no other package.
+
+Install it one time, over USB (`adb`) or with `scp`:
+
+```sh
+adb push robomap/devices/gorino_sidecar.py /opt/teleop/gorino_sidecar.py
+adb push robomap/devices/gorino-sidecar.service /etc/systemd/system/gorino-sidecar.service
+adb shell systemctl daemon-reload
+```
+
+For each session:
+
+1. Put the robot on its stand in the start pose of the walk program, as for a walk from the terminal.
+2. Start the sidecar: `ssh root@<robot> systemctl start gorino-sidecar`. It listens on port 8480 of the robot,
+   for programs on the robot only.
+3. Open the way from the Mac to that port, and keep this command running: `just gorino-tunnel <robot>`. It
+   forwards port 18090 of the Mac to the sidecar through `ssh`, and it ends when the robot does not answer for
+   15 s. With the USB cable: `adb forward tcp:18090 tcp:8480`.
+4. Name the sidecar in `station.toml`, and start the station:
+   ```toml
+   [gorino]
+   console = "http://127.0.0.1:18090"
+   camera = "gorino-head"
+   target = "m3"
+   ```
+   The card of the robot shows `link ok` and `console: m3 walk session`. The Feeds tab shows the pictures of the
+   head camera. No motor moves yet.
+5. Press **Start walk run**. The sidecar starts the walk session: Onboard pauses, and the motors go to the HOME
+   pose. When the walk program reads keys, the sidecar waits 3 s and presses `v`: the walk policy starts, and the
+   robot takes its own weight. The card shows `walk run: stands, ready for a task`. When that takes more than
+   30 s, the card shows a note, and the note goes away when the robot stands.
+6. Use the robot as "Walk" says. **End walk run** presses `q`: the walk program switches the motors off, and
+   Onboard starts again.
+7. After the session, stop the sidecar: `ssh root@<robot> systemctl stop gorino-sidecar`.
+
+What is different from a robot with the Console:
+
+- The walk program takes the speed in steps: 0.1 m/s forward, and 0.1 rad/s (5.7 degrees per second) of turn. The
+  station sends the next step towards zero, so the robot is never faster than the task and the settings ask. A
+  speed below one step becomes one step. With the default settings, the robot walks at 0.2 m/s or 0.1 m/s, and
+  it turns at 0.3 rad/s (17 degrees per second) or slower. The range is 0.4 m/s forward and backward, and
+  1.0 rad/s of turn.
+- The card shows the speed that the walk program printed, not the speed that the station sent.
+- The sidecar is the program that ends a walk run when the station is silent:
+
+  | Cause | What the sidecar does |
+  |---|---|
+  | No heartbeat of the station for 1.5 s (`--stand-after`) | It sets the speed to zero: the robot stands in the walk, and the walk run goes on |
+  | No heartbeat of the station for 20 s (`--end-after`), for example the Mac sleeps or the `just gorino-tunnel` command ended | It ends the walk run: the motors switch off. The card shows the reason when the station has the link again |
+  | The walk program ended by itself, for example the joints were too far from the start pose | The walk run is over. The card shows the last line of the walk program |
+  | The sidecar stops (`systemctl stop`) | It ends the walk run, and it waits until the walk program stopped |
+  | The sidecar dies | Its terminal closes: the walk program gets a hang-up and switches the motors off |
+
+- The link between the Mac and the robot carries the heartbeat (two per second) and the pictures (about 230 kB
+  each). Check it with `ping <robot>`: the answers must stay below 200 ms. With a weak WiFi signal at the robot,
+  the heartbeat is late and the robot stands again and again, and the camera of the robot is `lost`. Then use
+  the USB cable, or put an access point near the robot. To make the pictures smaller, give the recorder a lower
+  quality in `ExecStart` of the service: `--camera "/usr/bin/python3 /opt/teleop/camrec.py --quality 60"`.
+- The sidecar cannot see that the robot fell: the walk program prints nothing then. A person watches the robot
+  and presses End walk run.
+- The output of the walk program of the newest walk run is at <http://127.0.0.1:18090/api/sidecar/log>. The log
+  of the sidecar is `journalctl -u gorino-sidecar` on the robot.
+- To check a robot without its motors, start the sidecar by hand with the stand-in walk program:
+  `python3 /opt/teleop/gorino_sidecar.py --port 8481 --session "python3 /tmp/fake_m3.py"` (copy
+  `tests/fake_m3.py` to `/tmp` first). Start walk run, a `walk` task and End walk run then work on the dashboard,
+  and nothing moves.
 
 ## lampOS (Autonomous lamp)
 
@@ -767,6 +858,8 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | Gorino card: "does not answer as expected" or link lost | The Mac does not reach the Console, or does not trust its certificate | Open the address of `[gorino] console` in a browser on the Mac. Set `ca_file`. |
 | Gorino card: the Console says 'MuJoCo simulation' | The Console runs the simulator, but `target = "robot"` | Start Onboard with the robot, or set `target = "simulation"`. |
 | Gorino card: "The walk run did not start" | The Console refused the run, for example an older run is not over | Read the reason on the card. End the older run with Cancel skill in the Console. |
+| Gorino card: "The robot ended the walk run: ..." (`target = "m3"`) | The sidecar or the walk program ended the run | Read the reason on the card, and the output of the walk program at `/api/sidecar/log` of the sidecar. |
+| Gorino card: "needs 'm3 walk session'" | `console` is the address of an Onboard Console, not of the sidecar | Start the sidecar and `just gorino-tunnel`, and name the forwarded port in `console`. |
 | Gorino card: "did not confirm the end of the walk run" | The robot did not give its motors back in 30 s | Look at the robot, and at Run details in the Console. The station asks again. |
 | Camera of the Gorino is `lost`: "gives no picture" | The Console has no camera stream, or the Mac has no `ffmpeg` | Check the camera in the Console. `brew install ffmpeg`. |
 | `/venue3d` says that the files are missing | `data/venue3d/` does not exist | See "The 3D view". |
