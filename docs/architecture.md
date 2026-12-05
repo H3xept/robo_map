@@ -171,8 +171,8 @@ The dashboard records the speech while a person holds Talk, and sends it to `POS
 file (16 kHz, mono) to the same path on the inbox, with the inbox token. The station gives the audio to the speech
 service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then acts on the text:
 
-1. A text with the word "stop", "halt" or "freeze" stops every robot at once. This stop does not wait for the
-   language model, and it works when the agent is down.
+1. A text that is only one stop word ("stop", "halt" or "freeze") stops every robot at once. This stop does not
+   wait for the language model, and it works when the agent is down. A sentence with a stop word goes to the agent.
 2. The station gives the text to the agent as `Voice: <text>`, through the wake hook of the Gateway
    (`/hooks/wake`). The agent reads it in its main session, the session of the web chat, as a chat message of
    the person. The agent answers in the chat.
