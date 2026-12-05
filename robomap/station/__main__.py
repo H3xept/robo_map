@@ -20,7 +20,7 @@ import webbrowser
 from functools import partial
 from pathlib import Path
 
-from robomap.station import acceptance, arm, gorino, polybot, recording, shoulder
+from robomap.station import acceptance, arm, gorino, lampos, polybot, recording, shoulder
 from robomap.station import settings as config
 from robomap.station.agent_tools import Fleet, wake, wake_sender
 from robomap.station.camera_robot import CameraRobot
@@ -111,6 +111,11 @@ def main() -> int:
         arm_robot = arm.Arm(settings.arm) if settings.arm else None     # loads the recorded wave
         shoulder_robot = shoulder.Shoulder(settings.shoulder) if settings.shoulder else None
         polybot_robot = polybot.Polybot(settings.polybot) if settings.polybot else None
+        lamp_imu = None
+        if settings.lamp and settings.lamp.imu:
+            from robomap.station.lamp_imu import Service
+            lamp_imu = Service(settings.lamp)
+        lamp_robot = lampos.Lamp(settings.lamp, imu=lamp_imu) if settings.lamp else None
     except config.SettingsError as error:
         print(f"[station] {error}", file=sys.stderr)
         return 2
@@ -122,7 +127,7 @@ def main() -> int:
     except (OSError, ValueError) as error:              # the certificate file
         print(f"[station] [gorino] ca_file = {settings.gorino.ca_file!r}: {error}", file=sys.stderr)
         return 2
-    robots = [robot for robot in (arm_robot, shoulder_robot, polybot_robot, gorino_robot) if robot]
+    robots = [robot for robot in (arm_robot, shoulder_robot, polybot_robot, gorino_robot, lamp_robot) if robot]
     robots += [CameraRobot(robot, tracker) for robot in settings.robots]
     token = os.environ.get("CLAW_HOOK_TOKEN")
     fleet = Fleet(tracker, robots, wake_sender(settings.gateway, token) if token else None)
@@ -150,7 +155,8 @@ def main() -> int:
                 tracker.add_camera(name, "ready", f"Playback of {args.playback}")
         pictures = mode == "live" and bool(settings.push_cameras)
         speech = bool(voice and settings.inbox.token)       # voice devices, for example the StickS3
-        stick = bool(polybot_robot and settings.inbox.token)   # IMU mode: the StickS3 steers the Polybot gimbal
+        # IMU mode: the StickS3 steers the Polybot gimbal or the lamp head
+        stick = bool((polybot_robot or lamp_imu) and settings.inbox.token)
         inbox = settings.inbox if pictures or speech or stick else None
         servers = serve(tracker, fleet, chat, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token),
                         voice, recorder)
@@ -178,6 +184,9 @@ def main() -> int:
             threading.Thread(target=shoulder.watch, args=(shoulder_robot, fleet.changed), daemon=True).start()
         if polybot_robot:
             threading.Thread(target=polybot.watch, args=(polybot_robot, fleet.changed), daemon=True).start()
+        if lamp_robot:
+            threading.Thread(target=lampos.watch, args=(lamp_robot,), daemon=True).start()
+        if stick:
             threading.Thread(target=fleet.run_imu, daemon=True).start()
         if gorino_robot:
             say(f"{gorino_robot.name}: the Onboard Console at {gorino_robot.console.origin} "
@@ -196,7 +205,8 @@ def main() -> int:
                 camera = settings.camera(name) if mode == "live" else None
                 mount = dataclasses.asdict(camera.mount) if camera and camera.mount else None
                 focal = camera.focal_px if camera else args.replay_focal
-                links.append(Link(tracker, settings.halo, name, focal, recorder=recorder, mount=mount))
+                min_inliers = camera.min_inliers if camera else config.Camera.min_inliers
+                links.append(Link(tracker, settings.halo, name, focal, min_inliers, recorder=recorder, mount=mount))
                 links[-1].start()
         else:
             say("station.toml has no camera: the dashboard shows the robots only")

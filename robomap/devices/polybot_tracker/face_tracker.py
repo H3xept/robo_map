@@ -38,6 +38,11 @@ MODEL_PATH = "/home/orangepi/models/RetinaFace_mobile320.rknn"
 YOLO_MODEL_PATH = "/home/orangepi/models/yolo11s.rknn"
 YOLO_HELPERS_PATH = "/home/orangepi/so101-control/autonomy_shadow.py"
 SNAPSHOT_URL = "http://127.0.0.1:8765/snapshot.jpg"
+CAMERA_DEVICE = "/dev/video20"
+# RetinaFace needs the sensitive settings in a dim room. They clip a bright hall to white, and the station then
+# finds no map features in the same pictures, so forward idle runs the camera at its defaults.
+CAMERA_CONTROLS = {True: "gain=50,brightness=12,backlight_compensation=2",
+                   False: "gain=0,brightness=0,backlight_compensation=1"}
 PAN_CONTROLLER = "/sys/bus/platform/devices/febf0030.pwm/pwm"
 TILT_CONTROLLER = "/sys/bus/platform/devices/febf0020.pwm/pwm"
 STATUS_PATH = Path("/run/cerberus-face-tracker.json")
@@ -173,6 +178,15 @@ def snapshot() -> np.ndarray:
     if frame is None:
         raise RuntimeError("camera snapshot was not a JPEG")
     return cv2.rotate(frame, cv2.ROTATE_180)
+
+
+def set_camera_controls(tracking: bool) -> None:
+    """Forward idle must work with no camera at all, so a failure is only logged."""
+    try:
+        subprocess.run(["/usr/bin/v4l2-ctl", "-d", CAMERA_DEVICE, f"--set-ctrl={CAMERA_CONTROLS[tracking]}"],
+                       check=True, capture_output=True, timeout=1)
+    except (OSError, subprocess.SubprocessError) as error:
+        logging.warning("camera controls not set: %s", error)
 
 
 def choose_target(detections: np.ndarray, previous: tuple[float, float] | None, width: int, height: int) -> tuple[np.ndarray, tuple[float, float]]:
@@ -592,6 +606,7 @@ def main() -> int:
             command_active = command_display_busy = False
             if command_eye is not None:
                 command_eye.update(eyes, "idle", command_session)
+        set_camera_controls(enabled)
 
     def stick_command_mode():
         if voice_worker is None:
@@ -653,6 +668,8 @@ def main() -> int:
         logging.info("motor transport hold; tracker not started")
         publish_status(running=False, locked=False, transport_inhibited=True)
         return 0
+    if not args.dry_run:
+        set_camera_controls(False)
 
     try:
         if not args.dry_run and STICK_KEY.exists():

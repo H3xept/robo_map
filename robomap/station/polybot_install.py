@@ -2,6 +2,8 @@
 
 Installation restarts the existing tracker into forward idle when motors are not
 transport-inhibited. It never clears the interlock or restarts the camera.
+The tracker sets the camera controls for its mode, so the installer removes the
+older systemd drop-in that set them at each start of the robot dashboard.
 Runtime sudo permits only the isolated helper, not a shell or service control.
 """
 import argparse
@@ -20,6 +22,7 @@ SOURCE = settings.ROOT / "robomap" / "devices" / "polybot_sidecar.py"
 TRACKER_SOURCE = settings.ROOT / "robomap" / "devices" / "polybot_tracker"
 TRACKER_TARGET = "/usr/local/sbin/cerberus-face-tracker"
 TRACKER_LIBRARY = "/usr/local/lib/robomap-polybot"
+CAMERA_DROPIN = "/etc/systemd/system/robot-control-gui.service.d/camera-sensitivity.conf"
 
 
 def ssh_options(alias: str) -> list[str]:
@@ -85,13 +88,15 @@ def install(config: settings.Polybot, password: str) -> None:
             f"/usr/bin/python3 -I -c {shlex.quote(validate)}; "
             "systemctl cat cerberus-face-tracker.service >/dev/null; "
             "backup=$(mktemp -d /var/tmp/robomap-polybot-backup.XXXXXXXXXX); "
-            f"for old in {TRACKER_TARGET} {HELPER} {TRACKER_LIBRARY}/*.py /etc/sudoers.d/robomap-polybot; do "
+            f"for old in {TRACKER_TARGET} {HELPER} {TRACKER_LIBRARY}/*.py /etc/sudoers.d/robomap-polybot "
+            f"{CAMERA_DROPIN}; do "
             "if [ -f \"$old\" ]; then cp -p \"$old\" \"$backup/$(basename \"$old\")\"; fi; done; "
             "systemctl stop cerberus-face-tracker.service; "
             f"{support_install} "
             f"install -o root -g root -m 755 {shlex.quote(stage + '/face_tracker.py')} {TRACKER_TARGET}; "
             f"install -o root -g root -m 755 {shlex.quote(stage + '/control.py')} {HELPER}; "
             f"install -o root -g root -m 440 {shlex.quote(stage + '/sudoers')} /etc/sudoers.d/robomap-polybot; "
+            f"if [ -f {CAMERA_DROPIN} ]; then rm {CAMERA_DROPIN}; systemctl daemon-reload; fi; "
             "printf 'Previous files saved in %s\\n' \"$backup\"; "
             "if [ -e /etc/cerberus-motors-disabled ]; then "
             "echo 'Tracker remains stopped: transport inhibit is present.'; "

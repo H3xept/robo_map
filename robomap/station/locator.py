@@ -43,15 +43,17 @@ def venue_of(hello: dict) -> dict:
 class Locator:
     """One locate service on the Halo."""
 
-    def __init__(self, halo: Halo, instance: str, focal: float):
-        self.halo, self.instance, self.focal = halo, instance, focal    # settings.NAME allows no shell characters
+    def __init__(self, halo: Halo, instance: str, focal: float, min_inliers: int):
+        self.halo, self.instance = halo, instance                       # settings.NAME allows no shell characters
+        self.focal, self.min_inliers = focal, min_inliers
         self.remote = Remote(halo.host)
         self.process, self.recent = None, deque(maxlen=30)
 
     def start(self) -> None:
         self.process = self.remote.start(
             f"cd {self.halo.app} && exec {self.halo.python} -u -m robomap.locator.service --instance {self.instance} "
-            f"--root {self.halo.root} --radius {self.halo.radius:g} --focal {self.focal:g}")
+            f"--root {self.halo.root} --radius {self.halo.radius:g} --focal {self.focal:g} "
+            f"--min-inliers {self.min_inliers}")
         threading.Thread(target=show_lines, daemon=True, args=(
             self.process.stderr, f"halo {self.instance}", lambda line: not GLOG_LINE.match(line), self.recent)).start()
 
@@ -87,13 +89,15 @@ class Locator:
 
 class Link(threading.Thread):
     """Keeps the locate service of one camera running, and moves its pictures and answers. `focal` is the calibrated
-    focal length of the camera in pixels. `mount` is the body mount of the camera (settings.Mount as a dict): the
-    locate service turns the camera pose into the pose of the wearer."""
+    focal length of the camera in pixels. `min_inliers` is the fewest inliers of a pose for a fix. `mount` is the body
+    mount of the camera (settings.Mount as a dict): the locate service turns the camera pose into the pose of the
+    wearer."""
 
-    def __init__(self, tracker: Tracker, halo: Halo, camera: str, focal: float, recorder=None, mount: dict | None = None):
+    def __init__(self, tracker: Tracker, halo: Halo, camera: str, focal: float, min_inliers: int, recorder=None,
+                 mount: dict | None = None):
         super().__init__(daemon=True)
         self.tracker, self.camera, self.recorder, self.mount = tracker, camera, recorder, mount
-        self.locator = Locator(halo, camera, focal)
+        self.locator = Locator(halo, camera, focal, min_inliers)
 
     def run(self) -> None:
         while not self.tracker.stopping:
