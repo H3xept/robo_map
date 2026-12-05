@@ -100,10 +100,10 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # [lamp]
 # name = "lamp"
 # host = "lamp-340d.local"             # ws://lamp-340d.local:8765, Foxglove JSON, no password on this WiFi
-# imu = false                         # IMU mode: the voice stick aims the head through a paired body lease
-# pairing = ""                        # optional exact lamp ID in the dedicated private IMU keyring
-# For IMU mode: install '.[lamp,lamp-imu]', set [inbox] token, run python3 -m robomap.station.lamp_pair,
-# then set imu=true. Pairing prompts for the owner's eight-digit code and complete certificate pin.
+# control = false                     # the paired control link: agent moves (lamp_move), and IMU mode with [inbox] token
+# pairing = ""                        # optional exact lamp ID in the dedicated private control keyring
+# For control: install '.[lamp,lamp-control]', run python3 -m robomap.station.lamp_pair, then set control = true.
+# Pairing prompts for the owner's eight-digit code and complete certificate pin.
 
 # The shoulder robot (Orange Pi with a camera that can yaw and pitch). The station reads its tracking state.
 # [shoulder]

@@ -1,4 +1,4 @@
-"""Explicit owner-initiated pairing for StickS3 leased motion, never run by station startup.
+"""Explicit owner-initiated pairing for the lamp control link (lamp_move and IMU mode), never run by station startup.
 
 Run only when ready to contact the lamp. The four-hex label is NOT a pairing
 code. The owner's app supplies a separate eight-digit code and SHA-256 pin.
@@ -10,7 +10,7 @@ import getpass
 import sys
 
 from pathlib import Path
-from robomap.station.lamp_imu import PAIRING_HOME
+from robomap.station.lamp_control import PAIRING_HOME
 from robomap.station.settings import SettingsError, load
 
 
@@ -27,7 +27,7 @@ def main():
             from lampos.keys import Keyring
             from lampos.errors import LampError
         except ImportError:
-            raise SettingsError("install the station client extra first: python3 -m pip install '.[lamp,lamp-imu]'") from None
+            raise SettingsError("install the station client extra first: python3 -m pip install '.[lamp,lamp-control]'") from None
         code = getpass.getpass('Owner app one-time pairing code (8 digits, NOT the label): ').replace(' ', '')
         pin = getpass.getpass('Owner app certificate SHA-256 pin (64 hex): ').replace(' ', '').replace(':', '').lower()
         if len(code) != 8 or not code.isascii() or not code.isdigit():

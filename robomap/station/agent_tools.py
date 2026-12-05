@@ -13,7 +13,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from robomap.station import gorino, lamp_imu, sim, stick_imu
+from robomap.station import gorino, lamp_control, sim, stick_imu
 from robomap.station.arm import MAX_WAVES, Arm
 from robomap.station.graph import FUNCTIONS
 from robomap.station.journal import Journal
@@ -34,6 +34,10 @@ IMU_ON = ("IMU mode steers the gimbal of {robot}: the voice stick aims it. Turn 
           "enabled false, gimbal release or resume, or STOP).")
 IMU_ON_LAMP = ("IMU mode holds the body of {robot}: the voice stick aims its head. Turn IMU mode off first (imu_mode "
                "with enabled false, or STOP).")
+LAMP_MOVING = "{robot} plays a lamp_move; wait for the answer of that call first."
+LAMP_MOVE_ENDS = {"finished": "The lamp made the move and is back at its standing pose.",
+                  "cut_short": "The move ended early, and the lamp went back to its own pose.",
+                  "dropped": "The lamp did not play the move."}
 # Expressions: an emotion (6.8 to 7.8 s on the tracker) or a nod, shake or scan (2.5 to 5.2 s). One at a time.
 EXPRESSION_QUEUE_S = 50     # a call waits this long for the expressions before it; MCP gives up on a call at 60 s
 EXPRESSION_START_S = 0.6    # the state of the robot names a new expression within this time
@@ -87,6 +91,7 @@ class Fleet:
         self.stick = stick_imu.StickImu(monotonic)    # IMU mode: the voice stick steers one robot (Polybot or lamp)
         self.lines: dict[str, list] = {}          # robot name -> the expression calls that wait, the first first
         self.playing: dict[str, list] = {}        # robot name -> [name, start time, seen in the state] of its expression
+        self.lamp_moves: set[str] = set()         # the lamps that play a lamp_move now
 
     # ---- the tools of the agent --------------------------------------------------------------------------------
 
@@ -177,10 +182,10 @@ class Fleet:
                             "ends; the tracker may answer busy to prompts. A silent stick aims nothing: the head returns "
                             "to its selected mode until the stick sends again. Lamp: the stick aims the head through a "
                             "paired body lease, at most 10 degrees yaw and 5 degrees pitch around its live pose, 4 "
-                            "degrees per second. lamp_gesture is refused while it is on. A silent stick releases the "
-                            "lease and the lamp returns to its own life until the stick sends again. A lamp refusal or "
-                            "a lost lease turns IMU mode off. Read get_state for imu_mode: the stick (live or silent) "
-                            "and the last aim.",
+                            "degrees per second. lamp_gesture and lamp_move are refused while it is on. A silent stick "
+                            "releases the lease and the lamp returns to its own life until the stick sends again. A "
+                            "lamp refusal or a lost lease turns IMU mode off. Read get_state for imu_mode: the stick "
+                            "(live or silent) and the last aim.",
              "inputSchema": {"type": "object", "required": ["robot", "enabled"], "additionalProperties": False,
                              "properties": {"robot": robot, "enabled": {"type": "boolean"}}}}
         ])
@@ -226,6 +231,32 @@ class Fleet:
                               "inputSchema": {"type": "object", "required": ["robot", *required],
                                               "additionalProperties": False,
                                               "properties": {"robot": lamp_robot, **properties}}})
+            movers = [name for name in lamps if "lamp_move" in self.robots[name].can]
+            if movers:
+                span = lamp_control.MOVE_SPAN
+                specs.append({
+                    "name": "lamp_move",
+                    "description": "Move the lamp: it turns its base and tilts its head through the poses in order, "
+                                   "holds each pose hold_s seconds, then goes back to its standing pose. Use it when a "
+                                   "person asks the lamp to look somewhere, turn, look up or down, or move. Each pose "
+                                   "is in degrees from the standing pose: positive yaw_deg turns to the lamp's own "
+                                   "right, positive pitch_deg looks up. When a person says left or right and does "
+                                   "not say whose, use the lamp's own left or right. The lamp cannot stay turned: "
+                                   "every move ends at the standing pose. One move lasts 1.5 to 10 s; the call waits "
+                                   "until it ends, and returns how it ended: finished, cut_short or dropped. Refused "
+                                   "during STOP and while IMU mode is on; STOP ends a move at once.",
+                    "inputSchema": {"type": "object", "required": ["robot", "poses"], "additionalProperties": False,
+                                    "properties": {
+                        "robot": {"type": "string", "enum": movers},
+                        "poses": {"type": "array", "minItems": 1, "maxItems": lamp_control.MOVE_POSES, "items": {
+                            "type": "object", "additionalProperties": False, "properties": {
+                                "yaw_deg": {"type": "number", "minimum": -span["yaw"], "maximum": span["yaw"],
+                                            "default": 0,
+                                            "description": "Degrees; positive turns to the lamp's own right."},
+                                "pitch_deg": {"type": "number", "minimum": -span["pitch"], "maximum": span["pitch"],
+                                              "default": 0, "description": "Degrees; positive looks up."}}}},
+                        "hold_s": {"type": "number", "minimum": 0, "maximum": lamp_control.MOVE_HOLD_S, "default": 0.5,
+                                   "description": "How long the lamp holds each pose."}}}})
         arms = [name for name, robot in self.robots.items() if "wave" in robot.can]
         if arms:
             specs.append({
@@ -419,14 +450,14 @@ class Fleet:
         if enabled:
             # The lamp: its paired control link connects before the stick may aim. It takes no lease and sends no motion.
             try:
-                target.imu.start()
+                target.control.start()
             except RuntimeError as error:
                 raise Refused(str(error)) from None
             with self.changed:
                 try:
                     self.check_imu(target)
                 except Refused:
-                    target.imu.halt()
+                    target.control.halt()
                     raise
                 return self.imu_on(target)
         # A fresh safe release ends the last aim now, not when its hold runs out.
@@ -448,16 +479,19 @@ class Fleet:
                 raise Refused(target.problem)
         if self.stick.robot not in (None, target.name):
             raise Refused(f"IMU mode steers {self.stick.robot}; turn it off there first")
+        if target.name in self.lamp_moves:
+            raise Refused(LAMP_MOVING.format(robot=target.name))
 
     def imu_on(self, target) -> dict:
         """Turn IMU mode on for `target`, when it is not on already. Call with self.changed held."""
         lamp = target.kind == "lampos"
         if self.stick.robot is None:
-            self.stick.start(target.name, lamp_imu.SAMPLE_S if lamp else stick_imu.AIM_S)
+            self.stick.start(target.name, lamp_control.SAMPLE_S if lamp else stick_imu.AIM_S)
             self.journal.add("command", robot=target.name, command="imu_mode", detail="on")
         meaning = ("The station aims the lamp head from each new reading of the voice stick, at most "
-                   f"{lamp_imu.SPAN['yaw']:g} degrees yaw and {lamp_imu.SPAN['pitch']:g} degrees pitch around its "
-                   "live pose." if lamp else "The station aims the gimbal from each new reading of the voice stick.")
+                   f"{lamp_control.SPAN['yaw']:g} degrees yaw and {lamp_control.SPAN['pitch']:g} degrees pitch "
+                   "around its live pose." if lamp
+                   else "The station aims the gimbal from each new reading of the voice stick.")
         return {"imu_mode": True, **self.stick.describe(target.name),
                 "meaning": meaning + " The direction of the stick at its first reading is the centre."}
 
@@ -547,6 +581,51 @@ class Fleet:
             raise Refused("text must be nonblank, at most 900 UTF-8 bytes and without control characters")
         return self.lamp_command(robot, "lamp_say", text=text)
 
+    def lamp_move(self, robot: str, poses: list, hold_s=0.5) -> dict:
+        """Play poses on the lamp as one move through its paired control link, and wait for the end."""
+        if not isinstance(poses, list) or not 1 <= len(poses) <= lamp_control.MOVE_POSES:
+            raise Refused(f"poses must be a list of 1 to {lamp_control.MOVE_POSES} poses")
+        degrees = []
+        for at, pose in enumerate(poses, 1):
+            if not isinstance(pose, dict) or not set(pose) <= {"yaw_deg", "pitch_deg"}:
+                raise Refused(f"pose {at} must be an object with yaw_deg and pitch_deg only")
+            turn = {}
+            for key, axis in (("yaw_deg", "yaw"), ("pitch_deg", "pitch")):
+                value, span = pose.get(key, 0), lamp_control.MOVE_SPAN[axis]
+                if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                        or abs(value) > span):
+                    raise Refused(f"pose {at}: {key} must be a number from {-span:g} to {span:g}")
+                turn[axis] = float(value)
+            degrees.append(turn)
+        if (isinstance(hold_s, bool) or not isinstance(hold_s, (int, float)) or not math.isfinite(hold_s)
+                or not 0 <= hold_s <= lamp_control.MOVE_HOLD_S):
+            raise Refused(f"hold_s must be a number from 0 to {lamp_control.MOVE_HOLD_S:g}")
+        with self.changed:
+            target = self.robot(robot)
+            if target.kind != "lampos" or "lamp_move" not in target.can:
+                hint = ": set [lamp] control = true and pair the lamp (docs/runbook.md)" if target.kind == "lampos" else ""
+                raise Refused(f"{robot} cannot do lamp_move{hint}")
+            if self.stop_pressed:
+                raise Refused(STOP_PRESSED)
+            if self.stick.robot == robot:
+                raise Refused(IMU_ON_LAMP.format(robot=robot))
+            if robot in self.lamp_moves:
+                raise Refused(LAMP_MOVING.format(robot=robot))
+            self.lamp_moves.add(robot)
+            epoch = target.control.epoch
+        # The move plays outside the fleet lock: STOP changes the epoch and sends the lamp's stop op (Lamp.halt).
+        try:
+            ended = target.control.move(degrees, round(hold_s * 1000), epoch=epoch)
+        except ValueError as error:
+            raise Refused(f"the lamp cannot make this move, nothing was sent: {error}") from None
+        except RuntimeError as error:
+            raise Refused(str(error)) from None
+        finally:
+            with self.changed:
+                self.lamp_moves.discard(robot)
+        self.journal.add("command", robot=robot, command="lamp_move", detail=json.dumps(poses), acceptance=ended)
+        return {**ended, "meaning": LAMP_MOVE_ENDS.get(ended["how"], "The lamp ended the move.")}
+
     def lamp_command(self, robot: str, kind: str, **arguments) -> dict:
         with self.changed:
             target = self.robot(robot)
@@ -556,6 +635,8 @@ class Fleet:
                 raise Refused(STOP_PRESSED)
             if kind == "lamp_gesture" and self.stick.robot == robot:
                 raise Refused(IMU_ON_LAMP.format(robot=robot))
+            if kind == "lamp_gesture" and robot in self.lamp_moves:
+                raise Refused(LAMP_MOVING.format(robot=robot))
             epoch = target.command_epoch
         try:
             return target.command(kind, expected_epoch=epoch, **arguments)
@@ -680,7 +761,7 @@ class Fleet:
             target = self.robots[name]
             lamp = target.kind == "lampos"
             if lamp:
-                epoch = target.imu.epoch
+                epoch = target.control.epoch
             elif target.link() != "ok" or target.problem:   # as polybot_command: no automatic retry over a problem
                 self.stick.aimed(session, None, target.problem or f"the station has no link to {name} now")
                 return
@@ -689,8 +770,8 @@ class Fleet:
         if lamp:
             # STOP or imu_mode off after this point changes the epoch of the lamp link, and the aim is refused.
             try:
-                target.imu.aim(pan, tilt, epoch=epoch)
-            except RuntimeError as failure:     # the lamp link ended (lamp_imu.py): never aim through a new one
+                target.control.aim(pan, tilt, epoch=epoch)
+            except RuntimeError as failure:     # the lamp link ended (lamp_control.py): never aim through a new one
                 with self.changed:
                     if session == self.stick.session:
                         self.end_imu(name, str(failure))
@@ -739,7 +820,8 @@ class Fleet:
             raise Refused("robot must be an exact robot name")
         target = self.robot(robot)
         if "imu_mode" not in target.can:
-            hint = ": set [lamp] imu = true and pair the lamp (docs/runbook.md)" if target.kind == "lampos" else ""
+            hint = (": set [lamp] control = true, set [inbox] token and pair the lamp (docs/runbook.md)"
+                    if target.kind == "lampos" else "")
             raise Refused(f"{robot} cannot do imu_mode{hint}")
         return target
 
@@ -775,7 +857,7 @@ class Fleet:
         ended = self.stick.stop(robot)
         if ended:
             if self.robots[robot].kind == "lampos":
-                self.robots[robot].imu.halt()
+                self.robots[robot].control.halt()
             self.journal.add("command", robot=robot, command="imu_mode", detail=f"off: {why}")
         return ended
 
