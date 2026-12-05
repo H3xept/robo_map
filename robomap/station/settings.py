@@ -65,6 +65,13 @@ class Shoulder:
 
 
 @dataclass
+class Robot:
+    """[[robot]]: a robot that carries a camera and takes no command. robomap/station/camera_robot.py uses it."""
+    name: str
+    camera: str = ""                                # the [[camera]] that this robot carries; default: the robot name
+
+
+@dataclass
 class Voice:
     # The command of a Python that has parakeet-mlx; the station adds "-m robomap.voice.transcriber --model <model>"
     python: str = "uv run --no-project --python 3.12 --with parakeet-mlx==0.8.0 python"
@@ -86,6 +93,7 @@ class Settings:
     inbox: Inbox = field(default_factory=Inbox)
     arm: Arm | None = None
     shoulder: Shoulder | None = None
+    robots: list[Robot] = field(default_factory=list)
     voice: Voice | None = None
 
     def camera(self, name: str) -> Camera | None:
@@ -125,12 +133,18 @@ def camera_of(table: dict) -> Camera:
     return camera
 
 
+def robot_of(table: dict) -> Robot:
+    robot = build(Robot, table, "robot")
+    robot.camera = robot.camera or robot.name
+    return robot
+
+
 def parse(text: str) -> Settings:
     try:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"not valid TOML: {error}") from None
-    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder", "voice"})
+    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder", "robot", "voice"})
     if unknown:
         raise SettingsError(f"unknown sections {unknown}")
     station = build(Station, raw.get("station", {}), "station")
@@ -139,6 +153,7 @@ def parse(text: str) -> Settings:
                         cameras=[camera_of(table) for table in raw.get("camera", [])],
                         arm=build(Arm, raw["arm"], "arm") if "arm" in raw else None,
                         shoulder=build(Shoulder, raw["shoulder"], "shoulder") if "shoulder" in raw else None,
+                        robots=[robot_of(table) for table in raw.get("robot", [])],
                         voice=build(Voice, raw["voice"], "voice") if "voice" in raw else None)
     check(settings)
     return settings
@@ -146,11 +161,13 @@ def parse(text: str) -> Settings:
 
 def check(settings: Settings) -> None:
     names = [camera.name for camera in settings.cameras]
-    robots = [robot.name for robot in (settings.arm, settings.shoulder) if robot]
+    robots = [robot.name for robot in (settings.arm, settings.shoulder, *settings.robots) if robot]
     for name in names + robots:
         if not NAME.match(name):
             raise SettingsError(f"the name {name!r} must be 1 to 40 letters, digits, - or _")
-    if len(set(names + robots)) != len(names + robots):
+    # a [[robot]] may have the name of the camera that it carries: that camera shows only as the robot
+    shared = {robot.name for robot in settings.robots if robot.camera == robot.name}
+    if len(set(names)) != len(names) or len(set(robots)) != len(robots) or set(names) & (set(robots) - shared):
         raise SettingsError("every camera and every robot needs its own name")
     for camera in settings.cameras:
         if camera.kind not in CAMERA_KINDS:
@@ -161,8 +178,14 @@ def check(settings: Settings) -> None:
                                 "-1 to 1 (metres from the centre of the wearer)")
     if settings.push_cameras and not settings.inbox.token:
         raise SettingsError("a camera of the kind push needs [inbox] token: the devices send it with each picture")
-    if settings.shoulder and settings.shoulder.camera and settings.shoulder.camera not in names:
-        raise SettingsError(f"[shoulder] camera = {settings.shoulder.camera!r} is not the name of a [[camera]]")
+    carried = [(f"[shoulder] camera = {settings.shoulder.camera!r}", settings.shoulder.camera)] \
+        if settings.shoulder and settings.shoulder.camera else []
+    carried += [(f"[[robot]] {robot.name}: camera = {robot.camera!r}", robot.camera) for robot in settings.robots]
+    for where, camera in carried:
+        if camera not in names:
+            raise SettingsError(f"{where} is not the name of a [[camera]]")
+    if len({camera for _, camera in carried}) != len(carried):
+        raise SettingsError("a camera can be carried by one robot only")
     if settings.voice:
         try:
             program = shlex.split(settings.voice.python)

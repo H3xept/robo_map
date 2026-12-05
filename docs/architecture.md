@@ -101,6 +101,10 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
 - The **shoulder robot** names its camera in `station.toml` (`[shoulder] camera`). The position of that camera
   is the position of the robot. The station also reads the tracking state of the robot from its own dashboard,
   through an ssh tunnel (`station/shoulder.py`). The station sends no command to this robot.
+- A **camera robot** (`[[robot]]` in `station.toml`) carries a camera and takes no command. The position of
+  its camera is the position of the robot. The station has no other link to it, so its link is its camera: the
+  link is ok while the locator answers for a picture of that camera at least every 5 s
+  (`station/camera_robot.py`).
 - The **robot arm** stands in one place and has no position. The station runs `devices/arm_sidecar.py` on the
   arm computer over ssh. The sidecar holds the safety rules of the motors and ends a wave when the station is
   silent for 2 s.
@@ -191,8 +195,8 @@ robomap/
   wire.py            message format between the station and the locate services
   station/           the station (Mac): __main__, settings, tracker, locator, cameras, recording,
                      acceptance, agent_tools, journal (the event log), chat (to the agent), arm, motion (records
-                     the wave), motions/ (the recorded wave), shoulder, sim (the simulated robots), voice, server,
-                     ssh, board (installs the snapshot app), web/ (the two dashboard pages)
+                     the wave), motions/ (the recorded wave), shoulder, sim (the simulated robots), camera_robot,
+                     voice, server, ssh, board (installs the snapshot app), web/ (the two dashboard pages)
   voice/             the speech service (Mac): transcriber.py (Parakeet)
   locator/           the locate service (Halo): service.py, localize.py, mount.py
   mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_splat, splat_clean, frames.sh

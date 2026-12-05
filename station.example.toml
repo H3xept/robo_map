@@ -55,6 +55,12 @@ fps = 2.0
 # dashboard_port = 8765               # port of the robot dashboard on the Orange Pi loopback
 # local_port = 8765                   # the Mac end of the ssh tunnel
 
+# A robot that carries a camera and takes no command, for example a robot that wears maixcam-body. Its position is
+# the position of its camera, and the camera shows as the robot, not as a person. One [[robot]] per robot.
+# [[robot]]
+# name = "maixcam-body"               # 1 to 40 letters, digits, - or _
+# camera = "maixcam-body"             # the [[camera]] that it carries; leave it out when it has the robot's name
+
 # Voice commands: hold Talk on the dashboard, or the button of the voice stick, and speak. Parakeet turns the speech
 # into text on this Mac, and the text goes to the agent. A text with "stop", "halt" or "freeze" stops every robot at
 # once. Needs ffmpeg and uv. The voice stick also needs the [inbox] token.
