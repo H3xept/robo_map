@@ -177,7 +177,8 @@ The height check uses the vendor model of the arm (`CHAIN`, from `ReBot_Arm_DM.u
 The agent turns the spoken function into a formula ("x squared" becomes `x**2`) and calls the `graph` tool. The
 station (`robomap/station/graph.py`) scales the curve to fill the board: a vertical rectangle in front of the arm,
 30 cm wide and 20 cm high by default, centred 40 cm in front of the base joint and 42 cm above the foot of the arm.
-For a person who faces the arm, x grows to the right and y grows up. The tip of the gripper stays level and draws
+For a person who faces the arm, x grows to the right and y grows up. `board_left_m` moves the board to the left of
+that person (a negative value moves it to the right). The tip of the gripper stays level and draws
 the curve at 10 cm/s at most. It slows down in sharp turns. The station slows the whole drawing down when a joint
 would need more than half of its speed or acceleration limit.
 

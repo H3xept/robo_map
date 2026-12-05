@@ -53,6 +53,7 @@ fps = 2.0
 # board_up_m = 0.42                   # height of its centre above the foot of the arm
 # board_width_m = 0.30
 # board_height_m = 0.20
+# board_left_m = 0.0                  # its centre to the left of the axis of the base joint, for a person who faces the arm
 
 # The shoulder robot (Orange Pi with a camera that can yaw and pitch). The station reads its tracking state.
 # [shoulder]

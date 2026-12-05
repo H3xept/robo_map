@@ -59,14 +59,17 @@ class Board:
     up_m: float               # the height of its centre above the foot of the arm
     width_m: float
     height_m: float
+    left_m: float = 0.0       # its centre to the left of the axis of J1, for a person who faces the arm
 
     @classmethod
     def of(cls, config: settings.Arm) -> "Board":
-        return cls(config.board_forward_m, config.board_up_m, config.board_width_m, config.board_height_m)
+        return cls(config.board_forward_m, config.board_up_m, config.board_width_m, config.board_height_m,
+                   config.board_left_m)
 
     def point(self, u: float, v: float) -> tuple:
-        """The point at u (0 = left end for a person who faces the arm, 1 = right end) and v (0 = bottom, 1 = top)."""
-        return self.forward_m, (u - 0.5) * self.width_m, self.up_m + (v - 0.5) * self.height_m
+        """The point at u (0 = left end for a person who faces the arm, 1 = right end) and v (0 = bottom, 1 = top).
+        The left of that person is the right of the arm: y < 0 in the frame of the arm."""
+        return self.forward_m, (u - 0.5) * self.width_m - self.left_m, self.up_m + (v - 0.5) * self.height_m
 
 
 @dataclass

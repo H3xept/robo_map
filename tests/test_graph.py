@@ -1,3 +1,4 @@
+import dataclasses
 import math
 import unittest
 
@@ -28,20 +29,23 @@ class FormulaTest(unittest.TestCase):
 
 class PlanTest(unittest.TestCase):
     def test_the_tip_draws_the_curve_on_the_board_with_the_gripper_level(self):
-        drawing = graph.plan(BOARD, "x**2", -2, 2)
-        self.assertEqual(drawing.y_range, (0.0, 4.0))
-        tips = []
-        for row in drawing.frames:
-            points, pointing = sidecar.pose([math.radians(angle) for angle in row])
-            tips.append(points[-1])
-            forward, left, up = points[-1]
-            x = -2 + 4 * (left / BOARD.width_m + 0.5)
-            self.assertAlmostEqual(forward, BOARD.forward_m, delta=0.001)
-            self.assertAlmostEqual(up, BOARD.up_m + (x ** 2 / 4 - 0.5) * BOARD.height_m, delta=0.001)
-            self.assertAlmostEqual(pointing[2], 0.0, delta=0.001)
-        # x = -2 is the left end for a person who faces the arm: the right side of the arm
-        self.assertAlmostEqual(tips[0][1], -BOARD.width_m / 2, delta=0.001)
-        self.assertAlmostEqual(tips[-1][1], BOARD.width_m / 2, delta=0.001)
+        # the default board, and a board moved 3 cm to the left of a person who faces the arm
+        for board in (BOARD, dataclasses.replace(BOARD, left_m=0.03)):
+            with self.subTest(board):
+                drawing = graph.plan(board, "x**2", -2, 2)
+                self.assertEqual(drawing.y_range, (0.0, 4.0))
+                tips = []
+                for row in drawing.frames:
+                    points, pointing = sidecar.pose([math.radians(angle) for angle in row])
+                    tips.append(points[-1])
+                    forward, left, up = points[-1]
+                    x = -2 + 4 * ((left + board.left_m) / board.width_m + 0.5)
+                    self.assertAlmostEqual(forward, board.forward_m, delta=0.001)
+                    self.assertAlmostEqual(up, board.up_m + (x ** 2 / 4 - 0.5) * board.height_m, delta=0.001)
+                    self.assertAlmostEqual(pointing[2], 0.0, delta=0.001)
+                # x = -2 is the left end for a person who faces the arm: the right side of the arm, y < 0
+                self.assertAlmostEqual(tips[0][1], -board.width_m / 2 - board.left_m, delta=0.001)
+                self.assertAlmostEqual(tips[-1][1], board.width_m / 2 - board.left_m, delta=0.001)
 
     def test_every_drawing_stays_inside_half_the_limits_and_passes_the_arm_program(self):
         for function, x_min, x_max in (("x**2", -2, 2), ("abs(x)", -1, 1), ("sin(x)", -6.28, 6.28), ("floor(x)", -2, 2.5)):
