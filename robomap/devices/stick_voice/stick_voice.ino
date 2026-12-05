@@ -46,7 +46,8 @@ constexpr uint32_t DIM_AFTER_MS = 30000;
 constexpr uint8_t BRIGHT = 128, DIM = 16;
 constexpr uint32_t IMU_ON_MS = 100;                // a stick post per this time while IMU mode is on
 constexpr uint32_t IMU_OFF_MS = 1000;              // and while it is off: the station turns IMU mode on
-constexpr uint16_t IMU_TIMEOUT_MS = 300;           // a stick post must not hold up the buttons longer
+constexpr uint16_t IMU_TIMEOUT_MS = 1000;          // a stick post waits this long for the answer (in its own task)
+constexpr uint32_t IMU_LOST_MS = 3000;             // without an answer for this long, the stick shows IMU mode off
 constexpr float GRAVITY_TAU_S = 0.5f;              // the accelerometer corrects the up direction with this time
 // As robomap/devices/maixcam_snapshot.py: a stick that turns and shakes less than this stands still, and its
 // gyroscope reading moves the gyroscope bias with the time BIAS_TAU_S.
@@ -91,13 +92,16 @@ State state = State::Idle;
 Answer answer;
 bool dimmed = false;
 String line;                  // the serial command that is coming in
-Orientation orientation;
-bool imuOn = false;           // the last stick post said: IMU mode is on
-bool zeroPending = true;      // the next stick post makes this direction the centre: after the start, and after B
+Orientation orientation;      // the loop writes it; the post task reads yaw and pitch (32-bit reads are atomic)
+
+// IMU mode. The loop and the post task (imuTask) share these; imuLock guards them, and the settings.
+SemaphoreHandle_t imuLock = nullptr;
+bool imuOn = false;           // the last answer of the station said: IMU mode is on
+bool imuChanged = false;      // imuOn changed: the loop wakes the screen
+uint32_t zeroAsked = 1;       // counts the requests for a new centre: the start, and each press of B
+uint32_t zeroSent = 0;        // the last request that the station answered
 String imuRobot;              // the robot that the stick steers
-int imuPan = 0, imuTilt = 0;  // the aim of the last stick post, -1000 to 1000
-uint32_t lastImuPostMs = 0;
-HTTPClient imuHttp;           // keeps its connection to the station from one stick post to the next
+int imuPan = 0, imuTilt = 0;  // the aim of the last answer, -1000 to 1000
 
 void say(const String& text) { Serial.println("[stick] " + text); }
 
@@ -105,11 +109,12 @@ void say(const String& text) { Serial.println("[stick] " + text); }
 
 void loadSettings() {
   store.begin("voice", true);
-  settings.ssid = store.getString("ssid", "");
-  settings.password = store.getString("password", "");
-  settings.station = store.getString("station", "");
-  settings.token = store.getString("token", "");
+  Settings loaded{store.getString("ssid", ""), store.getString("password", ""), store.getString("station", ""),
+                  store.getString("token", "")};
   store.end();
+  xSemaphoreTake(imuLock, portMAX_DELAY);    // the post task reads the station and the token
+  settings = loaded;
+  xSemaphoreGive(imuLock);
 }
 
 bool saveSetting(const String& key, const String& value) {
@@ -324,12 +329,16 @@ void draw() {
     screen.setTextColor(TFT_LIGHTGREY);
     wrap("Connect USB and run robomap/devices/stick_setup.py on the Mac.", 4, 60, width);
   } else if (imuOn) {
+    xSemaphoreTake(imuLock, portMAX_DELAY);
+    String robot = imuRobot;
+    String aim = "pan " + String(imuPan) + "  tilt " + String(imuTilt);
+    xSemaphoreGive(imuLock);
     title("IMU mode", TFT_PURPLE);
     screen.setFont(&fonts::efontJA_14);
     screen.setTextColor(TFT_LIGHTGREY);
-    int y = wrap("Turn and tilt the stick to aim " + imuRobot + ". B: centre here. Hold A to speak.", 4, 56, width);
+    int y = wrap("Turn and tilt the stick to aim " + robot + ". B: centre here. Hold A to speak.", 4, 56, width);
     screen.setTextColor(TFT_WHITE);
-    wrap("pan " + String(imuPan) + "  tilt " + String(imuTilt), 4, y + 4, width);
+    wrap(aim, 4, y + 4, width);
   } else {
     title("Hold A", TFT_DARKGREY);
     screen.setFont(&fonts::efontJA_14);
@@ -408,7 +417,7 @@ void updateOrientation() {
   }
   float dt = (now - o.lastUs) / 1e6f;
   o.lastUs = now;
-  if (dt <= 0 || dt > 0.1f) return;    // the loop waited (a post, a recording): that turn is lost; B centres again
+  if (dt <= 0 || dt > 0.1f) return;    // the loop waited (a recording went out): that turn is lost; B centres again
   float raw[3] = {data.gyro.x, data.gyro.y, data.gyro.z};        // deg/s
   float gyro[3], w[3];
   for (int i = 0; i < 3; i++) {
@@ -431,36 +440,63 @@ void updateOrientation() {
   }
 }
 
-// Post the orientation to the station when it is due. The answer turns IMU mode on or off on the stick.
-void postImu() {
-  if (!orientation.ready || !configured() || WiFi.status() != WL_CONNECTED ||
-      millis() - lastImuPostMs < (imuOn ? IMU_ON_MS : IMU_OFF_MS)) {
-    return;
-  }
-  lastImuPostMs = millis();
-  char body[96];
-  snprintf(body, sizeof body, "{\"yaw_deg\":%.2f,\"pitch_deg\":%.2f,\"zero\":%s}", orientation.yawDeg,
-           orientation.pitchDeg, zeroPending ? "true" : "false");
-  imuHttp.setReuse(true);
-  imuHttp.begin(settings.station + "/api/stick");
-  imuHttp.setConnectTimeout(IMU_TIMEOUT_MS);
-  imuHttp.setTimeout(IMU_TIMEOUT_MS);
-  imuHttp.addHeader("Content-Type", "application/json");
-  imuHttp.addHeader("Authorization", "Bearer " + settings.token);
-  int status = imuHttp.POST((uint8_t*)body, strlen(body));
-  String reply = status == 200 ? imuHttp.getString() : "";
-  imuHttp.end();
-  bool was = imuOn;
-  imuOn = status == 200 && jsonField(reply, "imu_mode") == "true";
-  if (status == 200) zeroPending = false;
-  if (imuOn) {
-    imuRobot = jsonField(reply, "robot");
-    imuPan = jsonField(reply, "pan").toInt();
-    imuTilt = jsonField(reply, "tilt").toInt();
-  }
-  if (imuOn != was) {
-    say(imuOn ? "IMU mode on: the stick aims " + imuRobot : "IMU mode off (the station answered " + String(status) + ")");
-    wake();
+// The post task: it posts the orientation to the station 10 times per second while IMU mode is on, and once per
+// second while it is off. It runs beside the loop, so a slow WiFi never stops the IMU reads and the buttons. The
+// answer of the station turns IMU mode on or off. A post without an answer leaves IMU mode as it is, up to
+// IMU_LOST_MS.
+void imuTask(void*) {
+  WiFiClient client;
+  HTTPClient http;
+  http.setReuse(true);         // one connection for all posts
+  uint32_t answeredMs = 0;
+  for (;;) {
+    uint32_t started = millis();
+    xSemaphoreTake(imuLock, portMAX_DELAY);
+    String station = settings.station, token = settings.token;
+    uint32_t zero = zeroAsked;
+    bool zeroing = zeroAsked != zeroSent;
+    xSemaphoreGive(imuLock);
+    if (orientation.ready && station.length() && token.length() && WiFi.status() == WL_CONNECTED) {
+      char body[96];
+      snprintf(body, sizeof body, "{\"yaw_deg\":%.2f,\"pitch_deg\":%.2f,\"zero\":%s}", orientation.yawDeg,
+               orientation.pitchDeg, zeroing ? "true" : "false");
+      http.begin(client, station + "/api/stick");
+      http.setConnectTimeout(IMU_TIMEOUT_MS);
+      http.setTimeout(IMU_TIMEOUT_MS);
+      http.addHeader("Content-Type", "application/json");
+      http.addHeader("Authorization", "Bearer " + token);
+      int status = http.POST((uint8_t*)body, strlen(body));
+      String reply = status == 200 ? http.getString() : "";
+      http.end();
+      // Without Nagle, the body of the next post goes out with its header, not after the ACK of the Mac.
+      if (client.connected()) client.setNoDelay(true);
+      if (status == 200) answeredMs = millis();
+      xSemaphoreTake(imuLock, portMAX_DELAY);
+      bool was = imuOn;
+      if (status == 200) {
+        zeroSent = zero;
+        imuOn = jsonField(reply, "imu_mode") == "true";
+        if (imuOn) {
+          imuRobot = jsonField(reply, "robot");
+          imuPan = jsonField(reply, "pan").toInt();
+          imuTilt = jsonField(reply, "tilt").toInt();
+        }
+      } else if (status > 0 || millis() - answeredMs > IMU_LOST_MS) {
+        imuOn = false;           // the station refused the post (for example a wrong token), or it is gone
+      }
+      bool on = imuOn;
+      String robot = imuRobot;
+      if (on != was) imuChanged = true;
+      xSemaphoreGive(imuLock);
+      if (on != was) {
+        // In modem sleep, the radio wakes only at the beacons of the access point: each answer comes up to 300 ms
+        // late. IMU mode needs the answers at once; outside IMU mode, sleep saves the battery.
+        WiFi.setSleep(!on);
+        say(on ? "IMU mode on: the stick aims " + robot : "IMU mode off (the station answered " + String(status) + ")");
+      }
+    }
+    uint32_t period = imuOn ? IMU_ON_MS : IMU_OFF_MS, spent = millis() - started;
+    vTaskDelay(pdMS_TO_TICKS(spent < period ? period - spent : 1));
   }
 }
 
@@ -545,11 +581,16 @@ void setup() {
   M5.Mic.config(mic);
   M5.Mic.begin();                     // the codec needs about 1 s after power-up; keep it on from the start
 
+  imuLock = xSemaphoreCreateMutex();
   loadSettings();
-  if (!M5.Imu.isEnabled()) say("no IMU: the stick cannot steer in IMU mode");
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   if (settings.ssid.length()) WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
+  if (M5.Imu.isEnabled()) {
+    xTaskCreatePinnedToCore(imuTask, "imu", 8192, nullptr, 1, nullptr, 0);   // core 0, beside WiFi; the loop is on 1
+  } else {
+    say("no IMU: the stick cannot steer in IMU mode");
+  }
   lastActivityMs = millis();
   say(wav ? "ready" : "no PSRAM: cannot record");
   draw();
@@ -566,12 +607,18 @@ void loop() {
   if (pressed) wake();
   if (M5.BtnB.wasPressed()) {             // the side button clears the last answer, and sets the IMU centre
     if (state == State::Answer) state = State::Idle;
-    if (imuOn) {
-      zeroPending = true;
-      say("IMU mode: this direction is the centre");
-    }
+    xSemaphoreTake(imuLock, portMAX_DELAY);
+    bool centred = imuOn;
+    if (centred) zeroAsked++;
+    xSemaphoreGive(imuLock);
+    if (centred) say("IMU mode: this direction is the centre");
     wake();
   }
+  xSemaphoreTake(imuLock, portMAX_DELAY);
+  bool changed = imuChanged;
+  imuChanged = false;
+  xSemaphoreGive(imuLock);
+  if (changed) wake();
 
   if (state != State::Recording && pressed && wav && configured()) {
     startRecording();
@@ -587,7 +634,6 @@ void loop() {
       wake();
     }
   }
-  if (state != State::Recording) postImu();
 
   static uint32_t lastDrawMs = 0;
   uint32_t every = state == State::Recording ? 50 : 500;
