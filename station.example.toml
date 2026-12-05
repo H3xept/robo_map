@@ -41,6 +41,12 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # kind = "push"
 # focal_px = 513.0                    # the Polybot camera through its dashboard stream, 640x480
 # min_inliers = 12                    # its pictures give 10 to 20 inliers where a MaixCAM2 gives 50 to 100
+#
+# [[camera]]
+# name = "gorino-head"
+# kind = "gorino"                     # the station reads the pictures from the Onboard Web Console of [gorino]
+# focal_px = 600.0                    # a first guess: measure it for your robot (docs/runbook.md, "Calibrate a camera")
+# fps = 2.0
 
 # The inbox takes pictures, speech and stick readings from the network, with the token. It starts when a push
 # camera exists, or when [voice] or [polybot] exists and the inbox has a token: then a voice stick
@@ -73,6 +79,18 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # Optional camera: use a configured camera that is not already carried by another robot (see docs/runbook.md).
 #
 # Do not configure the same physical robot under both [polybot] and the read-only [shoulder] adapter below.
+
+# Gorino: a robot that walks on two legs (Gorino M3), with a camera in its head. The station uses the Onboard Web
+# Console of the robot. A person starts and ends each walk run on the dashboard: docs/runbook.md has the steps.
+# [gorino]
+# console = "https://gorino.local:8443"   # the address of the Onboard Web Console, without a path
+# camera = "gorino-head"              # the [[camera]] of the kind gorino
+# name = "gorino"
+# target = "robot"                    # "robot": the real robot. "simulation": the MuJoCo simulator of Onboard
+# speed_m_s = 0.2                     # the speed of goto and follow, and the highest speed of the walk tool
+# turn_deg_s = 20.0                   # the turn rate of goto and follow, and the highest turn rate of the walk tool
+# clearance_m = 0.5                   # a way of the robot stays this far from the walls of the floor plan
+# ca_file = ""                        # the certificate of the Console, when the Mac does not trust it
 
 # Current Rust lampOS developer bridge (Connect SDK must be on in the owner's app).
 # The four hex characters on the label are a hostname suffix, NOT a password.

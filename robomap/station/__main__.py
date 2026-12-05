@@ -20,7 +20,7 @@ import webbrowser
 from functools import partial
 from pathlib import Path
 
-from robomap.station import acceptance, arm, lampos, polybot, recording, shoulder
+from robomap.station import acceptance, arm, gorino, lampos, polybot, recording, shoulder
 from robomap.station import settings as config
 from robomap.station.agent_tools import Fleet, wake, wake_sender
 from robomap.station.camera_robot import CameraRobot
@@ -122,7 +122,12 @@ def main() -> int:
 
     mode = "playback" if args.playback else "replay" if args.replay else "live"
     tracker = Tracker()
-    robots = [robot for robot in (arm_robot, shoulder_robot, polybot_robot, lamp_robot) if robot]
+    try:
+        gorino_robot = gorino.Gorino(settings.gorino, tracker) if settings.gorino else None
+    except (OSError, ValueError) as error:              # the certificate file
+        print(f"[station] [gorino] ca_file = {settings.gorino.ca_file!r}: {error}", file=sys.stderr)
+        return 2
+    robots = [robot for robot in (arm_robot, shoulder_robot, polybot_robot, gorino_robot, lamp_robot) if robot]
     robots += [CameraRobot(robot, tracker) for robot in settings.robots]
     token = os.environ.get("CLAW_HOOK_TOKEN")
     fleet = Fleet(tracker, robots, wake_sender(settings.gateway, token) if token else None)
@@ -183,6 +188,10 @@ def main() -> int:
             threading.Thread(target=lampos.watch, args=(lamp_robot,), daemon=True).start()
         if stick:
             threading.Thread(target=fleet.run_imu, daemon=True).start()
+        if gorino_robot:
+            say(f"{gorino_robot.name}: the Onboard Console at {gorino_robot.console.origin} "
+                f"(target = {gorino_robot.target}). A person starts and ends the walk run on the dashboard.")
+            threading.Thread(target=gorino.watch, args=(gorino_robot, fleet.changed), daemon=True).start()
 
         if mode == "playback":
             say(f"playback of {len(answers)} answers" + (f" and {len(motion)} batches of IMU samples" if motion else "")
@@ -209,6 +218,10 @@ def main() -> int:
                     boards.append(board)
                     board.start(lambda jpeg, name=camera.name: tracker.submit(name, jpeg),
                                 lambda reason, name=camera.name: tracker.set_camera(name, "lost", reason.splitlines()[0]))
+                elif camera.kind == "gorino":
+                    say(f"camera {camera.name}: the pictures come from the Onboard Console of {gorino_robot.name}")
+                    threading.Thread(target=gorino.watch_camera, args=(gorino_robot, tracker, camera.fps),
+                                     daemon=True).start()
                 else:
                     say(f"camera {camera.name} sends its pictures to the inbox")
         if mode == "replay":
@@ -228,9 +241,14 @@ def main() -> int:
         say("stopping (up to 20 s)")
         for server in servers:
             server.shutdown()
+        if gorino_robot and gorino_robot.state != "off":
+            say(f"ending the walk run of {gorino_robot.name}: the robot switches its motors off")
         for robot in robots:
             robot.halt()
             robot.close()
+        if gorino_robot and gorino_robot.state != "off":
+            say(f"{gorino_robot.name} did not confirm the end of its walk run: look at the robot, and at Run details "
+                "in its Onboard Console")
         for part in (*boards, *links, *([transcriber] if transcriber else [])):
             try:
                 say(part.stop_and_check())

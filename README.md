@@ -12,7 +12,7 @@ turns the pose into metres and a heading.
 
 ```mermaid
 flowchart LR
-  cam["Body cameras<br/>MaixCAM2 on USB or WiFi,<br/>shoulder robot"] -- pictures --> station
+  cam["Body cameras<br/>MaixCAM2 on USB or WiFi,<br/>shoulder robot, Gorino"] -- pictures --> station
   subgraph mac["Mac"]
     station["Station<br/>python3 -m robomap.station"]
     agent["OpenClaw agent<br/>(Docker)"]
@@ -20,7 +20,7 @@ flowchart LR
   station <-- "picture / position" --> halo["Halo: one locate service<br/>per camera, with the map"]
   station --> dash["Dashboard<br/>2D map and 3D view"]
   station <-- tools --> agent
-  station <-- commands --> robots["Robot arm,<br/>shoulder robot"]
+  station <-- commands --> robots["Robot arm,<br/>shoulder robot, Gorino"]
 ```
 
 ## Try it without hardware
@@ -67,6 +67,7 @@ See [lampOS setup and safety](docs/runbook.md#lampos-autonomous-lamp) before ena
 | Shoulder robot (`[shoulder]`, read-only; Orange Pi, camera on a gimbal) | Pictures over WiFi; the station reads its tracking state | Position and state only; use `[polybot]` below for controls |
 | Polybot / shoulderbot | A fixed SSH control bridge uses the existing tracker owner and its authenticated protocol | Forward-facing idle by default; MCP face-tracking enable/disable, eight emotions, bounded gimbal override/gestures, prompt controls, and IMU mode (the voice stick steers the head) |
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave, and draw the graph of a spoken function such as "x squared" in the air |
+| Gorino M3 (`[gorino]`; walks on two legs, camera in its head) | The station uses the Onboard Web Console of the robot: it reads the camera pictures and sends the walk speed | Optional; a person starts and ends each walk run on the dashboard, then the dashboard and the agent send `goto`, `follow` and `walk`. Tested against a fake Console only, not yet on the robot. See the [Gorino setup](docs/runbook.md#gorino-a-robot-that-walks-on-two-legs) |
 | Autonomous lamp (current Rust lampOS) | Official developer kit, Foxglove JSON bridge on port 8765 | Agent state, skill-priority gestures, borrowed ring and exact speech; source/fixture verified only, no live hardware test |
 | Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); a spoken "stop" stops the robots at once |
 | Voice stick (M5Stack StickS3) | Hold the front button and speak; the stick sends the audio to the station over WiFi | Optional (`[voice]` and an `[inbox]` token); tested on the stick. In IMU mode it also aims the head of one robot: the Polybot (`[polybot]`) or the lamp (`[lamp] imu` and a body pairing); both need an `[inbox]` token and are not yet tested on the robot |

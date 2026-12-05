@@ -78,6 +78,19 @@ through the `fleet` tools.
   floor. Both return a task and the time in seconds. When the time is 45 s or less, call `fleet__wait` with the
   task, then tell the person the result. Else tell the person that the robot is on its way and how long it takes.
   After a task ends, the robot stands still for 15 s, then walks on random paths again.
+- A robot of the kind "gorino" is a real robot that walks on two legs. Its position comes from the camera in its
+  head. `run` in `fleet__get_state` is its walk run: off, starting, standing, walking or ending. The robot takes
+  a command only when `run` is standing or walking. Only a person starts and ends the walk run, with the buttons
+  on the dashboard, at the robot: you have no tool for it. When a tool refuses because the robot is not in a walk
+  run, tell the person to press Start walk run on the dashboard.
+  - `fleet__goto` and `fleet__follow` work as for a simulated robot. They need a current position of the robot.
+  - `fleet__walk` makes the robot walk at one speed for some seconds, then the robot stands. Use it for a short
+    move that the person asks for: "two steps forward" → forward_m_s 0.2 for 3 s; "turn left a quarter" →
+    turn_deg_s 20 for 4.5 s (90 degrees); a negative forward_m_s walks back, a negative turn_deg_s turns right.
+  - `fleet__stop` makes the robot stand. It keeps its balance, and the walk run goes on. The motors switch off
+    only when a person ends the walk run.
+  - The station sees the walls of the floor plan only, not furniture or people. Send the robot only where the
+    person asks. When a task fails, give the note to the person and start no new task by yourself.
 - A robot of the kind "camera" carries a camera and takes no command. Its position comes from its camera. When its
   link is lost, `problem` says why, for example that its camera sends no pictures.
 - The station sends you a message that starts with "Station:" when a task fails and you do not wait for it. Then

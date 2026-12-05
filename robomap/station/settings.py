@@ -2,13 +2,15 @@
 import re
 import shlex
 import tomllib
+import urllib.parse
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]      # the repository
 DATA = ROOT / "data"                            # recordings and build results; git ignores this folder
 NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")     # camera and robot names: safe in a shell command and in a file name
-CAMERA_KINDS = ("maixcam-usb", "push")
+CAMERA_KINDS = ("maixcam-usb", "push", "gorino")
+GORINO_TARGETS = ("robot", "simulation")
 
 
 class SettingsError(Exception):
@@ -35,11 +37,12 @@ class Mount:
 @dataclass
 class Camera:
     name: str
-    kind: str                                       # maixcam-usb: the station starts the camera over ssh; push: the device posts
+    kind: str                                       # maixcam-usb: the station starts the camera over ssh; push: the device
+    #                                                 posts; gorino: the station reads the Onboard Console of [gorino]
     focal_px: float                                 # calibrated focal length, in pixels at the size of the pictures it sends
     min_inliers: int = 30                           # fewest inliers of a pose for a fix; 12 or more (docs/runbook.md)
     host: str = "root@10.15.125.1"                  # maixcam-usb only
-    fps: float = 2.0                                # maixcam-usb, and the board app that robomap.station.board installs
+    fps: float = 2.0                                # maixcam-usb, gorino, and the board app that robomap.station.board installs
     mount: Mount | None = None                      # [camera.mount]: the camera is worn on the body
 
 
@@ -81,6 +84,19 @@ class Polybot:
 
 
 @dataclass
+class Gorino:
+    """[gorino]: a robot that walks on two legs and has a camera in its head. robomap/station/gorino.py uses it."""
+    console: str                                    # the address of the Onboard Web Console of the robot
+    camera: str                                     # the [[camera]] of the kind gorino: the camera in its head
+    name: str = "gorino"
+    target: str = "robot"                           # robot: the real robot; simulation: the simulator of Onboard
+    speed_m_s: float = 0.2                          # the fastest walk, and
+    turn_deg_s: float = 20.0                        # the fastest turn that the station asks for
+    clearance_m: float = 0.5                        # a way of goto and follow stays this far from the walls
+    ca_file: str = ""                               # certificate authority of an https Console with a private certificate
+
+
+@dataclass
 class Lamp:
     host: str = "lamp-340d.local"                    # public label suffix, not an SDK password
     name: str = "lamp"
@@ -118,6 +134,7 @@ class Settings:
     arm: Arm | None = None
     shoulder: Shoulder | None = None
     polybot: Polybot | None = None
+    gorino: Gorino | None = None
     lamp: Lamp | None = None
     robots: list[Robot] = field(default_factory=list)
     voice: Voice | None = None
@@ -170,7 +187,8 @@ def parse(text: str) -> Settings:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"not valid TOML: {error}") from None
-    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder", "polybot", "lamp", "robot", "voice"})
+    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder", "polybot", "gorino", "lamp",
+                                 "robot", "voice"})
     if unknown:
         raise SettingsError(f"unknown sections {unknown}")
     station = build(Station, raw.get("station", {}), "station")
@@ -180,6 +198,7 @@ def parse(text: str) -> Settings:
                         arm=build(Arm, raw["arm"], "arm") if "arm" in raw else None,
                         shoulder=build(Shoulder, raw["shoulder"], "shoulder") if "shoulder" in raw else None,
                         polybot=build(Polybot, raw["polybot"], "polybot") if "polybot" in raw else None,
+                        gorino=build(Gorino, raw["gorino"], "gorino") if "gorino" in raw else None,
                         lamp=build(Lamp, raw["lamp"], "lamp") if "lamp" in raw else None,
                         robots=[robot_of(table) for table in raw.get("robot", [])],
                         voice=build(Voice, raw["voice"], "voice") if "voice" in raw else None)
@@ -189,7 +208,8 @@ def parse(text: str) -> Settings:
 
 def check(settings: Settings) -> None:
     names = [camera.name for camera in settings.cameras]
-    robots = [robot.name for robot in (settings.arm, settings.shoulder, settings.polybot, settings.lamp, *settings.robots) if robot]
+    robots = [robot.name for robot in (settings.arm, settings.shoulder, settings.polybot, settings.gorino,
+                                       settings.lamp, *settings.robots) if robot]
     for name in names + robots:
         if not NAME.match(name):
             raise SettingsError(f"the name {name!r} must be 1 to 40 letters, digits, - or _")
@@ -225,6 +245,27 @@ def check(settings: Settings) -> None:
         if settings.polybot.camera:
             carried.append((f"[polybot] camera = {settings.polybot.camera!r}", settings.polybot.camera))
     carried += [(f"[[robot]] {robot.name}: camera = {robot.camera!r}", robot.camera) for robot in settings.robots]
+    walker = settings.gorino
+    if walker:
+        try:
+            url = urllib.parse.urlsplit(walker.console)
+            plain = url.scheme in ("http", "https") and url.hostname and url.port != 0 and not (
+                url.username or url.path.strip("/") or url.query or url.fragment)
+        except ValueError:
+            plain = False
+        if not plain:
+            raise SettingsError("[gorino] console must be the address of the Onboard Web Console, without a path, "
+                                "such as https://gorino.local:8443")
+        if walker.target not in GORINO_TARGETS:
+            raise SettingsError(f"[gorino] target must be one of {', '.join(GORINO_TARGETS)}")
+        if not (0 < walker.speed_m_s <= 1 and 0 < walker.turn_deg_s <= 90 and 0.2 <= walker.clearance_m <= 2):
+            raise SettingsError("[gorino] speed_m_s must be more than 0 and at most 1, turn_deg_s more than 0 and at "
+                                "most 90, and clearance_m 0.2 to 2")
+        carried.append((f"[gorino] camera = {walker.camera!r}", walker.camera))
+    for camera in settings.cameras:
+        if (camera.kind == "gorino") != bool(walker and walker.camera == camera.name):
+            raise SettingsError(f"camera {camera.name}: a camera of the kind gorino is the camera of [gorino], and "
+                                "[gorino] camera must name a camera of the kind gorino")
     for where, camera in carried:
         if camera not in names:
             raise SettingsError(f"{where} is not the name of a [[camera]]")
