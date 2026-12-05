@@ -44,9 +44,11 @@ class TrackerPeer:
         self.manual_until = 0.
         self.released = False
         self.aim = None
+        self.face_tracking_enabled = False
         self.busy = False
         self.allow_arm = True
         self.drop = False
+        self.drop_action = None
         self.closed = False
         self.number = 0
 
@@ -99,13 +101,15 @@ class TrackerPeer:
                 else:
                     self.aim, self.manual_until = (pan, tilt), now + .45
             elif op == helper.ACTION:
-                if self.busy or (self.aim is not None and action != 15):
+                if self.busy or (self.aim is not None and action not in (15, 17)):
                     result = 1
                 else:
                     self.actions.append(action)
                     self.aim, self.manual_until = None, 0.
+                    if action in (16, 17):
+                        self.face_tracking_enabled = action == 16
             reply = signed(b'POR1', request, self.challenge, result, mode=int(self.aim is not None))
-        if not self.drop:
+        if not self.drop and not (op == helper.ACTION and action == self.drop_action):
             self.incoming.append(reply)
         return len(packet)
 
@@ -121,7 +125,10 @@ class Harness:
         self.output = []
         self.held = False
         self.control = helper.Control(self.tracker, self.output.append, self.clock,
-                                      lambda: self.held, lambda: {'tracker_available': True, 'command_phase': 'idle'})
+                                      lambda: self.held, lambda: {
+                                          'tracker_available': True, 'command_phase': 'idle',
+                                          'face_tracking_enabled': self.peer.face_tracking_enabled,
+                                          'idle_pan_us': 1500, 'idle_tilt_us': 900})
         self.control.report()
         self.ident = 0
         self.send('heartbeat')
@@ -210,6 +217,7 @@ class ControlSafetyTest(unittest.TestCase):
                      (('nod', 9), ('shake', 10), ('scan', 11), ('resume', 15))]
         commands += [('prompt', {'action': action}, code) for action, code in
                      (('start', 12), ('finish', 13), ('cancel', 14))]
+        commands += [('face_tracking', {'enabled': enabled}, code) for enabled, code in ((True, 16), (False, 17))]
         for kind, arguments, code in commands:
             with self.subTest(kind=kind, arguments=arguments):
                 h = Harness()
@@ -237,6 +245,60 @@ class ControlSafetyTest(unittest.TestCase):
         h.send('heartbeat')
         h.control.tick()
         self.assertEqual(h.peer.operations().count(helper.ARM), 1)
+
+    def test_disable_preempts_aim_and_reports_actual_mode_without_claiming_parking(self):
+        h = Harness()
+        h.command('face_tracking', enabled=True)
+        h.command('gimbal', action='aim', pan=500, seconds=2)
+        before = len(h.peer.sent)
+        disabled = h.command('face_tracking', enabled=False)
+        self.assertEqual(h.result(disabled)['outcome'], 'accepted')
+        self.assertIn('not physical completion', h.result(disabled)['reason'])
+        self.assertIsNone(h.control.target)
+        self.assertIsNone(h.peer.aim)
+        self.assertEqual(h.peer.operations()[before:], [helper.ACTION])  # No transient return to enabled autonomy.
+        h.control.report()
+        state = h.output[-1]['state']
+        self.assertIs(state['face_tracking_enabled'], False)
+        self.assertEqual((state['idle_pan_us'], state['idle_tilt_us']), (1500, 900))
+        for action in ('release', 'resume'):
+            h.command('gimbal', action=action)
+        h.send('stop')
+        h.control.tick()
+        h.control.shutdown()
+        h.control.tick()
+        self.assertFalse(h.peer.face_tracking_enabled)
+        self.assertEqual(h.peer.actions.count(16), 1)
+
+    def test_tracking_requires_supported_fresh_status_and_never_bypasses_inhibit(self):
+        for enabled in (True, False):
+            for state, reason in (({'tracker_available': True}, 'upgrade'),
+                                  ({'tracker_available': False}, 'Fresh tracker status')):
+                with self.subTest(enabled=enabled, state=state):
+                    h = Harness()
+                    h.control.status = lambda: state
+                    ident = h.command('face_tracking', enabled=enabled)
+                    self.assertEqual(h.result(ident)['outcome'], 'refused')
+                    self.assertIn(reason, h.result(ident)['reason'])
+                    self.assertEqual(h.peer.sent, [])
+            h = Harness()
+            h.held = True
+            ident = h.command('face_tracking', enabled=enabled)
+            self.assertEqual(h.result(ident)['outcome'], 'refused')
+            self.assertEqual(h.peer.sent, [])
+
+    def test_unknown_tracking_outcome_is_not_retried_or_inferred_from_ack(self):
+        h = Harness()
+        h.command('face_tracking', enabled=True)
+        h.peer.drop_action = 17
+        ident = h.command('face_tracking', enabled=False)
+        h.advance(helper.EXCHANGE_S + .001)
+        self.assertEqual(h.result(ident)['outcome'], 'unknown')
+        h.peer.drop_action = None
+        h.send('heartbeat')
+        h.control.tick()
+        self.assertEqual(h.peer.actions.count(17), 1)
+        self.assertFalse(h.peer.face_tracking_enabled)
 
     def test_input_silence_releases_before_450ms_and_reconnect_does_not_rearm(self):
         h = Harness()
@@ -464,14 +526,23 @@ class ControlSafetyTest(unittest.TestCase):
             path = Path(directory) / 'status.json'
             path.write_text(json.dumps({'updated_at': 100, 'running': True, 'stick_manual': False,
                                         'pan_us': 1500, 'tilt_us': 1450, 'command_phase': 'dictating',
+                                        'face_tracking_enabled': True, 'idle_pan_us': 1500, 'idle_tilt_us': 900,
                                         'command_error': 'room transcript', 'transcript': 'private room',
                                         'key': KEY.hex(), 'expression': 'curious'}))
             state = helper.safe_status(path, now=100)
             self.assertEqual(state['command_phase'], 'dictating')
             self.assertEqual(state['pan_us'], 1500)
+            self.assertIs(state['face_tracking_enabled'], True)
+            self.assertIs(state['face_tracking_supported'], True)
+            self.assertEqual((state['idle_pan_us'], state['idle_tilt_us']), (1500, 900))
             self.assertNotIn('private', json.dumps(state))
             self.assertNotIn('transcript', json.dumps(state))
             self.assertNotIn(KEY.hex(), json.dumps(state))
+            path.write_text(json.dumps({'updated_at': 100, 'face_tracking_enabled': 0, 'idle_tilt_us': '900'}))
+            legacy = helper.safe_status(path, now=100)
+            self.assertIs(legacy['face_tracking_supported'], False)
+            self.assertNotIn('face_tracking_enabled', legacy)
+            self.assertNotIn('idle_tilt_us', legacy)
             self.assertEqual(helper.safe_status(path, now=103), {'tracker_available': False})
         h = Harness()
         for _ in range(5):
@@ -488,6 +559,8 @@ class ControlSafetyTest(unittest.TestCase):
                    ('gimbal', {'action': 'aim', 'seconds': 10**1000}),
                    ('prompt', {'action': 'submit', 'text': 'arbitrary root text'}),
                    ('emotion', {'mode': 'unknown'})]
+        invalid += [('face_tracking', {'enabled': value}) for value in (0, 1, 'true', 'false', None, [], {})]
+        invalid += [('face_tracking', {}), ('face_tracking', {'enabled': False, 'extra': 1})]
         for kind, arguments in invalid:
             with self.subTest(kind=kind, arguments=arguments):
                 h = Harness()
@@ -501,7 +574,8 @@ class StationContractTest(unittest.TestCase):
         self.robot = polybot.Polybot(SimpleNamespace(name='polybot', host='pi', camera='', host_key_alias='pi-control'))
         self.robot._pipe = 123
         self.robot._hear({'session': 'a' * 32, 'fresh': 'b' * 16,
-                          'state': {'tracker_available': True, 'command_phase': 'idle', 'transport_hold': False}})
+                          'state': {'tracker_available': True, 'command_phase': 'idle', 'transport_hold': False,
+                                    'face_tracking_enabled': False, 'idle_pan_us': 1500, 'idle_tilt_us': 900}})
         self.messages = collections.deque()
         self.written = threading.Event()
 
@@ -574,6 +648,50 @@ class StationContractTest(unittest.TestCase):
             self.robot._hear({'reply': self.messages[-1]['id'], 'outcome': 'accepted', 'tracker': {}})
             second.join(1)
         self.assertTrue(second_result[0]['accepted'])
+
+    def test_sdk_disable_preempts_waiter_but_ack_does_not_replace_reported_mode(self):
+        with patch.object(polybot.os, 'write', self.write):
+            self.robot._state['face_tracking_enabled'] = True
+            first, first_result = self.call_in_thread('gimbal', action='aim', seconds=2)
+            second, second_result = self.call_in_thread('face_tracking', enabled=False)
+            first.join(1)
+            self.assertIsInstance(first_result[0], OSError)
+            self.assertEqual(second_result, [])
+            self.assertEqual(self.messages[-1]['arguments'], {'enabled': False})
+            self.robot._hear({'reply': self.messages[-1]['id'], 'outcome': 'accepted', 'tracker': {'mode': 0}})
+            second.join(1)
+            self.assertTrue(second_result[0]['accepted'])
+            self.assertIn('not physical completion', second_result[0]['meaning'])
+            self.assertIs(self.robot.describe()['face_tracking_enabled'], True)
+            self.robot._hear({'session': 'a' * 32, 'fresh': 'c' * 16, 'state': {
+                'tracker_available': True, 'face_tracking_enabled': False,
+                'idle_pan_us': 1500, 'idle_tilt_us': 900, 'pan_us': 1600, 'tilt_us': 1000}})
+            shown = self.robot.describe()
+            self.assertTrue(shown['state_live'])
+            self.assertIs(shown['face_tracking_enabled'], False)
+            self.assertEqual((shown['pan_us'], shown['idle_pan_us'], shown['idle_tilt_us']), (1600, 1500, 900))
+            before = len(self.messages)
+            self.robot.halt()
+            self.robot._disconnected()
+            self.robot._pipe = 124
+            self.robot._hear({'session': 'd' * 32, 'fresh': 'e' * 16, 'state': {
+                'tracker_available': True, 'face_tracking_enabled': False}})
+            self.robot.tick()
+            self.assertEqual([m['do'] for m in list(self.messages)[before:]], ['stop'])
+
+    def test_sdk_refuses_unsupported_unavailable_inhibited_or_invalid_tracking_before_sending(self):
+        with patch.object(polybot.os, 'write', self.write):
+            for value in (0, 1, 'false', None):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    self.robot.command('face_tracking', enabled=value)
+            for enabled in (True, False):
+                for state, error in (({'tracker_available': True}, ValueError),
+                                     ({'tracker_available': False, 'face_tracking_enabled': False}, OSError),
+                                     ({'tracker_available': True, 'face_tracking_enabled': False, 'transport_hold': True}, ValueError)):
+                    self.robot._state = state
+                    with self.subTest(enabled=enabled, state=state), self.assertRaises(error):
+                        self.robot.command('face_tracking', enabled=enabled)
+        self.assertEqual(list(self.messages), [])
 
     def test_disconnect_wakes_pending_unknown_and_reconnect_sends_no_action(self):
         with patch.object(polybot.os, 'write', self.write):

@@ -106,6 +106,13 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
 - The **shoulder robot** names its camera in `station.toml` (`[shoulder] camera`). The position of that camera
   is the position of the robot. The station also reads the tracking state of the robot from its own dashboard,
   through an ssh tunnel (`station/shoulder.py`). The station sends no command to this robot.
+- **Polybot** (`[polybot]`) uses a fixed SSH helper to send authenticated commands to its existing actuator
+  owner. The maintained owner lives in `devices/polybot_tracker/`; installation deploys it on the Pi and keeps
+  its signing key there. Face tracking is an in-memory, default-false mode. Disabled mode skips vision and
+  autonomous performances, holds the calibrated boot home, and still serves explicit overrides. The MCP
+  `face_tracking` tool changes the mode through authenticated actions 16/17; release/resume does not enable it.
+  Fresh state carries the actual mode and calibrated home. Enable restores the prior behavioral loop, and every
+  process restart returns to disabled idle. No second motor or eye owner is created.
 - A **camera robot** (`[[robot]]` in `station.toml`) carries a camera and takes no command. The position of
   its camera is the position of the robot. The station has no other link to it, so its link is its camera: the
   link is ok while the locator answers for a picture of that camera at least every 5 s
@@ -124,11 +131,13 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
   STOP, the refusals and the event log work the same for both.
 
 `station/agent_tools.py` holds this state (the fleet). The dashboard reads it at `GET /api/state`. The agent
-reads the same state with the tool `get_state`, and commands with `wave`, `graph`, `goto`, `follow`, `wait` and `stop`.
+reads the same state with `get_state`, and commands with `wave`, `graph`, `goto`, `follow`, `emotion`, `gimbal`,
+`prompt`, `face_tracking`, `wait` and `stop`.
 The tool list stays the same when a person adds a simulated robot, because the agent can read it only once.
 
 STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
-refuses every command.
+refuses new activity but permits safe releases, prompt cancellation and face-tracking disable. For Polybot,
+STOP is not power-off: after an override it returns to its selected tracking mode.
 
 ## Voice commands
 
