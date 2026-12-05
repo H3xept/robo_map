@@ -7,7 +7,7 @@ Each event is a dict with `seq` (1, 2, ...), `t` (station clock, ms) and `kind`.
                                                              dashboard sent goto or follow (POST /api/command)
   refused   tool, reason, by                                 the station refused that tool call
   button    button ("stop" or "release")                     a person pressed a button of the dashboard
-  command   robot, command ("wave", "goto", "follow" or "stop"), detail, task   the station sent a command to a robot
+  command   robot, command ("wave", "graph", "goto", "follow" or "stop"), detail, task   the station sent a command to a robot
   task      robot, task, command, target, state, note        a task of a robot ended: done, stopped, replaced or failed
   wake      text                                             the station told the agent about a failed task
   sim       action ("add" or "remove"), robot, x, y          a person added or removed a simulated robot (sim.py)

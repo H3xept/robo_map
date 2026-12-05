@@ -1171,6 +1171,7 @@ function richText(text, parent) {
 function toolText(tool, a) {
   if (tool === 'get_state') return 'read the state';
   if (tool === 'wave') return `wave ${a.robot}${a.times ? `, ${a.times} time${a.times === 1 ? '' : 's'}` : ''}`;
+  if (tool === 'graph') return `graph on ${a.robot}: y = ${a.function}, x from ${a.x_min} to ${a.x_max}${a.y_min !== undefined ? `, y from ${a.y_min} to ${a.y_max}` : ''}`;
   if (tool === 'wait') return `wait for task ${(a.tasks || []).join(', ')}, ${a.seconds} s at most`;
   if (tool === 'stop') return `stop ${a.robot}`;
   if (tool === 'goto') return `goto ${a.robot} → ${a.place || `x ${a.x}, y ${a.y}`}`;
@@ -1230,7 +1231,7 @@ function onLogged(event) {
 
 // ---- the chat ----
 let chatOn = false, chatKnown = false, sending = false;
-const ASKS = ['Where is everyone?', 'Wave the arm', 'What can the robots do?'];
+const ASKS = ['Where is everyone?', 'Wave the arm', 'Graph x squared with the arm', 'What can the robots do?'];
 
 // The person message that waits for its answer, or null. It comes from the log, so every open page shows it.
 function waiting() {
