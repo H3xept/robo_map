@@ -74,6 +74,8 @@ of the wearer.
 1. In `station.toml`: add a `[[camera]]` with `kind = "push"` (for example `name = "maixcam-body"`), its
    `[camera.mount]` and `fps`, and an `[inbox]` section with a token (`openssl rand -hex 24`).
    For a camera on the chest that looks forward: `forward_m = 0.15`. The example file explains each key.
+   When a robot wears the camera, add `[[robot]]` with `name = "maixcam-body"`: the dashboard and the agent then
+   show the camera as that robot, not as a person.
 2. Connect the board with the USB cable and install the app. Give `--wifi` the network that the Mac uses:
 
    ```
