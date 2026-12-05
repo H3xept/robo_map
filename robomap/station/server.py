@@ -42,6 +42,7 @@ import hmac
 import json
 import math
 import queue
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -411,6 +412,12 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        """A client that drops its connection, such as a camera that closes a kept-alive socket, is not an error."""
+        if isinstance(sys.exception(), ConnectionError):
+            return
+        super().handle_error(request, client_address)
 
 
 def serve(tracker: Tracker, fleet: Fleet, chat: Chat, mode: str, port: int,
