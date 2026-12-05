@@ -54,7 +54,7 @@ For Polybot controls, add `[polybot]` to `station.toml` and install its restrict
 `python3 -m robomap.station.polybot_install --config station.toml`. See the [Polybot setup](docs/runbook.md#polybot-controllable-shoulderbot).
 
 For the Autonomous lamp, add `[lamp]` with `host = "lamp-340d.local"` and install only the optional
-client with `python3 -m pip install '.[lamp]'`. The label suffix is a device identity, not a password.
+client with `python3 -m pip install -e '.[lamp]'`. The label suffix is a device identity, not a password.
 See [lampOS setup and safety](docs/runbook.md#lampos-autonomous-lamp) before enabling SDK access.
 
 ## What it supports
@@ -68,7 +68,7 @@ See [lampOS setup and safety](docs/runbook.md#lampos-autonomous-lamp) before ena
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave, and draw the graph of a spoken function such as "x squared" in the air |
 | Autonomous lamp (current Rust lampOS) | Official developer kit, Foxglove JSON bridge on port 8765 | Agent state, skill-priority gestures, borrowed ring and exact speech; source/fixture verified only, no live hardware test |
 | Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); a spoken "stop" stops the robots at once |
-| Voice stick (M5Stack StickS3) | Hold the front button and speak; the stick sends the audio to the station over WiFi | Optional (`[voice]` and an `[inbox]` token); tested on the stick |
+| Voice / lamp-control stick (M5Stack StickS3) | Voice is the boot default; explicit volatile lamp mode clutches bounded IMU yaw/pitch through a separately paired body lease | Voice retains prior hardware test; new IMU is offline-fixture verified only, requires `[lamp] manual`, body pairing and inbox token |
 | Simulated robots | Press + Sim robot on the dashboard; the station moves them on the floor plan | Up to 6; each walks at random until the dashboard or the agent sends goto (a setpoint) or follow (a path) |
 
 ## Where things are

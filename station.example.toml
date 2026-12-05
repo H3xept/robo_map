@@ -71,6 +71,10 @@ fps = 2.0
 # [lamp]
 # name = "lamp"
 # host = "lamp-340d.local"             # ws://lamp-340d.local:8765, Foxglove JSON, no password on this WiFi
+# manual = false                      # explicit paired body lease for the StickS3, separate from bridge commands
+# pairing = ""                        # optional exact lamp ID in the dedicated private IMU keyring
+# For IMU: install '.[lamp,lamp-imu]', set [inbox] token, run python3 -m robomap.station.lamp_pair,
+# then set manual=true. Pairing prompts for the owner's eight-digit code and complete certificate pin.
 
 # The shoulder robot (Orange Pi with a camera that can yaw and pitch). The station reads its tracking state.
 # [shoulder]
