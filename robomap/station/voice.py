@@ -6,8 +6,9 @@ The dashboard records the speech and sends it to POST /api/speech (server.py). T
   2. When the whole text is a stop word ("stop", "halt" or "freeze"; "Stop, stop!" too), the station stops every robot itself. A
      sentence with a stop word, such as "sing Don't Stop Believing", is not a stop. A stop does not wait for the
      agent, and works when the agent is down.
-  3. The text goes to the agent as the message "Voice: <text>", through the wake hook of the OpenClaw Gateway. The
-     agent handles it as a chat message of the person (agent/AGENTS.md), and answers in the chat.
+  3. The text goes to the agent as the message "Voice: <text>", through the conversation of the station with the
+     agent (chat.py). The agent handles it as a chat message of the person (agent/AGENTS.md), and the dashboard
+     chat shows the message and the answer.
 """
 import re
 import shlex
@@ -22,7 +23,7 @@ from robomap.station.ssh import finish, show_lines
 # The whole text is stop words with punctuation only: "Stop!" and "Stop, stop!" stop, "Halt the arm." does not. The
 # same words as the stop rule of agent/AGENTS.md.
 STOP_WORD = re.compile(r"\W*(?:(?:stop|halt|freeze)\W*)+", re.IGNORECASE)
-NO_TOKEN = ("The station has no CLAW_HOOK_TOKEN, so it cannot give the text to the agent. "
+NO_TOKEN = ("The station has no OPENCLAW_GATEWAY_TOKEN, so it cannot give the text to the agent. "
             "Start the station with agent/start.sh.")
 
 
@@ -106,7 +107,7 @@ class Voice:
     def __init__(self, transcriber, fleet, tell):
         self.transcriber = transcriber      # transcribe(audio) -> text
         self.fleet = fleet
-        self.tell = tell                    # tell(text) gives the agent one message; raises OSError. None: no Gateway
+        self.tell = tell                    # tell(text) gives the agent one message later. None: no Gateway
 
     def command(self, audio: bytes) -> dict:
         """What the station heard and did. With "error", the agent did not get the text. Raises SpeechError."""
@@ -117,15 +118,9 @@ class Voice:
         stopped = bool(STOP_WORD.fullmatch(text))
         if stopped:
             self.fleet.stop("all")
-        heard, message, failure = {"text": text, "stopped": stopped}, f"Voice: {text}", NO_TOKEN
-        if self.tell is not None:
-            try:
-                self.tell(message)
-                failure = None
-            except OSError as error:
-                failure = f"the OpenClaw Gateway did not take the text: {error}"
-        if failure:
-            self.fleet.journal.add("wake", text=message, error=failure)
-            return {**heard, "sent": False, "error": failure}
-        self.fleet.journal.add("wake", text=message)
+        heard, message = {"text": text, "stopped": stopped}, f"Voice: {text}"
+        if self.tell is None:
+            self.fleet.journal.add("wake", text=message, error=NO_TOKEN)
+            return {**heard, "sent": False, "error": NO_TOKEN}
+        self.tell(message)
         return {**heard, "sent": True}

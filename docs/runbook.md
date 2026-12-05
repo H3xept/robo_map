@@ -52,9 +52,9 @@ The dashboard has two views. `/` is the map from above. `/venue3d` is the 3D vie
 The panel of the map view has three tabs:
 
 - **Fleet**: the people, the robots and the cameras.
-- **Chat**: a chat with the OpenClaw agent. Under each message, the chat lists the tool calls of the agent. The chat
-  works only when `agent/start.sh` started the station. The OpenClaw Control UI at http://127.0.0.1:18789/ is a
-  second way to chat; the dashboard chat keeps its own conversation.
+- **Chat**: a chat with the OpenClaw agent. Under each message, the chat lists the tool calls of the agent. Voice
+  commands and their answers show here too. The chat works only when `agent/start.sh` started the station. The
+  OpenClaw Control UI at http://127.0.0.1:18789/ is a second way to chat, in a conversation of its own.
 - **Log**: the events of this run, newest first. The log shows the messages to the agent, its tool calls, STOP and
   Release, the commands to the robots and the ends of the tasks. The timeline above the list has one lane per
   sender and one per robot. The log restarts with the station.
@@ -552,7 +552,7 @@ A person holds **Hold to talk** on the dashboard (or the T key), speaks, and let
 speech into text with Parakeet on the Mac, and gives the text to the agent. The agent answers in the chat.
 
 1. Add `[voice]` to `station.toml` (see `station.example.toml`). The defaults run Parakeet with `uv`.
-2. Start with `agent/start.sh`. It gives the station the hook token (`CLAW_HOOK_TOKEN`) for the Gateway.
+2. Start with `agent/start.sh`. It gives the station the Gateway token (`OPENCLAW_GATEWAY_TOKEN`).
 3. Wait for the station log line `voice commands: ready`. The first start downloads the model (2.4 GB). Later
    starts take about 5 s.
 4. Press Talk once. The browser asks for the microphone. Allow it.
@@ -764,7 +764,7 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | Inbox answers 401 | Missing or wrong token | Use the token of `[inbox]` in `station.toml`. |
 | The agent says that it has no tools | The Gateway has the old tools address | Start with `agent/start.sh`: it sets the address at each start. |
 | No Talk button on the dashboard | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
-| "The agent did not get it: The station has no CLAW_HOOK_TOKEN" | The station did not start through `agent/start.sh` | Start with `agent/start.sh`. A stop word still stops the robots without the agent. |
+| "The agent did not get it: The station has no OPENCLAW_GATEWAY_TOKEN" | The station did not start through `agent/start.sh` | Start with `agent/start.sh`. A stop word still stops the robots without the agent. |
 | The stick shows "No station" | The stick cannot reach the inbox: another address of the Mac, the station is not running, or the macOS firewall blocks Python | Run `stick_setup.py --ssid ...` again. Check that the station logs `inbox for the voice devices`. |
 | The stick shows "Wrong token" | The token on the stick is not the `[inbox]` token | Run `stick_setup.py --ssid ...` again. |
 | The stick shows "Voice off" | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
