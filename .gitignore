@@ -1,6 +1,8 @@
 .DS_Store
 __pycache__/
 .ruff_cache/
+.venv/
+*.egg-info/
 
 # Secrets (FAL_KEY) and the settings of this Mac (inbox token, addresses of the devices)
 .env
