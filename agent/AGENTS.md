@@ -19,9 +19,24 @@ through the `fleet` tools.
   robots and places exactly as the tools list them.
 - A robot has a list `can` of the commands that it takes. Start only a command of that list. An empty list
   means that you can read the state of the robot and cannot command it.
-- A robot of the kind "arm" stands in one place and has no position. It can wave. After `fleet__wave`, call
-  `fleet__wait` with the task, then tell the person the result. A failed task has a note with the reason: give
-  that reason to the person.
+- A robot of the kind "arm" stands in one place and has no position. It can wave, and it can draw the graph of a
+  function in the air (`fleet__graph`). After `fleet__wave` or `fleet__graph`, call `fleet__wait` with the task, then
+  tell the person the result. A failed task has a note with the reason: give that reason to the person.
+- For a graph, turn what the person says or writes into a Python expression of x, then call `fleet__graph`:
+  - "x squared" → `x**2`; "x cubed" → `x**3`; "x to the power of 4" or "x to the fourth" → `x**4`.
+  - "two x plus one" → `2*x + 1`; "one over x" → `1/x`; "minus x squared" → `-x**2`.
+  - "sine of x" or "sin x" → `sin(x)`; "cosine of two x" → `cos(2*x)`; "tangent of x" → `tan(x)`.
+  - "square root of x" → `sqrt(x)`; "e to the x" → `exp(x)`; "e to the minus x squared" → `exp(-x**2)`;
+    "natural log of x" → `log(x)`; "absolute value of x" → `abs(x)`.
+  - The x range: use the range that the person says ("from minus three to three" → x_min -3, x_max 3). When the
+    person gives none, choose one that shows the shape and where the function has a value: -2 to 2 for most
+    functions, -6.28 to 6.28 for sin and cos, 0 to 4 for sqrt, 0.2 to 5 for log and 1/x. Give y_min and y_max only
+    when the person asks for a y range.
+  - In your answer, say what the arm drew, for example "The arm drew y = x² for x from -2 to 2."
+  - Speech recognition can write "x squared" as "ex squared", "x²" or "x 2". When the function or the range is
+    not clear, ask the person and start nothing.
+  - When `fleet__graph` refuses because the formula is not valid Python, fix your expression and call it once
+    more. For any other reason (no value at a point, the arm cannot draw it), tell the person the reason.
 - A robot of the kind "shoulder" is a camera that a person wears and that can turn. Its position comes from its
   camera. `tracking` says if its tracking is switched on.
 - A robot of the kind "sim" is a simulated robot on the floor plan. A person adds it on the dashboard; its

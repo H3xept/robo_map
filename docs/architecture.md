@@ -106,8 +106,9 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
   link is ok while the locator answers for a picture of that camera at least every 5 s
   (`station/camera_robot.py`).
 - The **robot arm** stands in one place and has no position. The station runs `devices/arm_sidecar.py` on the
-  arm computer over ssh. The sidecar holds the safety rules of the motors and ends a wave when the station is
-  silent for 2 s.
+  arm computer over ssh. The arm waves, and it draws the graph of a function in the air: `station/graph.py` turns
+  the formula into joint angles with the vendor model of the arm. The sidecar holds the safety rules of the motors
+  (angle, speed and acceleration limits, a minimum height) and ends a motion when the station is silent for 2 s.
 - A **simulated robot** exists only in the station (`station/sim.py`). A person adds it on the dashboard
   (`POST /api/sim/add`). It walks on random paths when it has no task, and it takes `goto` (one setpoint) and
   `follow` (points in order). The station plans its way on a grid of the floor plan: cells of 0.15 m, free when
@@ -118,7 +119,7 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
   STOP, the refusals and the event log work the same for both.
 
 `station/agent_tools.py` holds this state (the fleet). The dashboard reads it at `GET /api/state`. The agent
-reads the same state with the tool `get_state`, and commands with `wave`, `goto`, `follow`, `wait` and `stop`.
+reads the same state with the tool `get_state`, and commands with `wave`, `graph`, `goto`, `follow`, `wait` and `stop`.
 The tool list stays the same when a person adds a simulated robot, because the agent can read it only once.
 
 STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
@@ -136,6 +137,11 @@ service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then a
 2. The station gives the text to the agent as `Voice: <text>`, through the wake hook of the Gateway
    (`/hooks/wake`). The agent reads it in its main session, the session of the web chat, as a chat message of
    the person. The agent answers in the chat.
+
+A spoken function takes the same way. A person says "draw x squared from minus two to two". The agent turns the
+words into the Python expression `x**2` and the range -2 to 2 (the rules are in `agent/AGENTS.md`), then calls
+`graph`. The station checks the expression with its own parser (`station/graph.py`), so the agent cannot run
+code on the station. The station also accepts `^`, `²` and `³`, because speech recognition can write them.
 
 The speech service is a child process because Parakeet needs MLX and ffmpeg, and the station uses the standard
 library only. It talks in the frames of `wire.py`, like a locate service. It loads the model once, at the start
