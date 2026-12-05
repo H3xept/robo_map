@@ -584,6 +584,16 @@ over WiFi to the inbox of the station, and the station handles it like Talk on t
 the text that the station heard: green "Sent" when the agent got it, orange "STOPPED" for a stop word, and red
 with the reason for an error. The side button (B) clears the last answer. The answer of the agent is in the chat.
 
+After "Sent", the screen shows the outcome of the command: each station tool that the agent called for it, and
+whether the station took it. Green "Accepted" means that the station or the robot took every command; green
+"Done" means that every task (a wave, a graph, a goto, a follow or a walk) ended well. Red "Refused" and "Failed"
+give the reason, and orange "Stopped" means that STOP or a new task ended a task. Grey "No command" means that the
+agent called no robot tool within 30 s, for example because it answered a question or asked one in the chat. The
+station counts a tool call for the newest voice command while the agent works on it: up to 30 s after the text, and
+15 s after its last tool call. A message of the dashboard chat ends this at once (`station/feedback.py`). The stick
+asks for the outcome in its posts to `POST /api/stick`, so it shows a change within about 1 s; it needs its IMU
+for these posts.
+
 The stick joins 2.4 GHz WiFi only. The stick and the Mac must be on the same network, and the stick must reach
 port 8781 of the Mac.
 

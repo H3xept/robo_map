@@ -15,7 +15,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 
-from robomap.station import gorino, lamp_imu, sim, stick_imu
+from robomap.station import feedback, gorino, lamp_imu, sim, stick_imu
 from robomap.station.arm import MAX_WAVES, Arm
 from robomap.station.graph import FUNCTIONS
 from robomap.station.journal import Journal
@@ -32,6 +32,7 @@ EMOTIONS = ("curious", "delighted", "surprised", "love", "sleepy", "angry", "sad
 GIMBAL_ACTIONS = ("aim", "release", "resume", "nod", "shake", "scan")
 GESTURES = ("nod", "shake", "scan")
 PROMPT_ACTIONS = ("start", "finish", "cancel")
+TASK_TOOLS = ("wave", "graph", "goto", "follow", "walk")   # the tools that start a task and return its number
 IMU_ON = ("IMU mode steers the gimbal of {robot}: the voice stick aims it. Turn IMU mode off first (imu_mode with "
           "enabled false, gimbal release or resume, or STOP).")
 IMU_ON_LAMP = ("IMU mode holds the body of {robot}: the voice stick aims its head. Turn IMU mode off first (imu_mode "
@@ -87,6 +88,7 @@ class Fleet:
         self.floors: dict[float, sim.Floor] = {}  # the free floor for each distance that a robot keeps from the walls
         self.rng = random.Random()
         self.stick = stick_imu.StickImu(monotonic)    # IMU mode: the voice stick steers one robot (Polybot or lamp)
+        self.feedback = feedback.Feedback(monotonic)  # the outcome of the newest voice command, for the voice stick
         self.lines: dict[str, list] = {}          # robot name -> the expression calls that wait, the first first
         self.playing: dict[str, list] = {}        # robot name -> [name, start time, seen in the state] of its expression
 
@@ -269,11 +271,18 @@ class Fleet:
     def call(self, name: str, arguments: dict, by: str = "agent"):
         """One tool call. `by` is the sender: the agent, or the dashboard."""
         self.journal.add("tool", tool=name, arguments=arguments, by=by)
+        heard = self.feedback.begin(name, arguments) if by == "agent" else None
         try:
-            return self.dispatch(name, arguments)
+            answer = self.dispatch(name, arguments)
         except Refused as refusal:
             self.journal.add("refused", tool=name, reason=str(refusal), by=by)
+            self.feedback.end(heard, refusal=str(refusal))
             raise
+        except Exception:
+            self.feedback.end(heard, refusal="the station failed on this call")
+            raise
+        self.feedback.end(heard, self.tasks[answer["task"]] if name in TASK_TOOLS else None)
+        return answer
 
     def dispatch(self, name: str, arguments: dict):
         if not isinstance(arguments, dict):
@@ -663,11 +672,12 @@ class Fleet:
     # ---- IMU mode: the voice stick steers the gimbal of a Polybot or the head of the lamp (stick_imu.py) --------
 
     def stick_reading(self, message: dict) -> dict:
-        """Take one reading of the voice stick (POST /api/stick). Returns the answer for the stick. ValueError
-        names a wrong message."""
+        """Take one reading of the voice stick (POST /api/stick). Returns the answer for the stick, with the outcome
+        of the voice command that the stick asks for (feedback.py). ValueError names a wrong message."""
         yaw, pitch, zero = stick_imu.reading_of(message)
+        outcome = self.feedback.report(message.get("command", 0))
         with self.changed:
-            return self.stick.read(yaw, pitch, zero)
+            return {**self.stick.read(yaw, pitch, zero), **outcome}
 
     def imu_tick(self) -> None:
         """Send one aim from the newest stick reading, when IMU mode is on and an aim is due."""
@@ -834,6 +844,7 @@ class Fleet:
                 self.halt(robot, "")              # STOP reaches the robot also when the station knows no running task
             return
         task.state, task.note = state, note
+        self.feedback.task_ended(task.id, state, note)
         if state in ("stopped", "replaced"):
             self.halt(robot, f"task {task.id}")
         else:
