@@ -118,6 +118,9 @@ def motion_of(headers, now: int) -> list[tuple[int, float, float]]:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # The header and the body of an answer are two writes. With Nagle, the body waits for the ACK of the header,
+    # and a device that delays its ACK (the voice stick) gets each answer up to 200 ms late.
+    disable_nagle_algorithm = True
     tracker: Tracker
     fleet: Fleet
     chat: Chat
