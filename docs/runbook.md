@@ -132,6 +132,72 @@ position and returns it. Three headers are optional:
 
 The inbox answers 400 for a wrong value of any of these headers.
 
+## Polybot (controllable shoulderbot)
+
+Use `[polybot]` for the existing Orange Pi/DualEye robot when you want commands, rather than the read-only
+`[shoulder]` integration below. Do not register the same physical robot twice.
+
+```toml
+[polybot]
+name = "polybot"
+host = "orangepi@192.168.117.167"
+host_key_alias = "10.72.138.143"  # its existing trusted host key, if known under the Datasurf address
+# camera = "shoulder-camera"    # optional localization camera; omit for controls only
+```
+
+The Mac and Pi must be reachable on the same network, currently MUSZ_Welcome. SSH uses your existing key and
+strict host-key checking; no Pi password or signing key belongs in `station.toml` or this repository.
+
+Install the control helper once, and again after updating its source:
+
+```sh
+python3 -m robomap.station.polybot_install --config station.toml
+python3 -m robomap.station
+```
+
+The installer asks for the Pi account's sudo password. It installs a root-owned helper and a sudo rule permitting
+only `/usr/bin/python3 -I /usr/local/libexec/robomap-polybot-control.py`, not an unrestricted shell. The pairing
+key stays on the Pi. Installation does not restart the camera/tracker, move motors, record speech, or modify the S3.
+The helper talks only to the existing tracker owner; it never writes PWM or opens the eye serial device.
+
+The robot appears in Fleet even without a localization camera; its position remains unknown until a real camera
+supplies one. The dashboard and agent use the same three tools:
+
+| Tool | Controls |
+|---|---|
+| `emotion` | `curious`, `delighted`, `surprised`, `love`, `sleepy`, `angry`, `sad`, `excited` |
+| `gimbal` | `aim` with normalized integer pan/tilt -1000..1000 and a finite 0.1..10-second hold; `release`, `resume`, `nod`, `shake`, `scan` |
+| `prompt` | `start`, `finish`, `cancel` for the existing onboard-microphone dictation override |
+
+For example, the agent calls `emotion` with `{"robot":"polybot","mode":"curious"}`. A gimbal aim is bounded:
+`{"robot":"polybot","action":"aim","pan":200,"tilt":0,"seconds":0.25}`. The dashboard's held controls refresh
+short holds and release when you let go, leave the page, or lose focus. Existing calibrated limits, centering,
+slew and the tracker's 450-ms lease remain authoritative. A busy handheld or another owner is a refusal, not
+permission to steal control. After a lost or uncertain reply, inspect state instead of blindly repeating an action.
+
+Prompt Start deliberately activates the Pi microphone's existing dictation workflow; Finish submits its captured
+text to the existing onboard agent, and Cancel drops an unsubmitted prompt. Acceptance is not completion of the
+agent's work. Opening the dashboard does not start recording.
+
+**STOP is not motor power-off for Polybot.** It ends station overrides and blocks new station commands until
+Release STOP. Releasing an override returns control to the existing onboard autonomy, which may continue face
+tracking. Use the robot's physical/operator safety controls for an emergency. The transport-inhibit marker
+`/etc/cerberus-motors-disabled` is never bypassed or cleared by this integration.
+
+### Verify without moving or recording
+
+```sh
+python3 -m unittest tests.test_polybot_settings tests.test_polybot_control tests.test_polybot_station tests.test_station tests.test_voice -v
+curl --fail http://127.0.0.1:8780/api/state
+```
+
+The configured robot should report `link: "ok"` and `state_live: true`; without a localization camera its
+`pose` remains null. MCP `tools/list` exposes `emotion`, `gimbal` and `prompt`. Opening, refreshing or leaving an
+untouched control panel must send no `/api/command` requests. A supervised `gimbal` request with
+`action: "release"` checks real tracker acknowledgment without sending ARM/AIM or starting dictation.
+Physical aiming, emotions and microphone capture require separate operator-supervised acceptance; software
+tests do not establish actuator movement or completion. No service restart is needed to verify the bridge.
+
 ## The shoulder robot (Orange Pi)
 
 The shoulder robot is a camera on a gimbal (yaw and pitch) that a person wears. Its program on the Orange Pi
