@@ -12,6 +12,7 @@ flowchart LR
     wifi["MaixCAM2 on the body, WiFi<br/>maixcam_snapshot.py"]
     pi["Shoulder robot<br/>Orange Pi, camera on a gimbal"]
     arm["Robot arm<br/>arm_sidecar.py"]
+    gorino["Gorino M3<br/>Onboard Web Console"]
     stick["Voice stick<br/>StickS3, stick_voice"]
   end
   subgraph Mac["Mac: the station (python3 -m robomap.station)"]
@@ -36,6 +37,8 @@ flowchart LR
   tracker --> fleet --> http
   pi -. "tracking state, ssh tunnel" .-> fleet
   fleet <-- "commands / reports, ssh" --> arm
+  gorino -- "pictures, HTTPS" --> tracker
+  fleet <-- "walk run, speed, heartbeat, HTTPS" --> gorino
   http --> browser["Dashboard<br/>2D map and 3D view"]
   http <-- "MCP tools" --> agent["OpenClaw agent<br/>Docker"]
   browser -- "speech" --> http
@@ -124,6 +127,20 @@ and its process id file (`~/venue-loc/live/<name>.pid`) carry that name.
   its camera is the position of the robot. The station has no other link to it, so its link is its camera: the
   link is ok while the locator answers for a picture of that camera at least every 5 s
   (`station/camera_robot.py`).
+- **Gorino** (`[gorino]`) walks on two legs and has a camera in its head. The station is a client of the Onboard
+  Web Console of the robot (`station/onboard.py`): it sends the same requests as the page of the Console. The
+  Console gives the pictures of the camera, so the position of the robot comes from a locate service, as for
+  every camera. The robot walks only inside a **walk run** of the Console (`station/gorino.py`). A person starts
+  the walk run on the dashboard (`POST /api/gorino/run`): the robot stands and keeps its balance. Inside the walk
+  run, one control thread sends the heartbeat and the speed (forward, and a turn rate) 10 times per second at
+  most. `walk` sets one speed for some seconds. For `goto` and `follow`, the station plans the way as for a
+  simulated robot, 0.5 m from the walls, and steers with the position of the camera: it turns the robot on the
+  spot until the robot faces the next point, then it walks forward. Without a task, or without a position
+  younger than 2.5 s, the speed is zero. The end of a walk run switches the motors of the robot off, so only
+  three things end it: a person presses End walk run, the station stops, or the station lost the control of the
+  run (the Console restarted, or the Console closed the session). The Console also ends the run when the
+  heartbeat stops. A request without an answer has an unknown result, so the station never sends it again: it
+  ends the run that it named.
 - The **robot arm** stands in one place and has no position. The station runs `devices/arm_sidecar.py` on the
   arm computer over ssh. The arm waves, and it draws the graph of a function in the air: `station/graph.py` turns
   the formula into joint angles with the vendor model of the arm. The sidecar holds the safety rules of the motors
@@ -138,13 +155,14 @@ and its process id file (`~/venue-loc/live/<name>.pid`) carry that name.
   STOP, the refusals and the event log work the same for both.
 
 `station/agent_tools.py` holds this state (the fleet). The dashboard reads it at `GET /api/state`. The agent
-reads the same state with `get_state`, and commands with `wave`, `graph`, `goto`, `follow`, `emotion`, `gimbal`,
-`prompt`, `face_tracking`, `imu_mode`, `wait` and `stop`.
+reads the same state with `get_state`, and commands with `wave`, `graph`, `goto`, `follow`, `walk`, `emotion`,
+`gimbal`, `prompt`, `face_tracking`, `imu_mode`, `wait` and `stop`.
 The tool list stays the same when a person adds a simulated robot, because the agent can read it only once.
 
 STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
 refuses new activity but permits safe releases, prompt cancellation and face-tracking disable. For Polybot,
-STOP is not power-off: after an override it returns to its selected tracking mode.
+STOP is not power-off: after an override it returns to its selected tracking mode. For Gorino, STOP is not
+power-off either: the robot stands in its walk run and keeps its balance.
 
 ## Voice commands
 
@@ -221,6 +239,8 @@ feed at the time of its answer. The sample session in git has no pictures, so it
   for IMU mode). Speech commands the robots and the stick aims the Polybot head, so the token must stay secret.
 - The locate services open no network port. They talk over the ssh session and end with it.
 - The agent container reaches the station tools at `host.docker.internal:8780/mcp`.
+- The station opens connections to one device of the network by itself: the Onboard Web Console of `[gorino]`.
+  It follows no redirect, uses no proxy, and checks the certificate of an `https` Console.
 
 ## Sessions and playback
 
@@ -237,6 +257,7 @@ robomap/
   station/           the station (Mac): __main__, settings, tracker, locator, cameras, recording,
                      acceptance, agent_tools, journal (the event log), chat (to the agent), arm, motion (records
                      the wave), motions/ (the recorded wave), shoulder, sim (the simulated robots), camera_robot,
+                     gorino (the robot on two legs), onboard (the client of its Console),
                      voice, server, ssh, board (installs the snapshot app), web/ (the two dashboard pages)
   voice/             the speech service (Mac): transcriber.py (Parakeet)
   locator/           the locate service (Halo): service.py, localize.py, mount.py

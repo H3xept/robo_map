@@ -241,10 +241,10 @@ details li + li{margin-top:4px}
   <button class=talk id=talk type=button hidden aria-keyshortcuts=T title="Hold, speak, let go: the agent gets what you say (or hold the T key)">Hold to talk</button>
   <div class=estop>
     <button class=release id=release type=button hidden>Release STOP</button>
-    <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop station control (Esc). Polybot returns to its selected mode: forward idle by default, not emergency motor-off."><span class=dome>STOP</span><span class=key>Esc</span></button>
+    <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop station control (Esc). Polybot returns to its selected mode: forward idle by default, not emergency motor-off. Gorino stands with its motors on."><span class=dome>STOP</span><span class=key>Esc</span></button>
   </div>
 </header>
-<div class=hazard id=hazard role=status hidden><span>STOP is pressed. New station control is blocked until Release STOP. Polybot returns to its selected mode: forward idle by default, not emergency motor-off.</span></div>
+<div class=hazard id=hazard role=status hidden><span>STOP is pressed. New station control is blocked until Release STOP. Polybot returns to its selected mode: forward idle by default, not emergency motor-off. Gorino stands with its motors on.</span></div>
 
 <main class=app>
   <section class=floor id=floor aria-label="Floor plan">
@@ -842,7 +842,7 @@ function showRobots(robots) {
   if (!robots.length) {
     endAllAims();
     polybotCards.clear();
-    $('robots').replaceChildren(element('p', 'empty', 'This station has no robots. Press + Sim robot for a simulated one, or add an [arm], [shoulder], [polybot] or [[robot]] section to station.toml to connect a real one.'));
+    $('robots').replaceChildren(element('p', 'empty', 'This station has no robots. Press + Sim robot for a simulated one, or add an [arm], [shoulder], [polybot], [gorino] or [[robot]] section to station.toml to connect a real one.'));
     return;
   }
   const cards = robots.map(robot => {
@@ -873,6 +873,11 @@ function showRobots(robots) {
       row('tracking', t ? `${t.enabled ? 'on' : 'off'}${t.error ? `, error: ${t.error}` : ''}` : 'unknown');
     }
     if (robot.kind === 'sim') row('motion', simMotion(robot));
+    if (robot.kind === 'gorino') {
+      row('walk run', RUN_TEXT[robot.run] || robot.run);
+      row('speed', robot.speed ? `${robot.speed.forward_m_s} m/s forward, turn ${robot.speed.turn_deg_s}°/s` : 'none');
+      row('console', robot.console ? `${robot.console}${robot.target === 'simulation' ? ' (no real robot)' : ''}` : 'no answer yet');
+    }
     if (robot.kind === 'sim' && robot.pose) {
       row('position', `${nearText(robot.nearest_place)}; x ${robot.pose.x.toFixed(1)}, y ${robot.pose.y.toFixed(1)}`);
     } else if (robot.camera) {
@@ -882,7 +887,7 @@ function showRobots(robots) {
     can.className = 'chips';
     if (robot.can && robot.can.length) for (const name of robot.can) element('span', 'chip', name, can);
     else can.textContent = 'none: the station only reads it';
-    if (robot.kind === 'sim') card.append(simButtons(robot.robot));
+    if (robot.kind === 'sim' || robot.kind === 'gorino') card.append(moverButtons(robot));
     return card;
   });
   // Keep real control nodes attached across polling: replacing a held button loses pointer capture.
@@ -897,7 +902,7 @@ function showRobots(robots) {
     endAim(entry);
     polybotCards.delete(name);
   }
-  for (const name of simActs.keys()) if (!robots.some(r => r.robot === name)) simActs.delete(name);
+  for (const name of moverActs.keys()) if (!robots.some(r => r.robot === name)) moverActs.delete(name);
 }
 
 function showCameras(list) {
@@ -970,8 +975,8 @@ function onState(state) {
   alertSet('cameras', lost.length ? `${lost.map(c => c.name).join(', ')}: ${lost[0].message || 'the camera is lost'}` : '', 'warn');
   if (state.robots) robotNames = state.robots.map(r => r.robot);
   if (state.robots) {
-    simRobots = state.robots.filter(r => r.kind === 'sim');
-    if (pick.robot && !simRobots.some(r => r.robot === pick.robot)) endPick();
+    movers = state.robots.filter(r => r.kind === 'sim' || r.kind === 'gorino');
+    if (pick.robot && !movers.some(r => r.robot === pick.robot && canPick(r))) endPick();
     drawRoutes();
   }
   if (typeof state.chat === 'boolean' && (state.chat !== chatOn || !chatKnown)) { chatOn = state.chat; chatKnown = true; drawChat(false); }
@@ -1204,11 +1209,16 @@ function polybotCard(robot) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Simulated robots (station/sim.py): add and remove them, and send them goto and follow with clicks on the map.
+// Robots that go to a point of the floor plan: simulated robots (station/sim.py) and robots that walk on two legs
+// (station/gorino.py). Add and remove simulated robots, start and end a walk run, and send goto and follow with
+// clicks on the map.
 const MAX_POINTS = 20;                                // points of one path (sim.MAX_POINTS)
-let simRobots = [], stopPressed = false;
+const RUN_TEXT = {off: 'not started: the robot does not walk', starting: 'starts', standing: 'stands, ready for a task',
+                  walking: 'walks', ending: 'ends: the motors switch off'};
+let movers = [], stopPressed = false;
+const canPick = robot => robot.kind === 'sim' || robot.run === 'standing' || robot.run === 'walking';
 const pick = {robot: null, mode: '', points: []};   // mode: goto (one click) or path (clicks in order, then Send path)
-const simActs = new Map();                            // robot -> its buttons, kept across redraws so that no click gets lost
+const moverActs = new Map();                            // robot -> its buttons, kept across redraws so that no click gets lost
 
 function simMotion(robot) {
   if (robot.motion === 'task') return 'on its task';
@@ -1231,8 +1241,9 @@ async function simPost(path, body, verb) {
   }
 }
 
-function simButtons(name) {
-  let acts = simActs.get(name);
+function moverButtons(robot) {
+  const name = robot.robot;
+  let acts = moverActs.get(name);
   if (!acts) {
     acts = element('div', 'acts');
     const button = (label, title, onclick) => {
@@ -1242,16 +1253,38 @@ function simButtons(name) {
       node.onclick = onclick;
       return node;
     };
+    if (robot.kind === 'gorino') {
+      acts.start = button('Start walk run', `${name} starts to balance and stands. It must stand on the floor, with free floor around it.`, () => {
+        if (confirm(`Start the walk run of ${name}?\n\nThe robot starts to balance on its legs. It must stand on the floor, with free floor around it and a person near it.`)) {
+          simPost('/api/gorino/run', {robot: name, action: 'start'}, `The start of the walk run of ${name}`);
+        }
+      });
+    }
     acts.goto = button('Go to', `Then click the floor: ${name} goes there`, () => startPick(name, 'goto'));
     acts.path = button('Draw path', `Then click points on the floor in order: ${name} follows them`, () => startPick(name, 'path'));
-    button('Remove', `Remove ${name} from the station`, () => {
-      if (pick.robot === name) endPick();
-      simPost('/api/sim/remove', {robot: name}, `Removing ${name}`);
-    }).classList.add('danger');
-    simActs.set(name, acts);
+    if (robot.kind === 'gorino') {
+      acts.end = button('End walk run', `${name} switches its motors off. Hold the robot, or put it on its stand, before you press this.`, () => {
+        if (confirm(`End the walk run of ${name}?\n\nThe robot switches its motors off and does not balance. Hold the robot, or put it on its stand, first.\n\nTo make the robot stand still, use STOP.`)) {
+          if (pick.robot === name) endPick();
+          simPost('/api/gorino/run', {robot: name, action: 'end'}, `The end of the walk run of ${name}`);
+        }
+      });
+      acts.end.classList.add('danger');
+    } else {
+      button('Remove', `Remove ${name} from the station`, () => {
+        if (pick.robot === name) endPick();
+        simPost('/api/sim/remove', {robot: name}, `Removing ${name}`);
+      }).classList.add('danger');
+    }
+    moverActs.set(name, acts);
   }
   acts.goto.setAttribute('aria-pressed', String(pick.robot === name && pick.mode === 'goto'));
   acts.path.setAttribute('aria-pressed', String(pick.robot === name && pick.mode === 'path'));
+  if (robot.kind === 'gorino') {
+    acts.start.disabled = robot.run !== 'off' || robot.link !== 'ok' || stopPressed;
+    acts.end.disabled = robot.run === 'off' || robot.run === 'ending';
+    acts.goto.disabled = acts.path.disabled = !canPick(robot);
+  }
   return acts;
 }
 
@@ -1281,7 +1314,7 @@ function showPick() {
   }
   $('pick-send').hidden = $('pick-undo').hidden = pick.mode !== 'path';
   $('pick-send').disabled = $('pick-undo').disabled = !n;
-  for (const name of simActs.keys()) simButtons(name);           // the pressed state of the buttons
+  for (const robot of movers) if (moverActs.has(robot.robot)) moverButtons(robot);     // the pressed state of the buttons
   drawPick();
 }
 
@@ -1308,11 +1341,11 @@ $('over').addEventListener('click', async event => {
 
 const pointsText = points => points.map(([x, y]) => `${px(x).toFixed(1)},${py(y).toFixed(1)}`).join(' ');
 
-// The way of each simulated robot to the end of its task: a dashed line from the robot, a ring at the end.
+// The way of each robot to the end of its goto or follow: a dashed line from the robot, a ring at the end.
 function drawRoutes() {
   if (!view) return;
   const parts = [];
-  for (const robot of simRobots) {
+  for (const robot of movers) {
     const c = cams.get(robot.camera), route = robot.route || [];
     if (!c || !c.lastFix || !route.length) continue;
     const colour = colourOf(robot.camera), [ex, ey] = route[route.length - 1];
@@ -1327,7 +1360,8 @@ function drawRoutes() {
 // The points of a path that the person clicks, numbered in order, before Send path.
 function drawPick() {
   if (!view || pick.mode !== 'path' || !pick.points.length) { $('pick').replaceChildren(); return; }
-  const c = cams.get(pick.robot);
+  const mover = movers.find(r => r.robot === pick.robot);
+  const c = mover && cams.get(mover.camera);
   const points = [...(c && c.lastFix ? [[c.lastFix.x, c.lastFix.y]] : []), ...pick.points.map(p => [p.x, p.y])];
   const parts = [svg('polyline', {points: pointsText(points), fill: 'none', stroke: '#222B29', 'stroke-width': 2, 'stroke-dasharray': '4 4'})];
   pick.points.forEach((p, i) => {
@@ -1529,6 +1563,10 @@ function toolText(tool, a) {
   if (tool === 'wait') return `wait for task ${(a.tasks || []).join(', ')}, ${a.seconds} s at most`;
   if (tool === 'stop') return `stop ${a.robot}`;
   if (tool === 'goto') return `goto ${a.robot} → ${a.place || `x ${a.x}, y ${a.y}`}`;
+  if (tool === 'walk') {
+    const moves = [a.forward_m_s ? `${a.forward_m_s} m/s` : '', a.turn_deg_s ? `turn ${a.turn_deg_s}°/s` : ''].filter(Boolean);
+    return `walk ${a.robot}: ${moves.join(', ') || 'no speed'}, ${a.seconds} s`;
+  }
   if (tool === 'emotion') return `emotion ${a.robot}: ${a.mode}`;
   if (tool === 'gimbal') return `gimbal ${a.robot}: ${a.action}${a.action === 'aim' ? ` (${a.pan ?? 0}, ${a.tilt ?? 0}), ${a.seconds ?? 0.25} s` : ''}`;
   if (tool === 'prompt') return `onboard dictation ${a.robot}: ${a.action}`;
