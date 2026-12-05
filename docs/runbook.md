@@ -52,9 +52,9 @@ The dashboard has two views. `/` is the map from above. `/venue3d` is the 3D vie
 The panel of the map view has three tabs:
 
 - **Fleet**: the people, the robots and the cameras.
-- **Chat**: a chat with the OpenClaw agent. Under each message, the chat lists the tool calls of the agent. The chat
-  works only when `agent/start.sh` started the station. The OpenClaw Control UI at http://127.0.0.1:18789/ is a
-  second way to chat; the dashboard chat keeps its own conversation.
+- **Chat**: a chat with the OpenClaw agent. Under each message, the chat lists the tool calls of the agent. Voice
+  commands and their answers show here too. The chat works only when `agent/start.sh` started the station. The
+  OpenClaw Control UI at http://127.0.0.1:18789/ is a second way to chat, in a conversation of its own.
 - **Log**: the events of this run, newest first. The log shows the messages to the agent, its tool calls, STOP and
   Release, the commands to the robots and the ends of the tasks. The timeline above the list has one lane per
   sender and one per robot. The log restarts with the station.
@@ -432,7 +432,7 @@ A robot whose software has no such Console walks with the program `m3` from a te
 3. Press **Go to**, then click the floor. Or press **Draw path**, click the points in order, and press **Send
    path**. A dashed line shows the way. The agent sends the same commands (`goto`, `follow`), and `walk` for a
    short move, for example "gorino, two steps forward".
-4. **STOP**, a spoken "stop" and the stop tool make the robot stand. The robot keeps its balance and the walk run
+4. **STOP**, a spoken "stop" (the word alone) and the stop tool make the robot stand. The robot keeps its balance and the walk run
    goes on. After Release STOP, the robot takes the next task.
 5. To end, hold the robot or put it on its stand. Then press **End walk run** and confirm. The robot switches its
    motors off. The card shows `walk run: not started` when the robot confirmed it.
@@ -643,15 +643,17 @@ A person holds **Hold to talk** on the dashboard (or the T key), speaks, and let
 speech into text with Parakeet on the Mac, and gives the text to the agent. The agent answers in the chat.
 
 1. Add `[voice]` to `station.toml` (see `station.example.toml`). The defaults run Parakeet with `uv`.
-2. Start with `agent/start.sh`. It gives the station the hook token (`CLAW_HOOK_TOKEN`) for the Gateway.
+2. Start with `agent/start.sh`. It gives the station the Gateway token (`OPENCLAW_GATEWAY_TOKEN`).
 3. Wait for the station log line `voice commands: ready`. The first start downloads the model (2.4 GB). Later
    starts take about 5 s.
 4. Press Talk once. The browser asks for the microphone. Allow it.
 
 What the station does with the text:
 
-- A text with the word "stop", "halt" or "freeze" stops every robot at once, before the agent reads the text. This
-  stop is the same as the agent tool `stop`: it does not press the STOP button of the dashboard.
+- A text that is only a stop word ("stop", "halt" or "freeze", also repeated: "Stop, stop!") stops every robot at once,
+  before the agent reads the text. A sentence with a stop word, such as "Halt the arm." or "sing Don't Stop
+  Believing", goes to the agent as a normal request. This stop is the same as the agent tool `stop`: it does not
+  press the STOP button of the dashboard.
 - The station gives the text to the agent as the message `Voice: <text>`, through the wake hook of the Gateway.
   The answer of the agent is in the chat at http://127.0.0.1:18789/.
 - The dashboard shows the text that the station heard, and whether the agent got it.
@@ -796,17 +798,23 @@ through its dashboard stream at 640x480 513 px. The head camera of the Gorino ha
 
 ### No fix for a camera
 
-The dashboard shows the inliers and the matches of each answer. A fix needs a pose with at least `min_inliers`
-inliers (`station.toml`, default 30).
+The dashboard shows the inliers and the matches of each answer. A strong fix needs a pose with at least
+`min_inliers` inliers (`station.toml`, default 30).
 
-- Matches under 12: the locate service solves no pose, and `min_inliers` changes nothing. The picture shares too
-  little with the map. Point the camera at fixed parts of the venue (walls, signs, shelves). People, chair backs
-  and the ceiling give no matches. A lower limit than 12 is not safe: false matches then give poses with up to 50
-  inliers that are kilometres from the venue.
+- Matches under 12 and no strong fix before: the locate service solves no pose, and `min_inliers` changes nothing.
+  The picture shares too little with the map. Point the camera at fixed parts of the venue (walls, signs,
+  shelves). People, chair backs and the ceiling give no matches. A lower limit than 12 is not safe: false matches
+  then give poses with up to 50 inliers that are kilometres from the venue.
+- A fix that comes and goes: the view is weak, and the pose has enough inliers in one picture and too few in the
+  next. After a strong fix, the locate service keeps the fix for a pose with 6 or more inliers that lies within
+  1.5 m of that strong fix and looks within 15° of its heading (`locator/keep.py`). The answer of a kept fix has
+  `kept` = true. On 24 pictures of a Polybot that stood still at a weak view, this gave 13 fixes where the strong
+  fixes alone gave 5. A picture with 0 to 5 matches still gives no fix: only a better view helps there.
 - Matches of 12 to 40 and inliers of 12 to 29: the pose is correct, and the limit of 30 rejects it. Set
   `min_inliers = 12` for that camera. On walk B the poses with 12 to 29 inliers were 0.1 to 1.2 m from their
   neighbours, and the poses with 30 or more were 0.2 m (median). Keep 30 for a MaixCAM2.
-- The Polybot camera with the settings for face tracking (gain 50, brightness 12, backlight compensation 2)
+- No fix at all for the Polybot camera, with matches of 0 to 5: its settings for face tracking are on.
+  The Polybot camera with the settings for face tracking (gain 50, brightness 12, backlight compensation 2)
   clips the bright parts of the hall to white, and gives 0 to 5 matches. The camera defaults gave 4 to 17 matches
   on the same view. The tracker sets the defaults in forward idle, so turn face tracking off for a fix. A robot
   with an older tracker keeps the sensitive settings: run the installer of the
@@ -847,7 +855,7 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | Inbox answers 401 | Missing or wrong token | Use the token of `[inbox]` in `station.toml`. |
 | The agent says that it has no tools | The Gateway has the old tools address | Start with `agent/start.sh`: it sets the address at each start. |
 | No Talk button on the dashboard | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
-| "The agent did not get it: The station has no CLAW_HOOK_TOKEN" | The station did not start through `agent/start.sh` | Start with `agent/start.sh`. A stop word still stops the robots without the agent. |
+| "The agent did not get it: The station has no OPENCLAW_GATEWAY_TOKEN" | The station did not start through `agent/start.sh` | Start with `agent/start.sh`. A stop word still stops the robots without the agent. |
 | The stick shows "No station" | The stick cannot reach the inbox: another address of the Mac, the station is not running, or the macOS firewall blocks Python | Run `stick_setup.py --ssid ...` again. Check that the station logs `inbox for the voice devices`. |
 | The stick shows "Wrong token" | The token on the stick is not the `[inbox]` token | Run `stick_setup.py --ssid ...` again. |
 | The stick shows "Voice off" | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |

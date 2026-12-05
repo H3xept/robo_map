@@ -120,8 +120,8 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # camera = "maixcam-body"             # the [[camera]] that it carries; leave it out when it has the robot's name
 
 # Voice commands: hold Talk on the dashboard, or the button of the voice stick, and speak. Parakeet turns the speech
-# into text on this Mac, and the text goes to the agent. A text with "stop", "halt" or "freeze" stops every robot at
-# once. Needs ffmpeg and uv. The voice stick also needs the [inbox] token.
+# into text on this Mac, and the text goes to the agent. A text that is only "stop", "halt" or "freeze" stops every
+# robot at once. Needs ffmpeg and uv. The voice stick also needs the [inbox] token.
 # [voice]
 # python = "uv run --no-project --python 3.12 --with parakeet-mlx==0.8.0 python"   # a Python with parakeet-mlx
 # model = "mlx-community/parakeet-tdt-0.6b-v3"   # 25 European languages; parakeet-tdt-0.6b-v2 is English only
