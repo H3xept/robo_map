@@ -107,10 +107,11 @@ class Voice:
     def __init__(self, transcriber, fleet, tell):
         self.transcriber = transcriber      # transcribe(audio) -> text
         self.fleet = fleet
-        self.tell = tell                    # tell(text) gives the agent one message later. None: no Gateway
+        self.tell = tell                    # tell(text, watch=...) gives the agent one message later. None: no Gateway
 
     def command(self, audio: bytes) -> dict:
-        """What the station heard and did. With "error", the agent did not get the text. Raises SpeechError."""
+        """What the station heard and did. With "error", the agent did not get the text. With "command", the agent got
+        it: the number of the voice command whose outcome the voice stick can ask for (feedback.py). Raises SpeechError."""
         text = " ".join(self.transcriber.transcribe(audio).split())
         if not text:
             return {"text": "", "stopped": False, "sent": False}
@@ -122,5 +123,6 @@ class Voice:
         if self.tell is None:
             self.fleet.journal.add("wake", text=message, error=NO_TOKEN)
             return {**heard, "sent": False, "error": NO_TOKEN}
-        self.tell(message)
-        return {**heard, "sent": True}
+        watch = self.fleet.feedback.queue()
+        self.tell(message, watch=watch)
+        return {**heard, "sent": True, "command": watch.number}

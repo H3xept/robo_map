@@ -6,11 +6,18 @@
 // The station turns the speech into text with Parakeet and gives the text to the OpenClaw agent as
 // "Voice: <text>" (robomap/station/voice.py). The screen shows the text and whether the agent got it.
 //
+// Then the screen shows the outcome of the command: the station tools that the agent called for it, and whether the
+// station accepted or refused each one (robomap/station/feedback.py). The answer of /api/speech gives the number of
+// the command; the stick asks for its outcome in each post to /api/stick (below), until the outcome is final:
+//   green "Accepted" or "Done", red "Refused" or "Failed" with the reason, orange "Stopped", grey "Answered" with the
+//   answer of the agent when it called no robot tool, red "No answer" when the agent gave no answer.
+//
 // IMU mode: the station can let the stick steer the gimbal of a Polybot (robomap/station/stick_imu.py). The stick
 // posts the direction of its front end (the top of the screen) to the inbox, 10 times per second while IMU mode is
 // on and once per second while it is off:
-//   POST http://<Mac>:8781/api/stick   {"yaw_deg": ..., "pitch_deg": ..., "zero": true|false}
-// The answer says whether IMU mode is on. Hold the stick flat, with the screen up and the front end toward the
+//   POST http://<Mac>:8781/api/stick   {"yaw_deg": ..., "pitch_deg": ..., "zero": true|false, "command": <number>}
+// The answer says whether IMU mode is on, and gives the outcome of the voice command "command" (only while the
+// stick waits for it). Hold the stick flat, with the screen up and the front end toward the
 // head's forward: the head looks forward. Turn and tilt the stick, and the head follows. The side button (B) makes
 // the present turn the centre of the pan.
 //
@@ -65,8 +72,10 @@ struct Settings {
 
 struct Answer {
   uint16_t color;
-  String title;   // one or two words in large letters
-  String text;    // what the station heard, or the reason of an error
+  String title;     // one or two words in large letters
+  String text;      // what the station heard, or the reason of an error, or the outcome of the command
+  String heard;     // what the station heard, when the agent got it
+  uint32_t awaits = 0;   // the number of the voice command whose outcome the stick waits for; 0: none
 };
 
 // The orientation of the stick, from its IMU (BMI270). IMU axes: the M5Unified axes of the StickS3.
@@ -105,6 +114,11 @@ uint32_t zeroAsked = 1;       // counts the requests for a new centre: the start
 uint32_t zeroSent = 0;        // the last request that the station answered
 String imuRobot;              // the robot that the stick steers
 int imuPan = 0, imuTilt = 0;  // the aim of the last answer, -1000 to 1000
+// The outcome of the voice command `awaited` (robomap/station/feedback.py). The post task asks for it and writes it;
+// the loop shows it. imuLock guards these too.
+uint32_t awaited = 0;         // 0: the stick waits for no outcome
+String outcome, outcomeText;  // for example "refused" and "wave arm: refused: arm is busy ..."
+bool outcomeChanged = false;  // the post task got a new outcome: the loop shows it
 
 void say(const String& text) { Serial.println("[stick] " + text); }
 
@@ -191,7 +205,7 @@ String jsonField(const String& json, const char* key) {
       appendUtf8(out, code >= 0xD800 && code < 0xE000 ? '?' : code);   // no emoji: the font has none
       i += 4;
     } else {
-      out += escaped == 'n' ? ' ' : escaped == 't' ? ' ' : escaped;  // \" \\ \/ stay as the character
+      out += escaped == 'n' ? '\n' : escaped == 't' ? ' ' : escaped;  // \" \\ \/ stay as the character
     }
   }
   return out;
@@ -211,7 +225,30 @@ Answer understand(int status, const String& body) {
   }
   if (!text.length()) return {TFT_DARKGREY, "Silence", "The station heard no words."};
   if (status != 200) return {TFT_ORANGE, stopped ? "STOPPED" : "Not sent", text + "\n\nThe agent did not get it: " + error};
-  return {stopped ? TFT_ORANGE : TFT_DARKGREEN, stopped ? "STOPPED" : "Sent", text};
+  Answer sent{stopped ? TFT_ORANGE : TFT_DARKGREEN, stopped ? "STOPPED" : "Sent", text, text};
+  if (!stopped) sent.awaits = jsonField(body, "command").toInt();   // a stop shows STOPPED, not the stop tool call
+  return sent;
+}
+
+// The answer that shows the outcome of a voice command (robomap/station/feedback.py), above the text it heard.
+Answer outcomeAnswer(const String& state, const String& text, const Answer& sent) {
+  struct Look {
+    const char* state;
+    uint16_t color;
+    const char* title;
+  };
+  static const Look looks[] = {{"waiting", TFT_DARKGREEN, "Sent"},  {"accepted", TFT_DARKGREEN, "Accepted"},
+                               {"done", TFT_DARKGREEN, "Done"},     {"refused", TFT_RED, "Refused"},
+                               {"failed", TFT_RED, "Failed"},       {"stopped", TFT_ORANGE, "Stopped"},
+                               {"answered", TFT_DARKGREY, "Answered"}, {"unanswered", TFT_RED, "No answer"}};
+  Answer shown{TFT_DARKGREY, state, text + "\n\n\"" + sent.heard + "\"", sent.heard, sent.awaits};
+  for (const Look& look : looks) {
+    if (state == look.state) {
+      shown.color = look.color;
+      shown.title = look.title;
+    }
+  }
+  return shown;
 }
 
 Answer send(size_t count) {
@@ -365,6 +402,9 @@ void startRecording() {
   queued = 0;
   startedMs = millis();
   state = State::Recording;
+  xSemaphoreTake(imuLock, portMAX_DELAY);
+  awaited = 0;                          // the outcome of the last command does not matter any more
+  xSemaphoreGive(imuLock);
   say("recording");
 }
 
@@ -397,6 +437,11 @@ void finishRecording() {
   state = State::Sending;
   draw();
   answer = send(queued);
+  xSemaphoreTake(imuLock, portMAX_DELAY);
+  awaited = answer.awaits;              // the post task asks for the outcome of this command, if any
+  outcome = outcomeText = "";
+  outcomeChanged = false;
+  xSemaphoreGive(imuLock);
   state = State::Answer;
 }
 
@@ -447,7 +492,7 @@ void updateOrientation() {
 // The post task: it posts the orientation to the station 10 times per second while IMU mode is on, and once per
 // second while it is off. It runs beside the loop, so a slow WiFi never stops the IMU reads and the buttons. The
 // answer of the station turns IMU mode on or off. A post without an answer leaves IMU mode as it is, up to
-// IMU_LOST_MS.
+// IMU_LOST_MS. While the stick waits for the outcome of a voice command, each post asks for it too.
 void imuTask(void*) {
   WiFiClient client;
   HTTPClient http;
@@ -459,11 +504,14 @@ void imuTask(void*) {
     String station = settings.station, token = settings.token;
     uint32_t zero = zeroAsked;
     bool zeroing = zeroAsked != zeroSent;
+    uint32_t asked = awaited;
     xSemaphoreGive(imuLock);
     if (orientation.ready && station.length() && token.length() && WiFi.status() == WL_CONNECTED) {
-      char body[96];
-      snprintf(body, sizeof body, "{\"yaw_deg\":%.2f,\"pitch_deg\":%.2f,\"zero\":%s}", orientation.yawDeg,
-               orientation.pitchDeg, zeroing ? "true" : "false");
+      char body[128];
+      int length = snprintf(body, sizeof body, "{\"yaw_deg\":%.2f,\"pitch_deg\":%.2f,\"zero\":%s", orientation.yawDeg,
+                            orientation.pitchDeg, zeroing ? "true" : "false");
+      if (asked) length += snprintf(body + length, sizeof body - length, ",\"command\":%u", (unsigned)asked);
+      snprintf(body + length, sizeof body - length, "}");
       http.begin(client, station + "/api/stick");
       http.setConnectTimeout(IMU_TIMEOUT_MS);
       http.setTimeout(IMU_TIMEOUT_MS);
@@ -477,6 +525,7 @@ void imuTask(void*) {
       if (status == 200) answeredMs = millis();
       xSemaphoreTake(imuLock, portMAX_DELAY);
       bool was = imuOn;
+      String heardOutcome;
       if (status == 200) {
         zeroSent = zero;
         imuOn = jsonField(reply, "imu_mode") == "true";
@@ -485,6 +534,20 @@ void imuTask(void*) {
           imuPan = jsonField(reply, "pan").toInt();
           imuTilt = jsonField(reply, "tilt").toInt();
         }
+        if (asked && asked == awaited) {      // a new recording or B may have changed `awaited` since the post
+          if ((uint32_t)jsonField(reply, "command").toInt() != asked) {
+            awaited = 0;                      // a newer voice command or a station restart replaced it
+          } else {
+            String got = jsonField(reply, "outcome"), text = jsonField(reply, "outcome_text");
+            if (got != outcome || text != outcomeText) {
+              outcome = got;
+              outcomeText = text;
+              outcomeChanged = true;
+              heardOutcome = got;
+            }
+            if (jsonField(reply, "outcome_final") == "true") awaited = 0;
+          }
+        }
       } else if (status > 0 || millis() - answeredMs > IMU_LOST_MS) {
         imuOn = false;           // the station refused the post (for example a wrong token), or it is gone
       }
@@ -492,6 +555,7 @@ void imuTask(void*) {
       String robot = imuRobot;
       if (on != was) imuChanged = true;
       xSemaphoreGive(imuLock);
+      if (heardOutcome.length()) say("command " + String(asked) + ": " + heardOutcome);
       if (on != was) {
         // In modem sleep, the radio wakes only at the beacons of the access point: each answer comes up to 300 ms
         // late. IMU mode needs the answers at once; outside IMU mode, sleep saves the battery.
@@ -614,6 +678,7 @@ void loop() {
   if (M5.BtnB.wasPressed()) {             // the side button clears the last answer, and sets the IMU centre
     if (state == State::Answer) state = State::Idle;
     xSemaphoreTake(imuLock, portMAX_DELAY);
+    awaited = 0;
     bool centred = imuOn;
     if (centred) zeroAsked++;
     xSemaphoreGive(imuLock);
@@ -623,8 +688,11 @@ void loop() {
   xSemaphoreTake(imuLock, portMAX_DELAY);
   bool changed = imuChanged;
   imuChanged = false;
+  bool outcomeNew = outcomeChanged && state == State::Answer;
+  if (outcomeNew) answer = outcomeAnswer(outcome, outcomeText, answer);
+  outcomeChanged = false;
   xSemaphoreGive(imuLock);
-  if (changed) wake();
+  if (changed || outcomeNew) wake();
 
   if (state != State::Recording && pressed && wav && configured()) {
     startRecording();
