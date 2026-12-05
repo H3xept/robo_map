@@ -20,7 +20,7 @@ import webbrowser
 from functools import partial
 from pathlib import Path
 
-from robomap.station import acceptance, arm, recording, shoulder
+from robomap.station import acceptance, arm, polybot, recording, shoulder
 from robomap.station import settings as config
 from robomap.station.agent_tools import Fleet, wake, wake_sender
 from robomap.station.camera_robot import CameraRobot
@@ -107,13 +107,14 @@ def main() -> int:
         settings = config.load(args.config)
         arm_robot = arm.Arm(settings.arm) if settings.arm else None     # loads the recorded wave
         shoulder_robot = shoulder.Shoulder(settings.shoulder) if settings.shoulder else None
+        polybot_robot = polybot.Polybot(settings.polybot) if settings.polybot else None
     except config.SettingsError as error:
         print(f"[station] {error}", file=sys.stderr)
         return 2
 
     mode = "playback" if args.playback else "replay" if args.replay else "live"
     tracker = Tracker()
-    robots = [robot for robot in (arm_robot, shoulder_robot) if robot]
+    robots = [robot for robot in (arm_robot, shoulder_robot, polybot_robot) if robot]
     robots += [CameraRobot(robot, tracker) for robot in settings.robots]
     token = os.environ.get("CLAW_HOOK_TOKEN")
     fleet = Fleet(tracker, robots, wake_sender(settings.gateway, token) if token else None)
@@ -162,6 +163,8 @@ def main() -> int:
             threading.Thread(target=arm.watch, args=(arm_robot, fleet.changed, fleet.hear), daemon=True).start()
         if shoulder_robot:
             threading.Thread(target=shoulder.watch, args=(shoulder_robot, fleet.changed), daemon=True).start()
+        if polybot_robot:
+            threading.Thread(target=polybot.watch, args=(polybot_robot, fleet.changed), daemon=True).start()
 
         if mode == "playback":
             say(f"playback of {len(answers)} answers from {args.playback}")
