@@ -34,8 +34,9 @@ fps = 2.0
 # name = "shoulder-camera"
 # kind = "push"
 
-# The inbox takes pictures and speech from the network, with the token. It starts when a push camera exists, or
-# when [voice] exists and the inbox has a token: then a voice stick (robomap/devices/stick_voice) can send speech.
+# The inbox takes pictures, speech and stick readings from the network, with the token. It starts when a push
+# camera exists, or when [voice] or [polybot] exists and the inbox has a token: then a voice stick
+# (robomap/devices/stick_voice) can send speech, and steer the Polybot head in IMU mode.
 # [inbox]
 # port = 8781
 # bind = "0.0.0.0"
