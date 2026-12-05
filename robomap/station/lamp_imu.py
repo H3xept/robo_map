@@ -1,15 +1,25 @@
-"""Human-clutched lamp motion through the current Rust lamp-control API.
+"""IMU mode of the lamp: the voice stick aims the lamp head through the current Rust lamp-control API.
 
 Pinned upstream bf3c7a1db5a1717feecdfbd28e5cbde31f01b5af:
 lampOS/docs/control.md and sdk/python/src/lampos/{client,keys}.py.
-The developer bridge has no cancellable body lease. Never substitute gaze or
-recorded moves for this path. Only fresh input renews our own short lease;
-the SDK's automatically renewing Lease helper is deliberately not used.
+The developer bridge has no cancellable body lease. Never substitute gaze or recorded moves for this path.
+
+imu_mode on (agent_tools.py) starts the controller: it connects with the dedicated owner pairing and checks that
+the body knows its limits. The fleet then gives it each fresh aim of the stick (stick_imu.py): pan and tilt from
+-1000 to 1000, as for the Polybot gimbal. The first aim takes our own short body lease and captures the live head
+pose as the centre; it sends no target. Each later aim renews the lease and sends a joints target: at most SPAN
+degrees from the centre, at most SPEED_DEG_S fast. Only a fresh aim renews the lease; the SDK's automatically
+renewing Lease helper is deliberately not used.
+
+A silent stick or stale body state releases the lease, and the lamp returns to its own pose and life. IMU mode
+stays on: the next fresh aim takes a new lease around the new live pose, and refuses while body state is stale.
+A refusal, a transport failure or the loss of our lease ends the control link: every later aim raises, and the
+fleet turns IMU mode off. Nothing is ever replayed, and the controller never stops or takes back someone else's
+lease.
 """
 import asyncio
 import concurrent.futures
 import math
-import secrets
 import threading
 import time
 from pathlib import Path
@@ -18,7 +28,7 @@ from datetime import datetime, timezone
 LEASE_MS = 500
 FRESH_S = .5
 REQUEST_S = .3
-SAMPLE_S = .2
+SAMPLE_S = .2               # at most five renewals and targets per second
 SPEED_DEG_S = 4.
 SPAN = {'yaw': 10., 'pitch': 5.}  # station envelope, NOT a claim about a lamp's calibrated reach
 PAIRING_HOME = Path.home() / '.config' / 'robomap' / 'lamp-imu'
@@ -56,17 +66,14 @@ class Controller:
         self._lock = asyncio.Lock()
         self._client = None
         self._lease = None
-        self._session = None
-        self._token = None
-        self._issued = -math.inf
-        self._last_input = -math.inf
+        self._last_aim = -math.inf
         self._last_motion = -math.inf
         self._body_at = -math.inf
         self._body = {}
         self._center = {}
         self._target = {}
         self._epoch = 0
-        self._state_name = 'idle'
+        self._state_name = 'off'
         self.problem = ''
 
     def describe(self):
@@ -98,145 +105,124 @@ class Controller:
             self._body_at = -math.inf
 
     def _lease_event(self, event):
-        if event.get('lease') == self._lease and event.get('state') != 'held':
+        if self._lease and event.get('lease') == self._lease and event.get('state') != 'held':
             self.interrupt()
-            self.problem = 'body lease ' + str(event.get('state')) + ': ' + str(event.get('why', 'unknown'))
-            # A later held event must never resume the old IMU target.
-            asyncio.create_task(self.stop(self.problem))
+            # A later held event must never resume the old target.
+            asyncio.create_task(self.stop('body lease ' + str(event.get('state')) + ': ' + str(event.get('why', 'unknown')),
+                                          failed=True))
 
-    def _check(self, epoch, *, sample=False):
+    def _check(self, epoch, began):
         if epoch != self._epoch:
-            raise RuntimeError('STOP/lease change invalidated IMU input; release A and engage again')
+            raise RuntimeError('STOP or a lease change invalidated this aim')
         now = self.clock()
         if now - self._body_at >= FRESH_S:
-            raise RuntimeError('body state stale or unknown; release A and engage again')
-        if sample and now - self._issued >= FRESH_S:
-            raise RuntimeError('IMU input token expired; release A and engage again')
+            raise RuntimeError('body state stale or unknown; no IMU motion')
+        if now - began >= FRESH_S:
+            raise RuntimeError('the lamp answered too late: this aim is stale; no IMU motion')
 
     async def _request(self, op, **fields):
         return await asyncio.wait_for(self._client.request(op, **fields), REQUEST_S)
 
-    def _receipt(self, **fields):
-        self._token = secrets.token_hex(16)
-        self._issued = self.clock()
-        return {'state': 'held', 'session': self._session, 'token': self._token, **fields}
+    async def start(self):
+        """Connect the paired control link. Takes no lease and sends no motion."""
+        async with self._lock:
+            if self._client:
+                return
+            self._epoch += 1
+            self._body, self._body_at = {}, -math.inf
+            try:
+                self._client = await asyncio.wait_for(self.connect(self.config), 5)
+                await asyncio.wait_for(self._client.on('body.state', self._state), REQUEST_S)
+                await asyncio.wait_for(self._client.on('lease', self._lease_event), REQUEST_S)
+                info = await asyncio.wait_for(self._client.body_info(), REQUEST_S)
+                if not info.get('known'):
+                    raise RuntimeError('body limits/pose unknown; no IMU lease or motion')
+            except Exception as error:
+                await self._close(str(error), 'unpaired' if 'unpaired' in str(error) else 'refused')
+                raise RuntimeError(str(error)) from None
+            self._state_name, self.problem = 'ready', ''
 
-    async def process(self, message, *, expected_epoch=None):
-        if not isinstance(message, dict) or message.get('robot') != self.config.name:
-            raise ValueError('robot must name the configured lamp')
-        action = message.get('action')
-        keys = {'engage': {'robot', 'action'},
-                'sample': {'robot', 'action', 'session', 'token', 'yaw_deg', 'pitch_deg', 'age_ms'},
-                'release': {'robot', 'action', 'session'}}
-        if not isinstance(action, str) or action not in keys or set(message) != keys[action]:
-            raise ValueError('invalid IMU action or fields')
+    async def aim(self, pan, tilt, *, expected_epoch=None):
+        """One fresh aim of the stick. True when it sent a joints target."""
         async with self._lock:
             if expected_epoch is not None and expected_epoch != self._epoch:
-                raise RuntimeError('STOP invalidated IMU admission')
-            if action == 'release':
-                if not self._session or message['session'] != self._session:
-                    raise RuntimeError('not this IMU session; cannot release another operator')
-                await self._release('released')
-                return {'state': 'released'}
-            if action == 'engage':
-                if self._session:
-                    raise RuntimeError('busy: another IMU clutch owns this session')
-                epoch = self._epoch
-                self._body_at = -math.inf
-                try:
-                    self._client = await asyncio.wait_for(self.connect(self.config), 5)
-                    await asyncio.wait_for(self._client.on('body.state', self._state), REQUEST_S)
-                    await asyncio.wait_for(self._client.on('lease', self._lease_event), REQUEST_S)
-                    info = await asyncio.wait_for(self._client.body_info(), REQUEST_S)
-                    if not info.get('known'):
-                        raise RuntimeError('body limits/pose unknown; no IMU lease or motion')
-                    # Wait briefly for the first *live* state after this subscription.
-                    until = asyncio.get_running_loop().time() + REQUEST_S
-                    while not self._body and asyncio.get_running_loop().time() < until:
-                        await asyncio.sleep(.01)
-                    self._check(epoch)
+                raise RuntimeError('STOP invalidated this aim')
+            if not self._client:
+                raise RuntimeError(self.problem or 'the lamp control link is off')
+            epoch, began = self._epoch, self.clock()
+            try:
+                if not self._lease:
+                    self._check(epoch, began)
                     center = dict(self._body)
                     if any(not -180 <= value <= 180 for value in center.values()):
                         raise RuntimeError('body pose outside joints protocol range; no IMU motion')
-                    reply = await self._request('lease.take', parts=['body'], for_ms=LEASE_MS, why='robomap StickS3 clutch')
+                    reply = await self._request('lease.take', parts=['body'], for_ms=LEASE_MS, why='robomap voice stick IMU mode')
                     self._lease = reply['lease']
-                    self._check(epoch)
+                    self._check(epoch, began)
                     self._center = self._target = center
-                    self._session = secrets.token_hex(16)
-                    self._last_input = self._last_motion = self.clock()
-                    self._state_name, self.problem = 'held', ''
-                    return self._receipt(accepted=False)  # engagement NEVER sends a target
-                except Exception as error:
-                    await self._release(str(error))
-                    self._state_name = 'unpaired' if 'unpaired' in str(error) else 'refused'
-                    raise RuntimeError(str(error)) from None
-            # An invalid session must not disturb the current operator.
-            if not self._session or message['session'] != self._session:
-                raise RuntimeError('not this IMU session; engage with a new clutch press')
-            try:
-                if not isinstance(message['token'], str) or not secrets.compare_digest(message['token'], self._token or ''):
-                    raise RuntimeError('consumed or invalid IMU token; input is never replayed')
-                if (not finite(message['age_ms']) or not 0 <= message['age_ms'] <= 100
-                        or not finite(message['yaw_deg']) or not finite(message['pitch_deg'])):
-                    raise ValueError('IMU samples need finite degrees and age_ms 0..100')
-                epoch = self._epoch
-                self._check(epoch, sample=True)
-                self._token = None  # consume before any await
-                now = self.clock()
+                    self._last_aim = self._last_motion = self.clock()
+                    self._state_name = 'held'
+                    return False          # taking the lease never sends a target
+                now = began
+                self._check(epoch, began)
                 if now - self._last_motion + 1e-9 < SAMPLE_S:
-                    return self._receipt(accepted=False)  # too fast: cannot renew the lamp lease
+                    return False          # too fast: cannot renew the lamp lease
                 elapsed = min(now - self._last_motion, SAMPLE_S)
-                desired = {axis: self._center[axis] + max(-span, min(span, message[axis + '_deg']))
-                           for axis, span in SPAN.items()}
+                # Pan + is right and tilt + is down (stick_imu.py); lamp yaw + is counter-clockwise and pitch + is up.
+                desired = {'yaw': self._center['yaw'] - pan / 1000 * SPAN['yaw'],
+                           'pitch': self._center['pitch'] - tilt / 1000 * SPAN['pitch']}
                 target = {axis: max(-180., min(180., old + max(-SPEED_DEG_S * elapsed,
                            min(SPEED_DEG_S * elapsed, desired[axis] - old)))) for axis, old in self._target.items()}
-                # Renew ONLY for this fresh sample. No timer ever renews manual input.
+                # Renew ONLY for this fresh aim. No timer ever renews the lease.
                 await self._request('lease.renew', lease=self._lease, for_ms=LEASE_MS)
-                self._check(epoch, sample=True)
+                self._check(epoch, began)
                 moved = any(abs(target[axis] - self._target[axis]) >= .05 for axis in SPAN)
                 if moved:
                     await self._request('joints', lease=self._lease, targets=target, within_ms=200)
-                    self._check(epoch, sample=True)
+                    self._check(epoch, began)
                 self._target = target
-                self._last_input = self._last_motion = self.clock()
-                return self._receipt(accepted=moved)
+                self._last_aim = self._last_motion = self.clock()
+                return moved
             except Exception as error:
-                await self._release(str(error))
-                self._state_name = 'refused'
+                await self._close(str(error), 'refused')
                 raise RuntimeError(str(error)) from None
 
-    async def _release(self, reason):
-        self.interrupt()
+    async def _release(self):
         client, lease = self._client, self._lease
-        self._client, self._lease, self._session, self._token = None, None, None, None
-        self._body, self._body_at = {}, -math.inf
-        self._state_name, self.problem = 'idle', '' if reason == 'released' else reason
-        if client:
+        self._lease = None
+        if client and lease:
             try:
-                if lease:
-                    await asyncio.wait_for(client.request('lease.release', lease=lease), REQUEST_S)
+                await asyncio.wait_for(client.request('lease.release', lease=lease), REQUEST_S)
             except Exception:
                 pass  # lease expires; never stop someone else's actions or try to take it back
-            finally:
-                try:
-                    await asyncio.wait_for(client.close(), REQUEST_S)
-                except Exception:
-                    pass
 
-    async def stop(self, reason='released'):
+    async def _close(self, reason, state):
+        self.interrupt()
+        await self._release()
+        client, self._client = self._client, None
+        self._body, self._body_at = {}, -math.inf
+        self._state_name, self.problem = state, reason
+        if client:
+            try:
+                await asyncio.wait_for(client.close(), REQUEST_S)
+            except Exception:
+                pass
+
+    async def stop(self, reason='', *, failed=False):
         self.interrupt()
         async with self._lock:
-            await self._release(reason)
+            if self._client:              # an ended link keeps the reason it ended with
+                await self._close(reason, 'refused' if failed else 'off')
 
     async def tick(self):
         async with self._lock:
-            if self._session and (self.clock() - self._last_input >= FRESH_S
-                                  or self.clock() - self._body_at >= FRESH_S):
-                await self._release('IMU/body input stale; release A and engage again')
+            if self._lease and (self.clock() - self._last_aim >= FRESH_S or self.clock() - self._body_at >= FRESH_S):
+                await self._release()
+                self._state_name = 'ready'
 
 
 class Service:
-    """The async SDK lives on one thread; HTTP handlers never own a network lease."""
+    """The async SDK lives on one thread; the fleet never holds a network lease on its own threads."""
     def __init__(self, config, *, controller=None):
         self.controller = controller or Controller(config)
         self.loop = asyncio.new_event_loop()
@@ -258,16 +244,23 @@ class Service:
         self.loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
         self.loop.close()
 
-    def process(self, message, *, epoch):
-        if epoch != self.controller._epoch:
-            raise RuntimeError('STOP invalidated IMU admission')
-        future = asyncio.run_coroutine_threadsafe(self.controller.process(message, expected_epoch=epoch), self.loop)
+    def _call(self, coroutine, timeout):
+        future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
         try:
-            return future.result(timeout=7)
+            return future.result(timeout=timeout)
         except concurrent.futures.TimeoutError:
             self.halt()
             future.cancel()
-            raise RuntimeError('IMU request timed out; outcome unknown, release A') from None
+            raise RuntimeError('lamp control timed out; outcome unknown, IMU mode ends') from None
+
+    def start(self):
+        """Connect the paired control link. RuntimeError names why the lamp cannot take IMU mode."""
+        self._call(self.controller.start(), 7)
+
+    def aim(self, pan, tilt, *, epoch):
+        if epoch != self.controller._epoch:
+            raise RuntimeError('STOP invalidated this aim')
+        return self._call(self.controller.aim(pan, tilt, expected_epoch=epoch), 2)
 
     @property
     def epoch(self):
@@ -277,10 +270,11 @@ class Service:
         return self.controller.describe()
 
     def halt(self):
+        """End the control link without waiting: release our lease, then disconnect."""
         if self._stopped.is_set():
             return
         self.controller.interrupt()
-        asyncio.run_coroutine_threadsafe(self.controller.stop('station STOP'), self.loop)
+        asyncio.run_coroutine_threadsafe(self.controller.stop(), self.loop)
 
     def close(self):
         if self._stopped.is_set():

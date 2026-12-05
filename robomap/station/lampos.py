@@ -17,10 +17,10 @@ TOPICS = {'body/joint_states': .5, 'body/limits': 15., 'body/hand': .5,
 
 class Lamp:
     kind = 'lampos'
-    can = ['lamp_gesture', 'lamp_light', 'lamp_say']
+    can = ('lamp_gesture', 'lamp_light', 'lamp_say')
     camera = ''
 
-    def __init__(self, config, *, clock=time.monotonic):
+    def __init__(self, config, *, clock=time.monotonic, imu=None):
         self.name, self.host = config.name, config.host
         self.config = config
         self.clock = clock
@@ -32,7 +32,8 @@ class Lamp:
         self._epoch = 0
         self._values = {}
         self._glow = None
-        self.manual = None
+        self.imu = imu                # lamp_imu.Service when [lamp] imu: the voice stick aims the head in IMU mode
+        self.can = [*Lamp.can, 'imu_mode'] if imu else list(Lamp.can)
 
     @property
     def command_epoch(self):
@@ -48,12 +49,12 @@ class Lamp:
             now = self.clock()
             return {'link': self.link(), 'problem': self.problem,
                     'endpoint': f'ws://{self.host}:8765',
-                    'imu': self.manual.describe() if self.manual else {'state': 'disabled'},
+                    'imu_link': self.imu.describe() if self.imu else {'state': 'disabled'},
                     'readback': {topic: {'value': copy.deepcopy(value), 'age_s': round(now - at, 3),
                                           'old': now - at > TOPICS[topic]}
                                  for topic, (value, at) in self._values.items()},
                     'stop_limitation': 'Bridge STOP gives back this light; accepted speech/gestures may continue. '
-                                       'It is not motor-off. IMU uses a separate paired body lease.'}
+                                       'It is not motor-off. IMU mode uses a separate paired body lease.'}
 
     def hear(self, topic, value):
         with self._lock:
@@ -113,9 +114,8 @@ class Lamp:
         if glow:
             # STOP never waits for a network flush while holding Fleet.changed.
             threading.Thread(target=glow.release, daemon=True).start()
-        manual = getattr(self, 'manual', None)
-        if manual:
-            manual.halt()
+        if self.imu:
+            self.imu.halt()
 
     def tick(self):
         return None
@@ -127,9 +127,8 @@ class Lamp:
             bridge, self._bridge = self._bridge, None
         if bridge:
             bridge.close()
-        manual = getattr(self, 'manual', None)
-        if manual:
-            manual.close()
+        if self.imu:
+            self.imu.close()
 
 
 def watch(robot):

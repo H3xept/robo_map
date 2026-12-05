@@ -15,7 +15,7 @@ flowchart LR
     stick["Voice stick<br/>StickS3, stick_voice"]
   end
   subgraph Mac["Mac: the station (python3 -m robomap.station)"]
-    inbox["inbox :8781, token<br/>POST /api/picture, /api/speech"]
+    inbox["inbox :8781, token<br/>POST /api/picture, /api/speech, /api/stick"]
     tracker["tracker<br/>newest picture, 60 s of answers"]
     fleet["fleet<br/>robots, tasks, STOP"]
     http["server :8780, loopback<br/>dashboard, /api, /mcp"]
@@ -40,6 +40,7 @@ flowchart LR
   http <-- "MCP tools" --> agent["OpenClaw agent<br/>Docker"]
   browser -- "speech" --> http
   stick -- "speech, WAV over WiFi" --> inbox --> speech
+  stick -- "orientation, JSON over WiFi (IMU mode)" --> inbox --> fleet
   http <-- "audio / text" --> speech
   http -. "Voice: text, wake hook" .-> agent
 ```
@@ -85,7 +86,8 @@ says the age.
 
 A locate service handles one picture at a time. With one service for all cameras, each camera would wait for
 the pictures of the others. With one service each, the cameras do not wait for each other. A service also keeps
-state per camera: the last fix (to search near it) and the focal length that it learned.
+the last fix of its camera, to search near it. The station gives each service the calibrated focal length of its
+camera (`focal_px` in `station.toml`); the service does not change it.
 
 The services share the processor of the Halo, so they slow each other down. Measured with the replay of walk B
 (1280 x 720 pictures, median time of the locate service per picture):
@@ -97,8 +99,8 @@ The services share the processor of the Halo, so they slow each other down. Meas
 
 One shared service would give 3 cameras a position every 2.9 s (3 x 0.98 s).
 
-Each service has a name (`--instance`, the camera name). Its memory copy of the map (`/dev/shm/venue-live-<name>`),
-its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry that name.
+Each service has a name (`--instance`, the camera name). Its memory copy of the map (`/dev/shm/venue-live-<name>`)
+and its process id file (`~/venue-loc/live/<name>.pid`) carry that name.
 
 ## People and robots
 
@@ -106,6 +108,17 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
 - The **shoulder robot** names its camera in `station.toml` (`[shoulder] camera`). The position of that camera
   is the position of the robot. The station also reads the tracking state of the robot from its own dashboard,
   through an ssh tunnel (`station/shoulder.py`). The station sends no command to this robot.
+- **Polybot** (`[polybot]`) uses a fixed SSH helper to send authenticated commands to its existing actuator
+  owner. The maintained owner lives in `devices/polybot_tracker/`; installation deploys it on the Pi and keeps
+  its signing key there. Face tracking is an in-memory, default-false mode. Disabled mode skips vision and
+  autonomous performances, holds the calibrated boot home, and still serves explicit overrides. The MCP
+  `face_tracking` tool changes the mode through authenticated actions 16/17; release/resume does not enable it.
+  Fresh state carries the actual mode and calibrated home. Enable restores the prior behavioral loop, and every
+  process restart returns to disabled idle. No second motor or eye owner is created.
+  In **IMU mode** (`station/stick_imu.py`), the voice stick steers the gimbal: the stick posts its turn and
+  elevation to `POST /api/stick` 10 times per second, and the fleet sends each new reading as a gimbal aim that
+  holds 0.5 s. The `imu_mode` tool turns it on. `imu_mode` off, gimbal release or resume, face-tracking disable
+  and STOP turn it off. A silent stick sends no aims, so the head returns to its selected mode.
 - A **camera robot** (`[[robot]]` in `station.toml`) carries a camera and takes no command. The position of
   its camera is the position of the robot. The station has no other link to it, so its link is its camera: the
   link is ok while the locator answers for a picture of that camera at least every 5 s
@@ -124,11 +137,13 @@ its process id file and its focal lengths (`~/venue-loc/live/<name>.json`) carry
   STOP, the refusals and the event log work the same for both.
 
 `station/agent_tools.py` holds this state (the fleet). The dashboard reads it at `GET /api/state`. The agent
-reads the same state with the tool `get_state`, and commands with `wave`, `graph`, `goto`, `follow`, `wait` and `stop`.
+reads the same state with `get_state`, and commands with `wave`, `graph`, `goto`, `follow`, `emotion`, `gimbal`,
+`prompt`, `face_tracking`, `imu_mode`, `wait` and `stop`.
 The tool list stays the same when a person adds a simulated robot, because the agent can read it only once.
 
 STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
-refuses every command.
+refuses new activity but permits safe releases, prompt cancellation and face-tracking disable. For Polybot,
+STOP is not power-off: after an override it returns to its selected tracking mode.
 
 ## Voice commands
 
@@ -199,9 +214,10 @@ feed at the time of its answer. The sample session in git has no pictures, so it
   or a chat message only as `application/json`. So a web page of another site cannot reach it. Pictures
   (`image/jpeg`) and speech (`audio/...`) are the two exceptions: a page of another site cannot send these types
   without a preflight request, and the station refuses that request (it has no `OPTIONS` handler).
-- The inbox on port 8781 starts when `station.toml` has a camera of the kind `push`, or `[voice]` and an inbox
-  token. It takes two things, each with the inbox token: `POST /api/picture` for a camera name of `station.toml`,
-  and `POST /api/speech` from a voice stick. Speech commands the robots, so the token must stay secret.
+- The inbox on port 8781 starts when `station.toml` has a camera of the kind `push`, or `[voice]` or `[polybot]`
+  and an inbox token. It takes three things, each with the inbox token: `POST /api/picture` for a camera name of
+  `station.toml`, `POST /api/speech` from a voice stick, and `POST /api/stick` (the orientation of the voice stick
+  for IMU mode). Speech commands the robots and the stick aims the Polybot head, so the token must stay secret.
 - The locate services open no network port. They talk over the ssh session and end with it.
 - The agent container reaches the station tools at `host.docker.internal:8780/mcp`.
 

@@ -57,6 +57,9 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--step", type=int, default=2, help="replay every n-th picture")
     parser.add_argument("--replay-cameras", type=int, default=1, metavar="N",
                         help="replay the folder as N cameras at the same time, to measure the rate with N cameras")
+    parser.add_argument("--replay-focal", type=float, default=745.0, metavar="PX",
+                        help="calibrated focal length of the camera that took the replayed pictures, in pixels "
+                             "(745 = the MaixCAM2 at 1280x720, which took walk-b/frames/maixcam)")
     parser.add_argument("--compare", default="out/fixes-walk-b_frames_maixcam.csv",
                         help="batch fixes on the Halo, relative to its data root, that the replay is checked against")
     parser.add_argument("--playback", metavar="SESSION", type=Path, help="folder of a recorded session")
@@ -67,8 +70,8 @@ def arguments() -> argparse.Namespace:
         parser.error("use --replay or --playback, not both")
     if args.playback and args.record:
         parser.error("--record cannot record a playback")
-    if args.speed <= 0 or args.step < 1 or args.replay_cameras < 1:
-        parser.error("--speed, --step and --replay-cameras must be positive")
+    if args.speed <= 0 or args.step < 1 or args.replay_cameras < 1 or args.replay_focal <= 0:
+        parser.error("--speed, --step, --replay-cameras and --replay-focal must be positive")
     return args
 
 
@@ -108,10 +111,11 @@ def main() -> int:
         arm_robot = arm.Arm(settings.arm) if settings.arm else None     # loads the recorded wave
         shoulder_robot = shoulder.Shoulder(settings.shoulder) if settings.shoulder else None
         polybot_robot = polybot.Polybot(settings.polybot) if settings.polybot else None
-        lamp_robot = lampos.Lamp(settings.lamp) if settings.lamp else None
-        if lamp_robot and settings.lamp.manual:
+        lamp_imu = None
+        if settings.lamp and settings.lamp.imu:
             from robomap.station.lamp_imu import Service
-            lamp_robot.manual = Service(settings.lamp)
+            lamp_imu = Service(settings.lamp)
+        lamp_robot = lampos.Lamp(settings.lamp, imu=lamp_imu) if settings.lamp else None
     except config.SettingsError as error:
         print(f"[station] {error}", file=sys.stderr)
         return 2
@@ -146,8 +150,9 @@ def main() -> int:
                 tracker.add_camera(name, "ready", f"Playback of {args.playback}")
         pictures = mode == "live" and bool(settings.push_cameras)
         speech = bool(voice and settings.inbox.token)       # voice devices, for example the StickS3
-        manual = bool(lamp_robot and settings.lamp.manual)
-        inbox = settings.inbox if pictures or speech or manual else None
+        # IMU mode: the StickS3 steers the Polybot gimbal or the lamp head
+        stick = bool((polybot_robot or lamp_imu) and settings.inbox.token)
+        inbox = settings.inbox if pictures or speech or stick else None
         servers = serve(tracker, fleet, chat, mode, settings.port, inbox and (inbox.bind, inbox.port, inbox.token),
                         voice, recorder)
         address = f"http://127.0.0.1:{settings.port}/"
@@ -158,6 +163,10 @@ def main() -> int:
             say(f"inbox for the push cameras: http://{inbox.bind}:{inbox.port}/api/picture  (0.0.0.0 = every address of this Mac)")
         if speech:
             say(f"inbox for the voice devices: http://{inbox.bind}:{inbox.port}/api/speech  (0.0.0.0 = every address of this Mac)")
+        if stick:
+            say(f"inbox for the IMU mode of the voice stick: http://{inbox.bind}:{inbox.port}/api/stick")
+        elif polybot_robot:
+            say("IMU mode of polybot: the voice stick cannot reach the station without an [inbox] token")
         if transcriber:
             if not token:
                 say("voice commands: no CLAW_HOOK_TOKEN, so the agent gets no text. A stop word still stops the robots. "
@@ -172,6 +181,8 @@ def main() -> int:
             threading.Thread(target=polybot.watch, args=(polybot_robot, fleet.changed), daemon=True).start()
         if lamp_robot:
             threading.Thread(target=lampos.watch, args=(lamp_robot,), daemon=True).start()
+        if stick:
+            threading.Thread(target=fleet.run_imu, daemon=True).start()
 
         if mode == "playback":
             say(f"playback of {len(answers)} answers" + (f" and {len(motion)} batches of IMU samples" if motion else "")
@@ -181,11 +192,11 @@ def main() -> int:
         elif names:
             say(f"copying the locator to the Halo ({settings.halo.host})")
             deploy(settings.halo)
-            for name in names:                              # the replay measures a camera that the Halo has never seen
+            for name in names:
                 camera = settings.camera(name) if mode == "live" else None
                 mount = dataclasses.asdict(camera.mount) if camera and camera.mount else None
-                links.append(Link(tracker, settings.halo, name, forget_focal=mode == "replay", recorder=recorder,
-                                  mount=mount))
+                focal = camera.focal_px if camera else args.replay_focal
+                links.append(Link(tracker, settings.halo, name, focal, recorder=recorder, mount=mount))
                 links[-1].start()
         else:
             say("station.toml has no camera: the dashboard shows the robots only")

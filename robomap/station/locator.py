@@ -43,16 +43,15 @@ def venue_of(hello: dict) -> dict:
 class Locator:
     """One locate service on the Halo."""
 
-    def __init__(self, halo: Halo, instance: str):
-        self.halo, self.instance = halo, instance       # settings.NAME allows no shell characters in the instance
+    def __init__(self, halo: Halo, instance: str, focal: float):
+        self.halo, self.instance, self.focal = halo, instance, focal    # settings.NAME allows no shell characters
         self.remote = Remote(halo.host)
         self.process, self.recent = None, deque(maxlen=30)
 
-    def start(self, forget_camera: str | None = None) -> None:
-        forget = f" --forget-camera {forget_camera}" if forget_camera else ""
+    def start(self) -> None:
         self.process = self.remote.start(
             f"cd {self.halo.app} && exec {self.halo.python} -u -m robomap.locator.service --instance {self.instance} "
-            f"--root {self.halo.root} --radius {self.halo.radius:g}{forget}")
+            f"--root {self.halo.root} --radius {self.halo.radius:g} --focal {self.focal:g}")
         threading.Thread(target=show_lines, daemon=True, args=(
             self.process.stderr, f"halo {self.instance}", lambda line: not GLOG_LINE.match(line), self.recent)).start()
 
@@ -87,25 +86,25 @@ class Locator:
 
 
 class Link(threading.Thread):
-    """Keeps the locate service of one camera running, and moves its pictures and answers. `mount` is the body mount
-    of the camera (settings.Mount as a dict): the locate service turns the camera pose into the pose of the wearer."""
+    """Keeps the locate service of one camera running, and moves its pictures and answers. `focal` is the calibrated
+    focal length of the camera in pixels. `mount` is the body mount of the camera (settings.Mount as a dict): the
+    locate service turns the camera pose into the pose of the wearer."""
 
-    def __init__(self, tracker: Tracker, halo: Halo, camera: str, forget_focal: bool = False, recorder=None,
-                 mount: dict | None = None):
+    def __init__(self, tracker: Tracker, halo: Halo, camera: str, focal: float, recorder=None, mount: dict | None = None):
         super().__init__(daemon=True)
         self.tracker, self.camera, self.recorder, self.mount = tracker, camera, recorder, mount
-        self.locator, self.forget_focal = Locator(halo, camera), forget_focal
+        self.locator = Locator(halo, camera, focal)
 
     def run(self) -> None:
         while not self.tracker.stopping:
             reply = None
             try:
-                self.locator.start(self.camera if self.forget_focal else None)
+                self.locator.start()
                 hello = self.locator.receive()
                 self.tracker.set_venue(venue_of(hello))
                 self.tracker.set_camera(self.camera, "ready", f"Map loaded: {hello['map_frames']} map frames")
                 say(f"camera {self.camera}: map loaded on the Halo in {hello['load_seconds']} s, "
-                    f"{hello['map_frames']} map frames. Saved focal lengths: {hello['cameras'] or 'none yet'}")
+                    f"{hello['map_frames']} map frames. Focal length: {hello['focal']:g} px")
                 while (picture := self.tracker.take(self.camera)) is not None:
                     reply = picture.reply
                     answer = self.tracker.record(self.locator.ask(self.camera, picture.jpeg, self.mount, picture.gravity),
