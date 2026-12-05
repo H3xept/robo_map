@@ -241,10 +241,10 @@ details li + li{margin-top:4px}
   <button class=talk id=talk type=button hidden aria-keyshortcuts=T title="Hold, speak, let go: the agent gets what you say (or hold the T key)">Hold to talk</button>
   <div class=estop>
     <button class=release id=release type=button hidden>Release STOP</button>
-    <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop station control (Esc). Polybot returns to onboard autonomy, not emergency motor-off."><span class=dome>STOP</span><span class=key>Esc</span></button>
+    <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop station control (Esc). Polybot returns to its selected mode: forward idle by default, not emergency motor-off."><span class=dome>STOP</span><span class=key>Esc</span></button>
   </div>
 </header>
-<div class=hazard id=hazard role=status hidden><span>STOP is pressed. New station control is blocked until Release STOP. Polybot returns to onboard autonomy, not emergency motor-off.</span></div>
+<div class=hazard id=hazard role=status hidden><span>STOP is pressed. New station control is blocked until Release STOP. Polybot returns to its selected mode: forward idle by default, not emergency motor-off.</span></div>
 
 <main class=app>
   <section class=floor id=floor aria-label="Floor plan">
@@ -456,7 +456,7 @@ async function sendSpeech(audio, ms) {
     if (!heard.text) {
       alertSet('voice', 'The station heard no words. Speak again.', 'warn');
     } else {
-      const said = [`Heard: “${heard.text}”.`, heard.stopped ? 'The station applied STOP (Polybot returns to onboard autonomy).' : '',
+      const said = [`Heard: “${heard.text}”.`, heard.stopped ? 'The station applied STOP (Polybot returns to its selected tracking mode).' : '',
                     heard.sent ? 'The agent has it; its answer is in the chat.' : `The agent did not get it: ${heard.error}`];
       alertSet('voice', said.filter(Boolean).join(' '), heard.sent ? 'info' : 'err');
       if (heard.sent) talk.timer = setTimeout(() => alertSet('voice', ''), 10000);
@@ -982,12 +982,19 @@ const polybotCards = new Map();
 const EMOTIONS = ['curious', 'delighted', 'surprised', 'love', 'sleepy', 'angry', 'sad', 'excited'];
 const AIM_REFRESH_MS = 100, AIM_SECONDS = 0.25;
 function polybotAvailability(entry) {
-  const robot = entry.robot, linked = robot.link === 'ok';
+  const robot = entry.robot, linked = robot.link === 'ok', imuOn = !!robot.imu_mode;
   for (const button of entry.buttons) {
     const capable = (robot.can || []).includes(button.capability);
+    if (button.capability === 'imu_mode' && button.safe) {
+      button.disabled = !capable || !imuOn;     // turning IMU mode off needs no link: the station stops aiming
+      continue;
+    }
     const activeHold = entry.hold && entry.hold.button === button;
-    button.disabled = !linked || !capable || (!button.safe && (stopPressed || robot.transport_hold || !!robot.problem
-      || ((entry.busy > 0 || entry.hold) && !activeHold)));
+    const trackingUnavailable = button.capability === 'face_tracking' &&
+      (!robot.state_live || typeof robot.face_tracking_enabled !== 'boolean' || robot.transport_hold !== false);
+    const steered = imuOn && !button.safe && ['gimbal', 'imu_mode'].includes(button.capability);
+    button.disabled = !linked || !capable || trackingUnavailable || steered || (!button.safe &&
+      (stopPressed || robot.transport_hold || !!robot.problem || ((entry.busy > 0 || entry.hold) && !activeHold)));
   }
   entry.emotion.disabled = !linked || stopPressed || robot.transport_hold || !!robot.problem || entry.busy > 0
     || !!entry.hold || !(robot.can || []).includes('emotion');
@@ -1058,7 +1065,7 @@ function beginAim(entry, button, pan, tilt) {
   aimTick(entry, held);
 }
 function bindAim(entry, button, pan, tilt) {
-  button.title = 'Hold to aim; release returns to onboard autonomy. Every aim expires after 0.25 s.';
+  button.title = 'Hold to aim; release returns to the selected tracking mode. Every aim expires after 0.25 s.';
   button.setAttribute('aria-pressed', 'false');
   button.addEventListener('pointerdown', event => {
     if (event.button !== 0 || event.isPrimary === false) return;
@@ -1097,6 +1104,9 @@ function polybotCard(robot) {
     const row = label => { element('dt', '', label, list); return element('dd', '', '', list); };
     entry.phase = row('command phase');
     entry.holdState = row('transport hold');
+    entry.trackingState = row('face tracking mode');
+    entry.imuState = row('IMU mode');
+    entry.idleHome = row('calibrated idle home');
     entry.promptState = row('onboard prompt');
     entry.readback = row('readback');
     entry.position = row('position');
@@ -1114,6 +1124,15 @@ function polybotCard(robot) {
       entry.buttons.push(button);
       return button;
     };
+    const tracking = element('div', 'acts', null, controls);
+    makeButton(tracking, 'Enable face tracking', 'face_tracking', false,
+      () => polybotPost(entry, 'face_tracking', {enabled: true}));
+    makeButton(tracking, 'Disable / park forward', 'face_tracking', true,
+      () => polybotPost(entry, 'face_tracking', {enabled: false}));
+    const imu = element('div', 'acts', null, controls);
+    makeButton(imu, 'IMU mode on', 'imu_mode', false, () => polybotPost(entry, 'imu_mode', {enabled: true}));
+    makeButton(imu, 'IMU mode off', 'imu_mode', true, () => polybotPost(entry, 'imu_mode', {enabled: false}));
+    element('p', 'polybot-note', 'IMU mode: the voice stick aims the head until IMU mode off, release, resume, disable or STOP. The side button (B) of the stick sets the centre.', controls);
     const emotionRow = element('label', '', 'Emotion', controls);
     entry.emotion = element('select', '', null, emotionRow);
     entry.emotion.setAttribute('aria-label', `${name} emotion`);
@@ -1130,13 +1149,13 @@ function polybotCard(robot) {
     }
     const gestures = element('div', 'acts', null, controls);
     for (const action of ['release', 'resume', 'nod', 'shake', 'scan']) {
-      makeButton(gestures, action === 'release' ? 'Release aim' : action === 'resume' ? 'Resume autonomy' : action,
+      makeButton(gestures, action === 'release' ? 'Release aim' : action === 'resume' ? 'Resume selected mode' : action,
         'gimbal', ['release', 'resume'].includes(action), () => {
           endAim(entry);
           return polybotPost(entry, 'gimbal', {action});
         });
     }
-    element('p', 'polybot-note', 'Release, resume and STOP return to onboard autonomy, not emergency motor-off. Autonomous tracking may move.', controls);
+    element('p', 'polybot-note', 'Release, resume and STOP return to the selected mode: static forward by default, or explicitly enabled tracking. Not emergency motor-off. Disable requests parking; acceptance is not physical completion.', controls);
     const prompts = element('div', 'acts', null, controls);
     for (const action of ['start', 'finish', 'cancel']) {
       makeButton(prompts, {start: 'Start onboard mic', finish: 'Finish / submit', cancel: 'Cancel prompt'}[action],
@@ -1160,7 +1179,7 @@ function polybotCard(robot) {
     polybotCards.set(name, entry);
   }
   entry.robot = robot;
-  if (robot.link !== 'ok' || stopPressed || robot.transport_hold || robot.problem || !(robot.can || []).includes('gimbal')) endAim(entry);
+  if (robot.link !== 'ok' || stopPressed || robot.transport_hold || robot.problem || robot.imu_mode || !(robot.can || []).includes('gimbal')) endAim(entry);
   entry.link.replaceChildren(element('span', `lamp ${robot.link === 'ok' ? 'ok' : 'lost'}`),
     document.createTextNode(robot.link === 'ok' ? 'link ok' : 'link lost'));
   entry.problem.textContent = robot.problem || '';
@@ -1168,6 +1187,13 @@ function polybotCard(robot) {
   entry.phase.textContent = robot.command_phase || 'unknown';
   entry.holdState.textContent = robot.transport_hold == null ? 'unknown' : JSON.stringify(robot.transport_hold);
   entry.promptState.textContent = robot.command_phase || 'unknown (status not reported)';
+  entry.trackingState.textContent = !robot.state_live ? 'unavailable (no fresh tracker state)'
+    : typeof robot.face_tracking_enabled !== 'boolean' ? 'unsupported: upgrade onboard tracker'
+    : robot.face_tracking_enabled ? 'enabled: autonomous behavior' : 'disabled: static forward idle';
+  const imu = robot.imu_mode;
+  entry.imuState.textContent = !imu ? 'off' : `on · stick ${imu.stick}${imu.stick_age_s == null ? '' : ` (${imu.stick_age_s} s)`}`
+    + ` · aim ${imu.aim ? `pan ${imu.aim.pan}, tilt ${imu.aim.tilt}` : 'none yet'}${imu.problem ? ` · ${imu.problem}` : ''}`;
+  entry.idleHome.textContent = JSON.stringify({pan_us: robot.idle_pan_us ?? null, tilt_us: robot.idle_tilt_us ?? null});
   entry.readback.textContent = JSON.stringify({pan_us: robot.pan_us ?? null, tilt_us: robot.tilt_us ?? null,
     target: robot.target ?? null, expression: robot.expression ?? null});
   entry.position.textContent = robot.pose ? `${nearText(robot.nearest_place)}, ${ageText(robot.pose.age_s * 1000)} old`

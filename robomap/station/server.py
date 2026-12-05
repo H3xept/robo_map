@@ -15,16 +15,19 @@ On the loopback of the Mac (port 8780 by default):
   POST /api/stop, /api/release               the STOP button
   POST /api/sim/add                          a new simulated robot on a random point of the floor (sim.py)
   POST /api/sim/remove      {"robot": "sim-1"}: remove a simulated robot
-  POST /api/command         {"tool": "goto", "follow", "emotion", "gimbal" or "prompt", "arguments": {...}}:
+  POST /api/command         {"tool": "goto", "follow", "emotion", "gimbal", "prompt", "face_tracking" or "imu_mode",
+                            "arguments": {...}}:
                             the same tools as the agent; the response is the state with actual SDK `answer`
   POST /api/chat            {"text": "..."}: one message to the OpenClaw agent; the response is {"answer": "..."} (chat.py)
   POST /api/speech          audio of a person (Content-Type audio/...); only with [voice] in station.toml (voice.py)
   POST /mcp                 the tools of the agent (Model Context Protocol, streamable HTTP)
 
-On the network (port 8781, only when station.toml has a camera of the kind push, or [voice] and an [inbox] token),
-with the header "Authorization: Bearer <inbox token>":
+On the network (port 8781, only when station.toml has a camera of the kind push, or [voice] or [polybot] or
+[lamp] imu, and an [inbox] token), with the header "Authorization: Bearer <inbox token>":
   POST /api/picture?camera=<name>   one JPEG of a push camera
   POST /api/speech                  audio of a voice device, for example the StickS3 (robomap/devices/stick_voice)
+  POST /api/stick                   {"yaw_deg", "pitch_deg", "zero"}: the orientation of the voice stick; the answer
+                                    {"imu_mode": true or false, ...} tells it whether IMU mode is on (stick_imu.py)
 
 A picture may come as a snapshot of a board on WiFi (robomap/devices/maixcam_snapshot.py), with three more headers:
   X-Snapshot-Age-Ms   milliseconds from the moment the camera took the picture to the start of the request. The station
@@ -38,7 +41,6 @@ import json
 import math
 import queue
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -60,7 +62,8 @@ MAX_BODY = 8_000_000         # bytes; a 1280 x 720 JPEG of the MaixCAM2 has abou
 ANSWER_WAIT_S = 120
 MAX_AGE_MS = 60_000          # an older snapshot is a mistake of the sender
 MAX_MOTION = 1_000           # IMU samples in one X-Motion header; the board sends 10 per second
-DASHBOARD_TOOLS = ("goto", "follow", "emotion", "gimbal", "prompt")
+DASHBOARD_TOOLS = ("goto", "follow", "emotion", "gimbal", "prompt", "face_tracking", "imu_mode")
+INBOX_PATHS = ("/api/picture", "/api/speech", "/api/stick")
 
 
 def json_object(body: bytes) -> dict:
@@ -115,6 +118,9 @@ def motion_of(headers, now: int) -> list[tuple[int, float, float]]:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # The header and the body of an answer are two writes. With Nagle, the body waits for the ACK of the header,
+    # and a device that delays its ACK (the voice stick) gets each answer up to 200 ms late.
+    disable_nagle_algorithm = True
     tracker: Tracker
     fleet: Fleet
     chat: Chat
@@ -149,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.token is not None:
-            self.reply(404, {"error": "this port takes pictures and speech only"})
+            self.reply(404, {"error": "this port takes pictures, speech and stick readings only"})
             return
         if self.foreign():
             return
@@ -224,13 +230,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         started = self.tracker.clock()            # before the body, which takes seconds on a slow WiFi
-        imu_started = time.monotonic()
         url = urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
-        if url.path == "/api/lamp-imu" and not 0 < length <= 1024:
-            self.close_connection = True
-            self.reply(413, {"error": "IMU request must be 1..1024 bytes"})
-            return
         if length > MAX_BODY:
             self.close_connection = True
             self.reply(413, {"error": f"more than {MAX_BODY} bytes"})
@@ -239,24 +240,14 @@ class Handler(BaseHTTPRequestHandler):
         kind = self.headers.get_content_type()
         if self.token is not None:
             sent = self.headers.get("Authorization", "")
-            if url.path not in ("/api/picture", "/api/speech", "/api/lamp-imu"):
-                self.reply(404, {"error": "this port takes pictures, speech and authenticated lamp IMU only"})
+            if url.path not in INBOX_PATHS:
+                self.reply(404, {"error": "this port takes pictures, speech and stick readings only"})
             elif not hmac.compare_digest(sent.encode(), f"Bearer {self.token}".encode()):
                 self.reply(401, {"error": "send the inbox token: Authorization: Bearer <token>"})
-            elif url.path == "/api/lamp-imu":
-                if kind != "application/json":
-                    self.reply(415, {"error": "send application/json"})
-                elif time.monotonic() - imu_started > .1:
-                    self.reply(409, {"error": "IMU request body stale; release A and engage again"})
-                else:
-                    try:
-                        answer = self.fleet.lamp_imu(json_object(body))
-                    except Refused as error:
-                        self.reply(409, {"error": str(error)})
-                    else:
-                        self.reply(200, answer)
             elif url.path == "/api/speech":
                 self.speech(body, kind)
+            elif url.path == "/api/stick":
+                self.stick(body, kind)
             else:
                 self.picture(parse_qs(url.query), body, kind, started)
             return
@@ -353,6 +344,17 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(504, {"error": f"no answer from the locator within {ANSWER_WAIT_S} s"})
         else:
             self.reply(502 if "error" in reply.answer else 200, reply.answer)
+
+    def stick(self, body: bytes, kind: str) -> None:
+        if kind != "application/json":
+            self.reply(415, {"error": "send application/json"})
+            return
+        try:
+            answer = self.fleet.stick_reading(json_object(body))
+        except ValueError as error:
+            self.reply(400, {"error": str(error)})
+            return
+        self.reply(200, answer)
 
     def speech(self, audio: bytes, kind: str) -> None:
         if self.voice is None:

@@ -50,8 +50,9 @@ agent, and `just board install <camera>` puts the snapshot app on a MaixCAM2 tha
 [docs/runbook.md](docs/runbook.md) has the steps for each camera and robot, the acceptance test, and how to
 build a map.
 
-For Polybot controls, add `[polybot]` to `station.toml` and install its restricted helper once with
-`python3 -m robomap.station.polybot_install --config station.toml`. See the [Polybot setup](docs/runbook.md#polybot-controllable-shoulderbot).
+For Polybot controls, add `[polybot]` to `station.toml` and deploy its bridge and default-off tracker with
+`python3 -m robomap.station.polybot_install --config station.toml`. This restarts the tracker into calibrated forward idle.
+See the [Polybot setup](docs/runbook.md#polybot-controllable-shoulderbot).
 
 For the Autonomous lamp, add `[lamp]` with `host = "lamp-340d.local"` and install only the optional
 client with `python3 -m pip install -e '.[lamp]'`. The label suffix is a device identity, not a password.
@@ -64,11 +65,11 @@ See [lampOS setup and safety](docs/runbook.md#lampos-autonomous-lamp) before ena
 | MaixCAM2 on the USB cable of the Mac | The station starts the camera program over ssh | Works |
 | MaixCAM2 worn on the body, on a power bank | A snapshot app on the board starts at boot and posts the steadiest frame with gravity and IMU samples over WiFi; `python3 -m robomap.station.board install` sets it up | Gives the position and heading of the wearer, and an IMU fused path at 10 positions per second |
 | Shoulder robot (`[shoulder]`, read-only; Orange Pi, camera on a gimbal) | Pictures over WiFi; the station reads its tracking state | Position and state only; use `[polybot]` below for controls |
-| Polybot / shoulderbot | A fixed SSH control bridge uses the existing tracker owner and its authenticated protocol | Eight emotions, bounded gimbal override/gestures, onboard prompt start/finish/cancel, face tracking on/off (off by default); no S3 changes |
+| Polybot / shoulderbot | A fixed SSH control bridge uses the existing tracker owner and its authenticated protocol | Forward-facing idle by default; MCP face-tracking enable/disable, eight emotions, bounded gimbal override/gestures, prompt controls, and IMU mode (the voice stick steers the head) |
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave, and draw the graph of a spoken function such as "x squared" in the air |
 | Autonomous lamp (current Rust lampOS) | Official developer kit, Foxglove JSON bridge on port 8765 | Agent state, skill-priority gestures, borrowed ring and exact speech; source/fixture verified only, no live hardware test |
 | Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); a spoken "stop" stops the robots at once |
-| Voice / lamp-control stick (M5Stack StickS3) | Voice is the boot default; explicit volatile lamp mode clutches bounded IMU yaw/pitch through a separately paired body lease | Voice retains prior hardware test; new IMU is offline-fixture verified only, requires `[lamp] manual`, body pairing and inbox token |
+| Voice stick (M5Stack StickS3) | Hold the front button and speak; the stick sends the audio to the station over WiFi | Optional (`[voice]` and an `[inbox]` token); tested on the stick. In IMU mode it also aims the head of one robot: the Polybot (`[polybot]`) or the lamp (`[lamp] imu` and a body pairing); both need an `[inbox]` token and are not yet tested on the robot |
 | Simulated robots | Press + Sim robot on the dashboard; the station moves them on the floor plan | Up to 6; each walks at random until the dashboard or the agent sends goto (a setpoint) or follow (a path) |
 
 ## Where things are

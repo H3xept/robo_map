@@ -36,6 +36,7 @@ class Mount:
 class Camera:
     name: str
     kind: str                                       # maixcam-usb: the station starts the camera over ssh; push: the device posts
+    focal_px: float                                 # calibrated focal length, in pixels at the size of the pictures it sends
     host: str = "root@10.15.125.1"                  # maixcam-usb only
     fps: float = 2.0                                # maixcam-usb, and the board app that robomap.station.board installs
     mount: Mount | None = None                      # [camera.mount]: the camera is worn on the body
@@ -82,7 +83,7 @@ class Polybot:
 class Lamp:
     host: str = "lamp-340d.local"                    # public label suffix, not an SDK password
     name: str = "lamp"
-    manual: bool = False                            # explicit StickS3 paired/leased motion; never bridge gaze
+    imu: bool = False                               # IMU mode: the voice stick aims the head through a paired body lease
     pairing: str = ""                               # optional exact paired lamp ID; otherwise match host
 
 
@@ -198,6 +199,8 @@ def check(settings: Settings) -> None:
     for camera in settings.cameras:
         if camera.kind not in CAMERA_KINDS:
             raise SettingsError(f"camera {camera.name}: kind must be one of {', '.join(CAMERA_KINDS)}")
+        if camera.focal_px <= 0:
+            raise SettingsError(f"camera {camera.name}: focal_px must be the calibrated focal length in pixels, more than 0")
         mount = camera.mount
         if mount and not (-180 <= mount.yaw_deg <= 180 and abs(mount.forward_m) <= 1 and abs(mount.left_m) <= 1):
             raise SettingsError(f"camera {camera.name} mount: yaw_deg must be -180 to 180, and forward_m and left_m "
@@ -208,8 +211,8 @@ def check(settings: Settings) -> None:
         if settings.shoulder and settings.shoulder.camera else []
     if settings.lamp and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", settings.lamp.host):
         raise SettingsError("[lamp] host must be a hostname or IPv4 address, without a URL, password or port")
-    if settings.lamp and settings.lamp.manual and not settings.inbox.token:
-        raise SettingsError("[lamp] manual needs [inbox] token for the StickS3 control endpoint")
+    if settings.lamp and settings.lamp.imu and not settings.inbox.token:
+        raise SettingsError("[lamp] imu needs [inbox] token: the voice stick sends its readings to the inbox")
     if settings.polybot:
         if not settings.polybot.host or settings.polybot.host.startswith("-") or re.search(r"[\x00-\x20\x7f]", settings.polybot.host):
             raise SettingsError("[polybot] host must be one SSH destination, such as orangepi@192.168.117.167")
@@ -237,7 +240,7 @@ def load(path: Path | None) -> Settings:
     if path is None:
         path = ROOT / "station.toml"
         if not path.exists():
-            return Settings(cameras=[Camera("maixcam", "maixcam-usb")])
+            return Settings(cameras=[Camera("maixcam", "maixcam-usb", 745.0)])
     try:
         return parse(path.read_text())
     except OSError as error:
