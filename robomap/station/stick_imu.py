@@ -1,9 +1,10 @@
-"""IMU mode: the voice stick (M5Stack StickS3) steers the Polybot gimbal with its motion sensor (IMU).
+"""IMU mode: the voice stick (M5Stack StickS3) steers one robot with its motion sensor (IMU): the gimbal of a
+Polybot, or the head of the lamp (lamp_imu.py).
 
-A command turns IMU mode on for one Polybot: the tool imu_mode of the agent or the dashboard (agent_tools.py). From
-then on, the fleet turns each new reading of the stick into a gimbal aim, until a command turns IMU mode off. These
-commands turn it off: imu_mode with enabled false, STOP (the button, the stop tool or a stop word), gimbal release
-or resume, and face_tracking with enabled false.
+A command turns IMU mode on for one robot: the tool imu_mode of the agent or the dashboard (agent_tools.py). From
+then on, the fleet turns each new reading of the stick into an aim, until a command turns IMU mode off. These
+commands turn it off: imu_mode with enabled false, STOP (the button, the stop tool or a stop word), and for a
+Polybot also gimbal release or resume, and face_tracking with enabled false. A lamp refusal turns it off too.
 
 The stick (devices/stick_voice) posts its orientation to the inbox of the station, POST /api/stick, 10 times per
 second while IMU mode is on and once per second while it is off. The answer tells the stick whether IMU mode is on.
@@ -15,9 +16,11 @@ second while IMU mode is on and once per second while it is off. The answer tell
 The first reading after IMU mode turns on is the centre too. The pan is the turn away from the centre; the tilt is
 the elevation itself. So a stick that lies flat, screen up, with its front end toward the centre aims forward.
 
-Each aim is a gimbal aim that holds for HOLD_S. A stick that goes silent for FRESH_S aims nothing more, so the
-last aim ends and Polybot returns to its selected tracking mode. IMU mode stays on: the next reading aims again.
-An expression (an emotion, a nod, a shake or a scan) pauses the aims until it ends (agent_tools.py).
+Each aim is a normalized aim (pan, tilt), each -1000 to 1000. For a Polybot it is a gimbal aim that holds for
+HOLD_S; the lamp turns it into degrees around its live pose (lamp_imu.py). A stick that goes silent for FRESH_S
+aims nothing more, so the last aim ends: Polybot returns to its selected tracking mode, and the lamp releases its
+body lease. IMU mode stays on: the next reading aims again. An expression of a Polybot (an emotion, a nod, a shake
+or a scan) pauses the aims until it ends (agent_tools.py).
 """
 import math
 
@@ -25,7 +28,7 @@ import math
 # PAN_FULL_DEG aims at pan 1000; the front end up by TILT_FULL_DEG aims at tilt -1000.
 PAN_FULL_DEG = 40.0
 TILT_FULL_DEG = 30.0
-AIM_S = 0.1                 # one aim per this time
+AIM_S = 0.1                 # one Polybot aim per this time
 HOLD_S = 0.5                # each aim holds this long: the dead-man of the Polybot helper (devices/polybot_sidecar.py)
 FRESH_S = 0.6               # an older reading aims nothing; a venue WiFi delays some readings of the stick 0.5 s
 RETRY_S = 0.2               # after a refused or unknown aim, the next aim waits this long
@@ -61,17 +64,19 @@ class StickImu:
 
     def __init__(self, clock):
         self.clock = clock                  # seconds
-        self.robot: str | None = None       # the Polybot in IMU mode; None: IMU mode is off
+        self.robot: str | None = None       # the robot in IMU mode; None: IMU mode is off
         self.reading: tuple[float, float, float] | None = None     # (time, yaw_deg, pitch_deg), the newest
         self.zero: float | None = None      # the yaw_deg of pan 0
         self.aim: tuple[int, int] | None = None                     # the last aim that the tracker accepted
         self.problem = ""                   # why the last aim failed; empty after an accepted aim
         self.next_at = -math.inf            # the time of the next aim
+        self.every = AIM_S                  # the time from one aim to the next, for the robot in IMU mode
         self.session = 0                    # counts each start, stop and pause: the outcome of an older aim is stale
         self.paused = False                 # an expression plays: no aims until it ends
 
-    def start(self, robot: str) -> None:
+    def start(self, robot: str, every: float = AIM_S) -> None:
         self.robot, self.zero, self.aim, self.problem, self.next_at = robot, None, None, "", -math.inf
+        self.every = every
         self.paused = False
         self.session += 1
 
@@ -113,7 +118,7 @@ class StickImu:
         taken, yaw, pitch = self.reading
         if now - taken > FRESH_S:
             return None
-        self.next_at = now + AIM_S
+        self.next_at = now + self.every
         return (self.session, self.robot, *aim_of(yaw, pitch, self.zero))
 
     def aimed(self, session: int, aim: tuple[int, int] | None, problem: str = "") -> None:
