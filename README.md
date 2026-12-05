@@ -49,13 +49,17 @@ agent, and `just board install <camera>` puts the snapshot app on a MaixCAM2 tha
 [docs/runbook.md](docs/runbook.md) has the steps for each camera and robot, the acceptance test, and how to
 build a map.
 
+For Polybot controls, add `[polybot]` to `station.toml` and install its restricted helper once with
+`python3 -m robomap.station.polybot_install --config station.toml`. See the [Polybot setup](docs/runbook.md#polybot-controllable-shoulderbot).
+
 ## What it supports
 
 | Device | How it connects | State |
 |---|---|---|
 | MaixCAM2 on the USB cable of the Mac | The station starts the camera program over ssh | Works |
 | MaixCAM2 worn on the body, on a power bank | A snapshot app on the board starts at boot and posts the steadiest frame with gravity over WiFi; `python3 -m robomap.station.board install` sets it up | Gives the position and heading of the wearer |
-| Shoulder robot (Orange Pi, camera on a gimbal) | Pictures over WiFi; the station reads its tracking state | Position and state only; no commands |
+| Shoulder camera (`[shoulder]`, read-only) | Pictures over WiFi; the station reads its tracking state | Position and state only; use `[polybot]` below for controls |
+| Polybot / shoulderbot | A fixed SSH control bridge uses the existing tracker owner and its authenticated protocol | Eight emotions, bounded gimbal override/gestures, onboard prompt start/finish/cancel; no S3 changes |
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave |
 | Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); a spoken "stop" stops the robots at once |
 | Voice stick (M5Stack StickS3) | Hold the front button and speak; the stick sends the audio to the station over WiFi | Optional (`[voice]` and an `[inbox]` token); tested on the stick |

@@ -5,7 +5,7 @@
 <meta name=viewport content="width=device-width,initial-scale=1">
 <style>
 /* robo_map: the venue floor seen from the control console.
-   Concrete floor with yellow spike-tape marks, machine-green console, a real emergency stop. */
+   Concrete floor with yellow spike-tape marks, machine-green console, a station STOP control. */
 :root{
   --enamel:#2C3833; --enamel-2:#35433D; --enamel-line:#46564F;
   --paint:#E9EDE6; --paint-muted:#A5B3AC;
@@ -123,6 +123,12 @@ details li + li{margin-top:4px}
 .panel h2 .tool-btn{margin-left:auto;letter-spacing:0;text-transform:none;align-self:center}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
 .acts .danger{margin-left:auto}
+.polybot-controls{display:flex;flex-direction:column;gap:7px}
+.polybot-controls label{display:flex;align-items:center;gap:8px;font-size:13px}
+.polybot-controls select{min-width:0;background:var(--enamel);color:var(--paint);border:1px solid var(--enamel-line);border-radius:4px;padding:4px;font:inherit}
+.gimbal-pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;width:100%;max-width:260px}
+.gimbal-pad button{touch-action:none;user-select:none;-webkit-user-select:none;min-width:0;min-height:36px;padding:6px 2px;white-space:normal;font-size:12px}
+.polybot-note{margin:0;font-size:12px;color:var(--paint-muted);overflow-wrap:anywhere}
 .pickbar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 24px);background:var(--floor-ink);color:var(--paint);border-left:5px solid var(--tape);border-radius:4px;padding:7px 8px 7px 12px;box-shadow:0 4px 14px #0004;font-size:13px}
 .pickbar span{margin-right:4px}
 .floor.picking #over{cursor:crosshair}
@@ -209,10 +215,10 @@ details li + li{margin-top:4px}
   <button class=talk id=talk type=button hidden aria-keyshortcuts=T title="Hold, speak, let go: the agent gets what you say (or hold the T key)">Hold to talk</button>
   <div class=estop>
     <button class=release id=release type=button hidden>Release STOP</button>
-    <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop every robot now (Esc)"><span class=dome>STOP</span><span class=key>Esc</span></button>
+    <button class=stop id=stop type=button aria-keyshortcuts=Escape title="Stop station control (Esc). Polybot returns to onboard autonomy, not emergency motor-off."><span class=dome>STOP</span><span class=key>Esc</span></button>
   </div>
 </header>
-<div class=hazard id=hazard role=status hidden><span>STOP is pressed. No robot moves until you press Release STOP.</span></div>
+<div class=hazard id=hazard role=status hidden><span>STOP is pressed. New station control is blocked until Release STOP. Polybot returns to onboard autonomy, not emergency motor-off.</span></div>
 
 <main class=app>
   <section class=floor id=floor aria-label="Floor plan">
@@ -331,7 +337,7 @@ function showStop(pressed) {
   $('hazard').hidden = !pressed;
   $('release').hidden = !pressed;
   $('stop').classList.toggle('pressed', pressed);
-  $('stop').firstElementChild.textContent = pressed ? 'STOPPED' : 'STOP';
+  $('stop').firstElementChild.textContent = pressed ? 'STOP HELD' : 'STOP';
   $('stop').setAttribute('aria-pressed', String(pressed));
 }
 
@@ -343,6 +349,11 @@ function showMode(mode) {
 }
 
 async function command(path, verb) {
+  if (path === '/api/stop') {
+    stopPressed = true;
+    showStop(true);
+    endAllAims();
+  }
   try {
     const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
     const body = await response.json().catch(() => ({}));
@@ -409,7 +420,7 @@ async function sendSpeech(audio, ms) {
     if (!heard.text) {
       alertSet('voice', 'The station heard no words. Speak again.', 'warn');
     } else {
-      const said = [`Heard: “${heard.text}”.`, heard.stopped ? 'The station stopped every robot.' : '',
+      const said = [`Heard: “${heard.text}”.`, heard.stopped ? 'The station applied STOP (Polybot returns to onboard autonomy).' : '',
                     heard.sent ? 'The agent has it; its answer is in the chat.' : `The agent did not get it: ${heard.error}`];
       alertSet('voice', said.filter(Boolean).join(' '), heard.sent ? 'info' : 'err');
       if (heard.sent) talk.timer = setTimeout(() => alertSet('voice', ''), 10000);
@@ -440,6 +451,7 @@ async function poll() {
     alertSet('poll', '');
     onState(state);
   } catch (error) {
+    endAllAims();
     alertSet('poll', polledAt
       ? `The station does not answer. The panel shows the state of ${ageText(Date.now() - polledAt)} ago.`
       : 'The station does not answer. Start it with python3 -m robomap.station.');
@@ -710,10 +722,13 @@ function showPeople(people) {
 function showRobots(robots) {
   $('robots-n').textContent = robots.length || '';
   if (!robots.length) {
-    $('robots').replaceChildren(element('p', 'empty', 'This station has no robots. Press + Sim robot for a simulated one, or add an [arm], [shoulder] or [[robot]] section to station.toml to connect a real one.'));
+    endAllAims();
+    polybotCards.clear();
+    $('robots').replaceChildren(element('p', 'empty', 'This station has no robots. Press + Sim robot for a simulated one, or add an [arm], [shoulder], [polybot] or [[robot]] section to station.toml to connect a real one.'));
     return;
   }
-  $('robots').replaceChildren(...robots.map(robot => {
+  const cards = robots.map(robot => {
+    if (robot.kind === 'polybot') return polybotCard(robot);
     const card = element('article', 'card');
     const head = element('header', '', null, card);
     if (robot.camera) {
@@ -751,7 +766,19 @@ function showRobots(robots) {
     else can.textContent = 'none: the station only reads it';
     if (robot.kind === 'sim') card.append(simButtons(robot.robot));
     return card;
-  }));
+  });
+  // Keep real control nodes attached across polling: replacing a held button loses pointer capture.
+  cards.forEach((card, index) => {
+    const old = $('robots').children[index];
+    if (old !== card) {
+      if (old) $('robots').replaceChild(card, old); else $('robots').append(card);
+    }
+  });
+  while ($('robots').children.length > cards.length) $('robots').lastElementChild.remove();
+  for (const [name, entry] of polybotCards) if (!robots.some(r => r.robot === name && r.kind === 'polybot')) {
+    endAim(entry);
+    polybotCards.delete(name);
+  }
   for (const name of simActs.keys()) if (!robots.some(r => r.robot === name)) simActs.delete(name);
 }
 
@@ -801,6 +828,7 @@ function drawCameraRows() {
 
 function onState(state) {
   stopPressed = !!state.stop_pressed;
+  if (stopPressed) endAllAims();
   showStop(stopPressed);
   if (state.voice !== undefined) $('talk').hidden = !state.voice;
   if (state.mode) showMode(state.mode);
@@ -820,6 +848,206 @@ function onState(state) {
     drawRoutes();
   }
   if (typeof state.chat === 'boolean' && (state.chat !== chatOn || !chatKnown)) { chatOn = state.chat; chatKnown = true; drawChat(false); }
+}
+
+// Real Polybot controls share the fleet tools and state path. No browser microphone is used by this panel.
+const polybotCards = new Map();
+const EMOTIONS = ['curious', 'delighted', 'surprised', 'love', 'sleepy', 'angry', 'sad', 'excited'];
+const AIM_REFRESH_MS = 100, AIM_SECONDS = 0.25;
+function polybotAvailability(entry) {
+  const robot = entry.robot, linked = robot.link === 'ok';
+  for (const button of entry.buttons) {
+    const capable = (robot.can || []).includes(button.capability);
+    const activeHold = entry.hold && entry.hold.button === button;
+    button.disabled = !linked || !capable || (!button.safe && (stopPressed || robot.transport_hold || !!robot.problem
+      || ((entry.busy > 0 || entry.hold) && !activeHold)));
+  }
+  entry.emotion.disabled = !linked || stopPressed || robot.transport_hold || !!robot.problem || entry.busy > 0
+    || !!entry.hold || !(robot.can || []).includes('emotion');
+}
+
+async function polybotPost(entry, tool, args, update = true, quiet = false) {
+  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 2000);
+  entry.busy++;
+  polybotAvailability(entry);
+  try {
+    const response = await fetch('/api/command', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({tool, arguments: {robot: entry.name, ...args}}), signal: controller.signal, keepalive: true});
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || `the station answered ${response.status}`);
+    if (!quiet) {
+      entry.receipt.textContent = `Tracker result (acceptance only): ${JSON.stringify(body.answer)}`;
+      alertSet(`polybot-${entry.name}`, '');
+    }
+    if (update) onState(body);
+    return body.answer;
+  } catch (error) {
+    entry.receipt.textContent = `Refused or unknown outcome: ${error.message}. No automatic retry.`;
+    alertSet(`polybot-${entry.name}`, `${entry.name}: ${error.message}. Outcome may be unknown; no automatic retry.`);
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    entry.busy--;
+    polybotAvailability(entry);
+  }
+}
+
+function releaseAim(entry) {
+  // An exit is a fresh safe release, not a retry of the possibly accepted aim.
+  return polybotPost(entry, 'gimbal', {action: 'release'}, false, true).catch(() => {});
+}
+function endAim(entry) {
+  const held = entry.hold;
+  if (!held) return;
+  entry.hold = null;
+  clearTimeout(held.timer);
+  held.button.setAttribute('aria-pressed', 'false');
+  releaseAim(entry);
+}
+function endAllAims() {
+  for (const entry of polybotCards.values()) endAim(entry);
+}
+async function aimTick(entry, held) {
+  if (entry.hold !== held) return;
+  const started = Date.now();
+  try {
+    await polybotPost(entry, 'gimbal', {action: 'aim', pan: held.pan, tilt: held.tilt, seconds: AIM_SECONDS}, false);
+  } catch {
+    endAim(entry);
+  } finally {
+    if (entry.hold !== held) {
+      // A delayed HTTP request must not leave an override after its release overtook it.
+      releaseAim(entry);
+    } else {
+      held.timer = setTimeout(() => aimTick(entry, held), Math.max(0, AIM_REFRESH_MS - (Date.now() - started)));
+    }
+  }
+}
+function beginAim(entry, button, pan, tilt) {
+  if (entry.hold || entry.busy || button.disabled || document.hidden) return;
+  const held = {button, pan, tilt, timer: 0};
+  entry.hold = held;
+  button.setAttribute('aria-pressed', 'true');
+  aimTick(entry, held);
+}
+function bindAim(entry, button, pan, tilt) {
+  button.title = 'Hold to aim; release returns to onboard autonomy. Every aim expires after 0.25 s.';
+  button.setAttribute('aria-pressed', 'false');
+  button.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || event.isPrimary === false) return;
+    event.preventDefault();
+    try { button.setPointerCapture(event.pointerId); } catch { return; }
+    beginAim(entry, button, pan, tilt);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) button.addEventListener(type, () => endAim(entry));
+  button.addEventListener('keydown', event => {
+    if (![' ', 'Enter'].includes(event.key)) return;
+    event.preventDefault();
+    if (!event.repeat) beginAim(entry, button, pan, tilt);
+  });
+  button.addEventListener('keyup', event => {
+    if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); endAim(entry); }
+  });
+  button.addEventListener('contextmenu', event => { event.preventDefault(); endAim(entry); });
+}
+addEventListener('blur', endAllAims);
+addEventListener('pagehide', endAllAims);
+document.addEventListener('visibilitychange', () => { if (document.hidden) endAllAims(); });
+
+function polybotCard(robot) {
+  const name = robot.robot;
+  let entry = polybotCards.get(name);
+  if (!entry) {
+    const card = element('article', 'card');
+    card.setAttribute('aria-label', `${name}, real Polybot controls`);
+    entry = {name, card, robot, busy: 0, hold: null, buttons: []};
+    const head = element('header', '', null, card);
+    element('span', 'name', name, head);
+    element('span', 'kind', 'Polybot · real', head);
+    entry.link = element('span', 'link', '', head);
+    entry.problem = element('p', 'problem', '', card);
+    const list = element('dl', '', null, card);
+    const row = label => { element('dt', '', label, list); return element('dd', '', '', list); };
+    entry.phase = row('command phase');
+    entry.holdState = row('transport hold');
+    entry.promptState = row('onboard prompt');
+    entry.readback = row('readback');
+    entry.position = row('position');
+    entry.can = row('commands');
+    const controls = element('div', 'polybot-controls', null, card);
+    const makeButton = (parent, label, capability, safe, onclick) => {
+      const button = element('button', 'tool-btn', label, parent);
+      button.type = 'button';
+      button.capability = capability;
+      button.safe = safe;
+      if (onclick) button.onclick = () => {
+        if (safe) endAim(entry);
+        onclick().catch(() => { endAim(entry); });
+      };
+      entry.buttons.push(button);
+      return button;
+    };
+    const emotionRow = element('label', '', 'Emotion', controls);
+    entry.emotion = element('select', '', null, emotionRow);
+    entry.emotion.setAttribute('aria-label', `${name} emotion`);
+    for (const mode of EMOTIONS) element('option', '', mode, entry.emotion).value = mode;
+    makeButton(emotionRow, 'Show', 'emotion', false, () => polybotPost(entry, 'emotion', {mode: entry.emotion.value}));
+    element('p', 'polybot-note', 'Hold to aim · normalized target · 0.25 s dead-man holds', controls);
+    const pad = element('div', 'gimbal-pad', null, controls);
+    pad.setAttribute('role', 'group');
+    pad.setAttribute('aria-label', `${name} hold-to-aim gimbal`);
+    for (const [label, pan, tilt] of [['Pan− Tilt−', -500, -500], ['Tilt−', 0, -500], ['Pan+ Tilt−', 500, -500],
+      ['Pan−', -500, 0], ['Center', 0, 0], ['Pan+', 500, 0],
+      ['Pan− Tilt+', -500, 500], ['Tilt+', 0, 500], ['Pan+ Tilt+', 500, 500]]) {
+      bindAim(entry, makeButton(pad, label, 'gimbal', false), pan, tilt);
+    }
+    const gestures = element('div', 'acts', null, controls);
+    for (const action of ['release', 'resume', 'nod', 'shake', 'scan']) {
+      makeButton(gestures, action === 'release' ? 'Release aim' : action === 'resume' ? 'Resume autonomy' : action,
+        'gimbal', ['release', 'resume'].includes(action), () => {
+          endAim(entry);
+          return polybotPost(entry, 'gimbal', {action});
+        });
+    }
+    element('p', 'polybot-note', 'Release, resume and STOP return to onboard autonomy, not emergency motor-off. Autonomous tracking may move.', controls);
+    const prompts = element('div', 'acts', null, controls);
+    for (const action of ['start', 'finish', 'cancel']) {
+      makeButton(prompts, {start: 'Start onboard mic', finish: 'Finish / submit', cancel: 'Cancel prompt'}[action],
+        'prompt', action === 'cancel', () => polybotPost(entry, 'prompt', {action}));
+    }
+    const status = element('button', 'tool-btn', 'Refresh status', prompts);
+    status.type = 'button';
+    status.onclick = async () => {
+      try {
+        const response = await fetch('/api/state', {cache: 'no-store'});
+        if (!response.ok) throw new Error(`status ${response.status}`);
+        onState(await response.json());
+      } catch (error) {
+        endAim(entry);
+        alertSet(`polybot-${name}`, `${name}: status unavailable (${error.message}).`);
+      }
+    };
+    element('p', 'polybot-note', 'Onboard mic starts only when requested. Finish means accepted/submitting, not agent-task completion.', controls);
+    entry.receipt = element('p', 'polybot-note', 'No command sent.', controls);
+    entry.receipt.setAttribute('role', 'status');
+    polybotCards.set(name, entry);
+  }
+  entry.robot = robot;
+  if (robot.link !== 'ok' || stopPressed || robot.transport_hold || robot.problem || !(robot.can || []).includes('gimbal')) endAim(entry);
+  entry.link.replaceChildren(element('span', `lamp ${robot.link === 'ok' ? 'ok' : 'lost'}`),
+    document.createTextNode(robot.link === 'ok' ? 'link ok' : 'link lost'));
+  entry.problem.textContent = robot.problem || '';
+  entry.problem.hidden = !robot.problem;
+  entry.phase.textContent = robot.command_phase || 'unknown';
+  entry.holdState.textContent = robot.transport_hold == null ? 'unknown' : JSON.stringify(robot.transport_hold);
+  entry.promptState.textContent = robot.command_phase || 'unknown (status not reported)';
+  entry.readback.textContent = JSON.stringify({pan_us: robot.pan_us ?? null, tilt_us: robot.tilt_us ?? null,
+    target: robot.target ?? null, expression: robot.expression ?? null});
+  entry.position.textContent = robot.pose ? `${nearText(robot.nearest_place)}, ${ageText(robot.pose.age_s * 1000)} old`
+    : robot.camera ? 'no measured camera position yet' : 'not measured (no configured camera)';
+  entry.can.textContent = (robot.can || []).join(', ') || 'read-only';
+  polybotAvailability(entry);
+  return entry.card;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -963,6 +1191,7 @@ function drawPick() {
 const TABS = ['fleet', 'chat', 'log'];
 let tab = 'fleet';
 function showTab(name) {
+  if (name !== 'fleet') endAllAims();
   tab = TABS.includes(name) ? name : 'fleet';
   for (const t of TABS) {
     $(`tab-${t}`).setAttribute('aria-selected', String(t === tab));
@@ -1002,6 +1231,9 @@ function toolText(tool, a) {
   if (tool === 'wait') return `wait for task ${(a.tasks || []).join(', ')}, ${a.seconds} s at most`;
   if (tool === 'stop') return `stop ${a.robot}`;
   if (tool === 'goto') return `goto ${a.robot} → ${a.place || `x ${a.x}, y ${a.y}`}`;
+  if (tool === 'emotion') return `emotion ${a.robot}: ${a.mode}`;
+  if (tool === 'gimbal') return `gimbal ${a.robot}: ${a.action}${a.action === 'aim' ? ` (${a.pan ?? 0}, ${a.tilt ?? 0}), ${a.seconds ?? 0.25} s` : ''}`;
+  if (tool === 'prompt') return `onboard dictation ${a.robot}: ${a.action}`;
   if (tool === 'follow') {
     const points = (a.points || []).map(p => p.place || `x ${p.x}, y ${p.y}`);
     return `follow ${a.robot} → ${points.length > 3 ? `${points.length} points, to ${points.at(-1)}` : points.join(' → ')}`;
@@ -1291,6 +1523,7 @@ function connect() {
     }
   };
   stream.onerror = () => {
+    endAllAims();
     feedShow('lost', 'Positions: reconnecting…');
     alertSet('stream', 'The live positions stopped: the event stream of the station broke. Reconnecting…');
     if (stream.readyState === EventSource.CLOSED) setTimeout(connect, 2000);

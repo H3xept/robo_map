@@ -47,6 +47,16 @@ fps = 2.0
 # name = "arm"
 # wave = "wave"                       # the motion robomap/station/motions/wave.json (python3 -m robomap.station.motion wave)
 
+# Polybot: the controllable shoulderbot. The station uses trusted SSH and the existing tracker; it never writes PWM.
+# Install its fixed helper once: python3 -m robomap.station.polybot_install --config station.toml
+# [polybot]
+# host = "orangepi@192.168.117.167"
+# name = "polybot"
+# host_key_alias = "10.72.138.143"     # the Pi's existing trusted identity, if stored under its Datasurf address
+# Optional camera: use a configured camera that is not already carried by another robot (see docs/runbook.md).
+#
+# Do not configure the same physical robot under both [polybot] and the read-only [shoulder] adapter below.
+
 # The shoulder robot (Orange Pi with a camera that can yaw and pitch). The station reads its tracking state.
 # [shoulder]
 # host = "orangepi@192.168.117.167"   # ssh address of the Orange Pi; the ssh key of this Mac must log in
