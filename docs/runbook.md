@@ -705,17 +705,23 @@ through its dashboard stream at 640x480 513 px. The head camera of the Gorino ha
 
 ### No fix for a camera
 
-The dashboard shows the inliers and the matches of each answer. A fix needs a pose with at least `min_inliers`
-inliers (`station.toml`, default 30).
+The dashboard shows the inliers and the matches of each answer. A strong fix needs a pose with at least
+`min_inliers` inliers (`station.toml`, default 30).
 
-- Matches under 12: the locate service solves no pose, and `min_inliers` changes nothing. The picture shares too
-  little with the map. Point the camera at fixed parts of the venue (walls, signs, shelves). People, chair backs
-  and the ceiling give no matches. A lower limit than 12 is not safe: false matches then give poses with up to 50
-  inliers that are kilometres from the venue.
+- Matches under 12 and no strong fix before: the locate service solves no pose, and `min_inliers` changes nothing.
+  The picture shares too little with the map. Point the camera at fixed parts of the venue (walls, signs,
+  shelves). People, chair backs and the ceiling give no matches. A lower limit than 12 is not safe: false matches
+  then give poses with up to 50 inliers that are kilometres from the venue.
+- A fix that comes and goes: the view is weak, and the pose has enough inliers in one picture and too few in the
+  next. After a strong fix, the locate service keeps the fix for a pose with 6 or more inliers that lies within
+  1.5 m of that strong fix and looks within 15° of its heading (`locator/keep.py`). The answer of a kept fix has
+  `kept` = true. On 24 pictures of a Polybot that stood still at a weak view, this gave 13 fixes where the strong
+  fixes alone gave 5. A picture with 0 to 5 matches still gives no fix: only a better view helps there.
 - Matches of 12 to 40 and inliers of 12 to 29: the pose is correct, and the limit of 30 rejects it. Set
   `min_inliers = 12` for that camera. On walk B the poses with 12 to 29 inliers were 0.1 to 1.2 m from their
   neighbours, and the poses with 30 or more were 0.2 m (median). Keep 30 for a MaixCAM2.
-- The Polybot camera with the settings for face tracking (gain 50, brightness 12, backlight compensation 2)
+- No fix at all for the Polybot camera, with matches of 0 to 5: its settings for face tracking are on.
+  The Polybot camera with the settings for face tracking (gain 50, brightness 12, backlight compensation 2)
   clips the bright parts of the hall to white, and gives 0 to 5 matches. The camera defaults gave 4 to 17 matches
   on the same view. The tracker sets the defaults in forward idle, so turn face tracking off for a fix. A robot
   with an older tracker keeps the sensitive settings: run the installer of the
