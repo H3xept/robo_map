@@ -345,9 +345,9 @@ function apply(a) {
   if (a.seq <= c.seq) return;
   c.seq = a.seq;
   c.sim = a.source === 'sim';
-  if (a.fix && Number.isFinite(a.x) && Number.isFinite(a.y)) {
-    c.lastFix = a;
-    c.trail.push({x: a.x, y: a.y, taken: a.taken});
+  if (a.fix && a.steady) {                    // the steady position (tracker.steady_fix); a refused fix has none
+    c.lastFix = {...a, ...a.steady};
+    c.trail.push({x: a.steady.x, y: a.steady.y, taken: a.taken});
   }
 }
 

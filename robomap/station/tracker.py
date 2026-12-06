@@ -1,5 +1,5 @@
-"""The positions that the station knows: the newest picture of each camera, the answers of the last 60 s, and the
-fused path of each camera that sends IMU samples (fusion.py).
+"""The positions that the station knows: the newest picture of each camera, the answers of the last 60 s, the steady
+position of each camera (steady.py), and the fused path of each camera that sends IMU samples (fusion.py).
 
 The tracker does no input or output. A camera source gives it pictures (submit) and IMU samples (move), the link to
 the locator of that camera takes the pictures (take) and gives the answers back (record), and the dashboard listens
@@ -13,6 +13,7 @@ from collections import deque
 from typing import NamedTuple
 
 from robomap.station.fusion import Fusion
+from robomap.station.steady import SteadyFilter
 
 TRAIL_MS = 60_000     # the dashboard draws the answers of this time
 OLD_MS = 5_000        # a position older than this is not current
@@ -61,7 +62,8 @@ class Tracker:
         self.simulated: set[str] = set()                   # the cameras that a simulator of the station stands in for
         self.waiting: dict[str, Picture] = {}               # name -> newest picture
         self.answers: deque[dict] = deque()                # answers of the last TRAIL_MS, oldest first
-        self.last_fix: dict[str, dict] = {}                # newest answer with a fix per camera
+        self.last_fix: dict[str, dict] = {}                # newest answer with a fix that the steady filter took, per camera
+        self.steady: dict[str, SteadyFilter] = {}          # the steady filter of each camera with a real locator
         self.frames: dict[str, Frame] = {}                 # name -> newest picture, also after the locator took it
         self.fusions: dict[str, Fusion] = {}               # the IMU fusion of each camera that sent IMU samples
         self.fused: dict[str, dict] = {}                   # name -> {"points": fused path of TRAIL_MS, "refused": seqs}
@@ -121,16 +123,21 @@ class Tracker:
 
     def record(self, answer: dict, taken: int) -> dict:
         """Keep one answer of a locator and send it to the listeners. `taken` is the time of its picture. While a
-        simulator gives the positions of the camera (simulate), the answers of its locator are dropped."""
+        simulator gives the positions of the camera (simulate), the answers of its locator are dropped.
+        A fix gets "steady": {x, y, heading_deg}, the filtered position of the camera (steady.py), or "refused": True
+        when the steady filter refused it. A refused fix does not move the position of the camera. The position of a
+        simulated robot is exact: its steady position is its fix."""
         with self.lock:
             simulated = answer["camera"] in self.simulated
             if simulated and answer.get("source") != "sim":
                 return answer
             self.seq += 1
             answer.update(type="answer", seq=self.seq, taken=taken, done=self.clock())
+            if answer["fix"]:
+                self.steady_fix(answer, taken)
             self.answers.append(answer)
             self.trim()
-            if answer["fix"]:
+            if "steady" in answer:
                 self.last_fix[answer["camera"]] = answer
             self.publish(answer)
             fusion = None if simulated else self.fusions.get(answer["camera"])
@@ -173,6 +180,7 @@ class Tracker:
             self.answers.clear()
             self.last_fix.clear()
             self.fusions.clear()
+            self.steady.clear()
             self.fused.clear()
             self.publish(self.snapshot())
 
@@ -182,6 +190,7 @@ class Tracker:
             self.answers = deque(answer for answer in self.answers if answer["camera"] != camera)
             self.last_fix.pop(camera, None)
             self.fusions.pop(camera, None)
+            self.steady.pop(camera, None)
             self.fused.pop(camera, None)
             self.publish(self.snapshot())
 
@@ -200,10 +209,10 @@ class Tracker:
                               for name, path in self.fused.items()}}
 
     def positions(self) -> dict[str, dict]:
-        """The newest position of each camera that has one, with its age. `source` is "sim" for a simulated robot."""
+        """The steady position of each camera that has one, with its age. `source` is "sim" for a simulated robot."""
         with self.lock:
             now = self.clock()
-            return {name: {"x": a["x"], "y": a["y"], "heading_deg": a["heading_deg"], "source": a.get("source", "camera"),
+            return {name: {**a["steady"], "source": a.get("source", "camera"),
                            "age_s": round((now - a["taken"]) / 1000, 1), "old": now - a["taken"] > OLD_MS}
                     for name, a in self.last_fix.items()}
 
@@ -270,6 +279,18 @@ class Tracker:
         frame = Frame(jpeg, taken, old.n + 1 if old else 1)
         self.frames[camera] = frame
         self.publish({"type": "frame", "camera": camera, "n": frame.n, "taken": taken})
+
+    def steady_fix(self, answer: dict, taken: int) -> None:
+        """Run a fix through the steady filter of its camera: answer gets "steady" or "refused"."""
+        if answer.get("source") == "sim":
+            answer["steady"] = {"x": answer["x"], "y": answer["y"], "heading_deg": answer["heading_deg"]}
+            return
+        steady = self.steady.setdefault(answer["camera"], SteadyFilter()).fix(
+            taken, answer["x"], answer["y"], answer["heading_deg"], answer["inliers"])
+        if steady.refused:
+            answer["refused"] = True
+        else:
+            answer["steady"] = {"x": round(steady.x, 3), "y": round(steady.y, 3), "heading_deg": steady.heading_deg}
 
     def fuse(self, camera: str, start: int | None, points: list[dict], refused: int | None) -> None:
         """Change the fused path of a camera: from `start` on, it is `points`. `refused`: the seq of a fix that the

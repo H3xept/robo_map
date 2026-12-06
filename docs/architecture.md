@@ -82,8 +82,11 @@ flowchart LR
    With gravity, the pose must also
    tilt the camera at most 25° away from it: a false match gives a pose that tilts the camera away. With a mount,
    `locator/mount.py` moves the position and the heading from the camera to the wearer.
-6. The tracker keeps the answers of the last 60 s and the newest fix of each camera. It sends each answer to the
-   dashboard pages as a server-sent event.
+6. The tracker keeps the answers of the last 60 s. `station/steady.py` runs each fix through a Kalman filter per
+   camera: a fix far from the steady path is refused (`"refused": true`), and two refused fixes in a row that agree
+   move the path to them. The newest steady position (`"steady"` of the answer) is the position of the camera for
+   the dashboard, the agent and the robots. The tracker sends each answer to the dashboard pages as a server-sent
+   event; the map draws a refused fix as a red cross.
 7. For a camera with IMU samples, `station/fusion.py` joins the fixes and the samples in an extended Kalman filter
    (EKF). The samples move the path between the fixes, and the filter refuses a fix that is far from the path. The
    tracker sends the fused path as a `fused` event. The dashboard draws it next to the path of the camera fixes.

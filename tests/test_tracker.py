@@ -63,6 +63,16 @@ class TrackerTest(unittest.TestCase):
         self.tracker.record(answer("a", 9.0, fix=False), taken=self.clock.now)
         self.assertEqual(self.tracker.positions()["a"]["x"], 1.0)
 
+    def test_a_far_single_fix_is_refused_and_does_not_move_the_position(self):
+        for x in (1.0, 1.1, 0.9, 1.0):
+            self.clock.now += 1000
+            self.tracker.record(answer("a", x), taken=self.clock.now)
+        self.clock.now += 1000
+        spike = self.tracker.record(answer("a", 7.0), taken=self.clock.now)
+        self.assertTrue(spike["refused"])
+        self.assertNotIn("steady", spike)
+        self.assertAlmostEqual(self.tracker.positions()["a"]["x"], 1.0, delta=0.1)
+
     def test_snapshot_keeps_sixty_seconds_and_the_newest_fix_of_each_camera(self):
         self.tracker.record(answer("a", 1.0), taken=self.clock.now)       # seq 1: the only fix of camera a
         self.tracker.record(answer("b", 5.0), taken=self.clock.now)       # seq 2: older than a later fix of b
