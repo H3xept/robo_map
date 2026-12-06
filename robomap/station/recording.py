@@ -106,7 +106,7 @@ def play(tracker: Tracker, answers: list[dict], motion: list[dict], speed: float
             if "samples" in item:
                 tracker.move(item["camera"], [(at(t), yaw, shake) for t, yaw, shake in item["samples"]])
                 continue
-            fields = {k: v for k, v in item.items() if k not in ("type", "seq", "taken", "done")}
+            fields = {k: v for k, v in item.items() if k not in ("type", "seq", "taken", "done", "steady", "refused")}
             taken = at(item["taken"])
             if folder is not None and (jpeg := picture_of(folder, item)) is not None:
                 tracker.show(item["camera"], jpeg, taken)

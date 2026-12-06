@@ -612,8 +612,9 @@ class RecordingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             session = Path(folder) / "session"
             recorder = recording.Recorder(session)
-            for k in range(3):
-                recorder.add(live.record(fix("a", float(k), 0.0), taken=live.clock() - 400), f"jpeg {k}".encode())
+            for k in range(3):                                                # a camera that stands, one fix per second
+                recorder.add(live.record(fix("a", 2.0 + 0.1 * k, 0.0), taken=live.clock() - 400 + 1000 * k),
+                             f"jpeg {k}".encode())
             recorder.close(VENUE)
             _, answers, motion = recording.load(session)
 
@@ -628,7 +629,7 @@ class RecordingTest(unittest.TestCase):
             without = Tracker()
             recording.play(without, answers, motion, speed=1000, folder=session)
             self.assertIsNone(without.frame("a"))
-            self.assertEqual(without.positions()["a"]["x"], 2.0)
+            self.assertAlmostEqual(without.positions()["a"]["x"], 2.15, delta=0.06)
 
     def test_folder_without_a_session_is_refused(self):
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(ValueError):
