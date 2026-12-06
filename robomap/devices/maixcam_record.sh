@@ -23,7 +23,7 @@ chmod 700 "$askpass"
 export SSH_ASKPASS=$askpass SSH_ASKPASS_REQUIRE=force
 remote() { ssh -o ControlPath=none -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new -o ConnectTimeout=6 "$board" "$@"; }
 
-remote 'rm -rf /root/m1-rec && cat > /root/maixcam_record.py' < "/maixcam_record.py"
+remote 'rm -rf /root/m1-rec && cat > /root/maixcam_record.py' < "$here/maixcam_record.py"
 echo "Wait for RECORDING, then walk. Press Enter to stop."
 remote 'python3 -u /root/maixcam_record.py /root/m1-rec 2>&1' | grep --line-buffered -E "RECORDING|STOPPED|^[0-9]+ s$|Traceback|^[A-Za-z.]+Error" || true
 mkdir -p "$out"
