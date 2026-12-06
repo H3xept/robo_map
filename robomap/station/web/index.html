@@ -595,9 +595,11 @@ function fitBox() {
     box.y0 = Math.min(box.y0, y); box.y1 = Math.max(box.y1, y);
   };
   for (const stop of venue.stops || []) grow(...stop.xy);
+  // only the positions that the station took: a refused fix can lie far off the floor, and the map would shrink
+  // to show it and grow back 60 s later when it leaves the trail
   for (const c of cams.values()) {
     if (c.lastFix) grow(c.lastFix.x, c.lastFix.y);
-    for (const p of c.trail) grow(p.x, p.y);
+    for (const p of c.trail) if (!c.refused.has(p.seq)) grow(p.x, p.y);
   }
   return box;
 }
