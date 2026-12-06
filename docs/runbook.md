@@ -207,10 +207,75 @@ text to the existing onboard agent, and Cancel drops an unsubmitted prompt. Acce
 agent's work. Opening the dashboard does not start recording.
 
 **STOP is not motor power-off for Polybot.** It ends station overrides and blocks new station commands until
-Release STOP. Releasing an override returns to the selected mode: forward idle by default, or onboard autonomy
-only after explicit face-tracking enable. Disable face tracking when you want it to stop steering. Use the
+Release STOP. Releasing an override returns to the selected mode: face tracking by default, or calibrated
+forward idle when explicitly disabled. Disable face tracking when you want it to stop steering. Use the
 robot's physical/operator safety controls for an emergency. The transport-inhibit marker
 `/etc/cerberus-motors-disabled` is never bypassed or cleared by this integration.
+
+### Emotional whistles
+
+The eight existing emotions can have a small original bird/robot voice. Each has two deterministic
+variants, so repeated requests retain their emotional identity without repeating one identical take.
+These are synthesized pitched sounds, not movie samples, speech or recordings of a voice actor.
+
+| Emotion | Voice and intent |
+|---|---|
+| Curious | Tentative bleep, listening gap, rising bird-call question mark |
+| Delighted | Consonant rising bounces and a small happy finishing trill |
+| Surprised | Quick scooped-up gasp, held high wobble, tiny questioning reply |
+| Love | Warm paired notes, soft consonant thirds, affectionate answering warble |
+| Sleepy | Rounded descending yawn, widening gaps, fading final peeps |
+| Angry | Low/mid grumbly staccato insistence; restrained rather than louder or piercing |
+| Sad | Sparse lower falling whistles, an unsteady catch, quieter resigned ending |
+| Excited | Fast chirp bursts, rising runs and playful octave hops; denser, not louder |
+
+The mono PCM16/24 kHz WAVs have smooth envelopes and fixed headroom. Sad/sleepy are deliberately softer;
+low whistles stay in a register a small speaker can reproduce. Runtime playback is cached and nonblocking.
+No new Python package is required; the Pi needs `paplay` (PulseAudio utilities) and a working audio output.
+
+Pair/select the speaker first. Use its exact sink name from `pactl list short sinks`, for example:
+
+```sh
+python3 -m robomap.station.polybot_install --config station.toml --emotion-audio \
+  --audio-sink bluez_sink.AA_BB_CC_DD_EE_FF.a2dp_sink
+```
+
+Replace the example address with the real sink name. `--audio-server` defaults to
+`unix:/tmp/pulse-socket`, the commissioned Pi's shared PulseAudio server. The installer generates the bank
+at `/usr/local/share/robomap-polybot/whistles`, backs up earlier assets, and adds a root-owned service
+drop-in without replacing existing tracker flags. Later installs refresh an already enabled bank.
+The tracker accepts `--emotion-audio` or `POLYBOT_EMOTION_AUDIO=1`; `POLYBOT_AUDIO_SINK` pins the output.
+`--emotion-audio-volume` / `POLYBOT_AUDIO_VOLUME` controls stream gain 0..1 without changing speaker master volume.
+Pin Bluetooth output so a disconnected speaker produces an explicit error, not sound on a fallback output.
+
+Normal `emotion` requests now pair eyes/head and sound; no new MCP action is needed. Voice-driven and ambient
+starts of the eight emotions use the same pairing. Nod/shake/scan/search stay soundless. A new performance
+preempts the old sound; stale requests, Bluetooth failures and reconnects never replay an old queue.
+Disable/reset, release/resume, manual takeover, explicit microphone prompts, errors and shutdown cancel audio.
+Explicit dictation has priority. Background emotion keywords captured during a whistle/acoustic guard are
+discarded even if recognition arrives late; this does not reset the speech recorder and is not full acoustic
+echo cancellation. User speech commands retain their existing workflow.
+
+Fresh tracker status includes `emotion_audio_enabled`, `emotion_audio_playing`, `emotion_audio_last`
+(last successfully completed clip), and `emotion_audio_error`. The fixed SSH bridge forwards only validated
+emotion names and `emotion_audio_ok`, not raw private error details. Neither a playback receipt nor a running
+audio stream establishes perceived emotional clarity or physical audibility.
+
+Audition deliberately, with a person present and speaker volume low: request `emotion` with
+`{"robot":"polybot","mode":"sad"}`, then `delighted`, then `excited` to hear the strongest contrast.
+Let each performance finish before the next request. For audio-only preview, the generated WAVs can be
+played individually without commanding head movement. Source-only regeneration is:
+
+```sh
+python3 robomap/devices/polybot_tracker/emotion_whistles.py --render /tmp/polybot-whistles
+```
+
+Verification: 84 focused synthesis/player/tracker/control cases passed (one scenario's setup was corrected
+and its focused rerun passed). Coverage includes real PCM parsing, acoustic contour/rhythm differences,
+clean boundaries, clipping bounds, cancellation/spawn races, stale input and microphone priority.
+On the Pi, the real cached player completed a **muted** sad clip on the JBL A2DP sink, observed by its child
+PID; the tracker remained running with tracking and emotional audio enabled, connected eyes and no audio
+error. Audible preference/comfort and the complete eight-emotion listening audition remain human checks.
 
 ### IMU mode: the voice stick steers the head
 

@@ -86,7 +86,7 @@ def safe_status(path=STATUS_PATH, now=None):
         state = {'tracker_available': True,
                  'face_tracking_supported': type(data.get('face_tracking_enabled')) is bool}
         for key in ('running', 'dry_run', 'stick_control', 'stick_manual', 'stick_centering',
-                    'eyes_connected', 'face_tracking_enabled'):
+                    'eyes_connected', 'face_tracking_enabled', 'emotion_audio_enabled'):
             if type(data.get(key)) is bool:
                 state[key] = data[key]
         for key in ('pan_us', 'tilt_us', 'idle_pan_us', 'idle_tilt_us'):
@@ -98,6 +98,11 @@ def safe_status(path=STATUS_PATH, now=None):
         expression = data.get('expression')
         if expression in (*EMOTIONS, 'nod', 'shake', 'scan'):
             state['expression'] = expression
+        for key in ('emotion_audio_playing', 'emotion_audio_last'):
+            if key in data and (data[key] is None or data[key] in EMOTIONS):
+                state[key] = data[key]
+        if 'emotion_audio_error' in data:
+            state['emotion_audio_ok'] = data['emotion_audio_error'] is None
         return state
     except (OSError, ValueError, TypeError, AttributeError):
         return {'tracker_available': False}
