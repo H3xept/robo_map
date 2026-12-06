@@ -1,7 +1,7 @@
 """The body mount of a camera: from the pose of the camera to the pose of the person who wears it, and the check of
 the camera tilt against the gravity that the board measured.
 
-Python standard library only: the locate service runs it on the Halo, and the unit tests run it on the Mac.
+Python standard library only: the locate service and the unit tests both run it.
 
 A mount comes from station.toml ([camera.mount]) with each request to the locate service:
   yaw_deg     the direction of the camera, relative to the forward direction of the wearer. Counter-clockwise on

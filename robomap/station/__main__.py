@@ -2,11 +2,12 @@
 
   python3 -m robomap.station                               the cameras, robots and voice commands of station.toml
   python3 -m robomap.station --record                      the same, and keep every picture and answer
-  python3 -m robomap.station --replay walk-b/frames/maixcam   recorded pictures through the Halo (acceptance tests)
-  python3 -m robomap.station --playback venue/sample-session  a recorded session; needs no Halo and no camera
+  python3 -m robomap.station --replay walk-b/frames/maixcam   recorded pictures through the locator (acceptance tests)
+  python3 -m robomap.station --playback venue/sample-session  a recorded session; needs no locator and no camera
 
-The dashboard is http://127.0.0.1:8780/. Ctrl-C stops the camera programs and the locate services on the Halo,
-then checks both. docs/runbook.md has the steps for each device. Python standard library only.
+The dashboard is http://127.0.0.1:8780/. Ctrl-C stops the camera programs and the locate services, then checks both.
+docs/runbook.md has the steps for each device. Python standard library only: the locate services run in their own
+Python ([locator] python in station.toml).
 """
 import argparse
 import dataclasses
@@ -28,7 +29,7 @@ from robomap.station.cameras import MaixcamUsb
 from robomap.station.chat import Chat
 from robomap.station.journal import Journal
 from robomap.station.lamp_control import Service
-from robomap.station.locator import Link, deploy
+from robomap.station.locator import Link
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
 from robomap.station.voice import SpeechError, Transcriber, Voice
@@ -63,7 +64,7 @@ def arguments() -> argparse.Namespace:
                         help="calibrated focal length of the camera that took the replayed pictures, in pixels "
                              "(745 = the MaixCAM2 at 1280x720, which took walk-b/frames/maixcam)")
     parser.add_argument("--compare", default="out/fixes-walk-b_frames_maixcam.csv",
-                        help="batch fixes on the Halo, relative to its data root, that the replay is checked against")
+                        help="batch fixes, relative to the [locator] data root, that the replay is checked against")
     parser.add_argument("--playback", metavar="SESSION", type=Path, help="folder of a recorded session")
     parser.add_argument("--speed", type=float, default=1.0, help="playback speed, 2 = twice as fast")
     parser.add_argument("--loop", action="store_true", help="start the playback again when it ends")
@@ -97,7 +98,7 @@ def run_replay(tracker: Tracker, settings: config.Settings, args, names: list[st
             thread.join()
         if tracker.stopping:
             return
-        batch = acceptance.batch_fixes(settings.halo, args.compare, tracker.venue["floor"])
+        batch = acceptance.batch_fixes(settings.locator, args.compare, tracker.venue["floor"])
         for name in names:
             acceptance.report(name, results[name], batch)
         say("replay done. The dashboard stays open; press Ctrl-C to stop.")
@@ -171,7 +172,7 @@ def main() -> int:
     else:
         names = []
     for name in names:
-        tracker.add_camera(name, "loading", "Loading the map on the Halo")
+        tracker.add_camera(name, "loading", "Loading the map")
 
     links, boards, servers, failures = [], [], [], []
     signal.signal(signal.SIGTERM, lambda *_: tracker.stop())
@@ -225,22 +226,20 @@ def main() -> int:
             threading.Thread(target=recording.play, args=(tracker, answers, motion, args.speed, args.loop),
                              kwargs={"folder": args.playback}, daemon=True).start()
         elif names:
-            say(f"copying the locator to the Halo ({settings.halo.host})")
-            deploy(settings.halo)
             for name in names:
                 camera = settings.camera(name) if mode == "live" else None
                 mount = dataclasses.asdict(camera.mount) if camera and camera.mount else None
                 focal = camera.focal_px if camera else args.replay_focal
                 min_inliers = camera.min_inliers if camera else config.Camera.min_inliers
-                links.append(Link(tracker, settings.halo, name, focal, min_inliers, recorder=recorder, mount=mount))
+                links.append(Link(tracker, settings.locator, name, focal, min_inliers, recorder=recorder, mount=mount))
                 links[-1].start()
         else:
             say("station.toml has no camera: the dashboard shows the robots only")
         if mode == "live":
             for camera in settings.cameras:
                 if camera.kind == "maixcam-usb":
-                    say(f"starting camera {camera.name} on its board ({camera.host})")
                     board = MaixcamUsb(camera)
+                    say(f"starting camera {camera.name} on its board ({board.remote.host})")
                     boards.append(board)
                     board.start(lambda jpeg, name=camera.name: tracker.submit(name, jpeg),
                                 lambda reason, name=camera.name: tracker.set_camera(name, "lost", reason.splitlines()[0]))

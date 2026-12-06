@@ -1,4 +1,4 @@
-"""The messages between the station (Mac) and the locator (Halo), on the standard input and output of one ssh session.
+"""The messages between the station and a locate service, on the standard input and output of the service process.
 
 A frame is a 4-byte big-endian length, then that many bytes. A message is one frame of JSON. A request for a
 position is a message {"camera": name, "jpeg": byte count}, then the JPEG bytes without a frame of their own. A
@@ -6,7 +6,7 @@ request may also carry "mount" (the body mount of the camera, from station.toml)
 gravity in camera axes, measured by the board for this picture). robomap/locator/service.py lists the answer.
 A MaixCAM2 on the USB cable sends its pictures to the station as frames too: one frame is one JPEG.
 
-Python standard library only: this module runs on the Mac and on the Halo.
+Python standard library only: this module runs in the station and in the locate service (.venv-locator).
 """
 import json
 import struct

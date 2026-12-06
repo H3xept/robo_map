@@ -635,7 +635,7 @@ class SettingsTest(unittest.TestCase):
             '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\nmin_inliers = 11': "min_inliers must be",
             '[[camera]]\nname = "a"\nkind = "usb"\nfocal_px = 500': "kind must be one of",
             '[[camera]]\nname = "a b"\nkind = "maixcam-usb"\nfocal_px = 500': "letters, digits",
-            '[halo]\nhots = "x"': "hots",
+            '[locator]\nhots = "x"': "hots",
             '[shoulder]\nhost = "pi"\ncamera = "none"': "not the name of a [[camera]]",
             '[arm]\nname = "arm"': "host",
             '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[[robot]]\nname = "r"\ncamera = "b"':

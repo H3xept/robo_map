@@ -25,8 +25,9 @@ through the venue with a camera gives a map, and each new picture is matched aga
 
 ## Features
 
-- **Positions from pictures.** A COLMAP map with SIFT features gives the pose of each new picture. A fit to the
-  floor plan turns the pose into metres and a heading.
+- **Positions from pictures.** A COLMAP map with SuperPoint keypoints gives the pose of each new picture: MegaLoc
+  picks the most similar map frames and LightGlue matches the keypoints. A fit to the floor plan turns the pose into
+  metres and a heading.
 - **One dashboard.** A 2D floor plan and a 3D view of the venue, the live picture of each camera, the chat with
   the agent, and an event log of every command that the station received and sent.
 - **An agent with real tools.** The OpenClaw agent reads the state of the fleet and calls `goto`, `follow`,
@@ -49,8 +50,9 @@ through the venue with a camera gives a map, and each new picture is matched aga
 - Python 3.11 or newer. That is all for the [quick start](#quick-start).
 - For a live venue:
   - A Mac that runs the station and the dashboard.
-  - A Linux computer for the map (the "Halo"), reachable over ssh. It runs one locate service per camera,
-    with `pycolmap` (`pip install -e '.[halo]'`).
+  - The locate services run on the same Mac, one per camera, on its GPU (Apple silicon): `just locator-venv`
+    makes their environment `.venv-locator` (`pip install -e '.[locator]'` with torch, LightGlue and pycolmap).
+  - A [fal.ai](https://fal.ai) key (`FAL_KEY`) for the GPU steps of the map build.
   - Docker and an [OpenRouter](https://openrouter.ai) key (`OPENROUTER_API_KEY`) for the chat agent.
   - The cameras and robots of [What it supports](#what-it-supports).
 
@@ -66,7 +68,7 @@ cd robo_map
 python3 -m robomap.station --playback venue/sample-session --loop
 ```
 
-The dashboard opens at http://127.0.0.1:8780/. It plays one person with a MaixCAM2, located by the Halo. The
+The dashboard opens at http://127.0.0.1:8780/. It plays one person with a MaixCAM2, located on an earlier day. The
 3D view needs a splat build in `data/venue3d/`, which is not in git (see
 [the runbook](docs/runbook.md)).
 
@@ -131,16 +133,18 @@ flowchart LR
     station["Station<br/>python3 -m robomap.station"]
     agent["OpenClaw agent<br/>(Docker)"]
   end
-  station <-- "picture / position" --> halo["Halo: one locate service<br/>per camera, with the map"]
+  station <-- "picture / position" --> locator["Locate services on the Mac:<br/>one per camera, with the map"]
   station --> dash["Dashboard<br/>2D map and 3D view"]
   station <-- tools --> agent
   station <-- commands --> robots["Robot arm,<br/>shoulder robot, Gorino"]
 ```
 
-1. **Map.** A walk through the venue with a camera gives a COLMAP map with SIFT features. A fit to the floor
-   plan (`floor.json`) maps the coordinates of the map to metres on the plan.
-2. **Locate.** The station sends each new picture over ssh to the locate service of its camera on the Halo. The
-   service matches the picture against the map, near the last fix, and answers with the camera pose.
+1. **Map.** A walk through the venue with a camera gives a COLMAP map. A GPU job on fal.ai gives it SuperPoint
+   keypoints and MegaLoc descriptors. A fit to the floor plan (`floor.json`) maps the coordinates of the map to
+   metres on the plan.
+2. **Locate.** The station sends each new picture to the locate service of its camera, a process on the Mac. The
+   service matches the picture against the most similar map frames near the last fix, and answers with the camera
+   pose.
 3. **Show.** The station turns each pose into a position and a heading on the plan, and serves the dashboard on
    the loopback of the Mac.
 4. **Act.** The OpenClaw agent calls the station tools over MCP (Model Context Protocol) at `POST /mcp`. The
@@ -156,7 +160,7 @@ network rules, and playback.
 | Path | What |
 | --- | --- |
 | `robomap/station/` | The station: one process on the Mac. Pictures in, positions out, dashboard, agent tools, robots. |
-| `robomap/locator/` | The locate service that runs on the Halo, one per camera |
+| `robomap/locator/` | The locate service, one process per camera on the Mac |
 | `robomap/voice/` | The speech service for voice commands (Parakeet), a child process of the station |
 | `robomap/mapping/` | Tools that build the map and the 3D view |
 | `robomap/devices/` | Programs that run on the MaixCAM2, on the Orange Pi, on the arm computer and on the voice stick |
@@ -171,7 +175,7 @@ network rules, and playback.
 
 ## Development
 
-The tests need no hardware, no Halo and no network:
+The tests need no hardware, no GPU and no network:
 
 ```bash
 python3 -m unittest discover -s tests -t .
