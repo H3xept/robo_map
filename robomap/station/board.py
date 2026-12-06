@@ -1,9 +1,12 @@
 """Puts the snapshot app on a MaixCAM2 over the USB cable, so that the board works without the cable: worn on the
 body with a power bank, it joins the WiFi at boot and sends snapshots to the inbox of this station.
 
-  python3 -m robomap.station.board install <camera> [--board root@10.15.125.1] [--station <name>] [--wifi <SSID>]
-  python3 -m robomap.station.board status [--board root@10.15.125.1]
-  python3 -m robomap.station.board remove [--board root@10.15.125.1]
+  python3 -m robomap.station.board install <camera> [--board root@<address>] [--station <name>] [--wifi <SSID>]
+  python3 -m robomap.station.board status [--board root@<address>]
+  python3 -m robomap.station.board remove [--board root@<address>]
+
+--board is the ssh address of the board. The default is the board on the USB cable: each board has an address of
+its own there (10.15.125.1, 10.96.137.1), and the program finds it.
 
 install copies robomap/devices/maixcam_snapshot.py into the app folder of the board and writes its config.json:
 the inbox address, the inbox token, and the fps of the camera in station.toml. It sets the app to start at boot,
@@ -30,7 +33,7 @@ from pathlib import Path
 from robomap.station import settings as config
 from robomap.station.cameras import STOP_SNAPSHOT_APP
 from robomap.station.settings import ROOT
-from robomap.station.ssh import Remote
+from robomap.station.ssh import Remote, usb_board
 
 APP_ID = "robomap_snapshot"
 APP_DIR = f"/maixapp/apps/{APP_ID}"
@@ -126,13 +129,14 @@ def main() -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=["install", "status", "remove"])
     parser.add_argument("camera", nargs="?", help="install: the [[camera]] of station.toml (kind push) that the board is")
-    parser.add_argument("--board", default="root@10.15.125.1", help="ssh address of the board (the USB cable)")
+    parser.add_argument("--board", help="ssh address of the board (default: the board on the USB cable)")
     parser.add_argument("--station", help="name or address of this Mac for the board (default: <LocalHostName>.local)")
     parser.add_argument("--wifi", metavar="SSID", help="the WiFi network that the board joins at boot")
     parser.add_argument("--config", type=Path, help="settings file (default: station.toml in the repository)")
     args = parser.parse_args()
-    remote = Remote(args.board, os.environ.get("MAIXCAM_PASSWORD", "sipeed"))
+    remote = None
     try:
+        remote = Remote(args.board or usb_board(), os.environ.get("MAIXCAM_PASSWORD", "sipeed"))
         if args.action == "install":
             settings = config.load(args.config)
             camera = settings.camera(args.camera or "")
@@ -151,7 +155,8 @@ def main() -> int:
         say(str(error))
         return 1
     finally:
-        remote.forget()
+        if remote:
+            remote.forget()
     return 0
 
 

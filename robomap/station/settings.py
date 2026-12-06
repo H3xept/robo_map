@@ -42,7 +42,7 @@ class Camera:
     #                                                 posts; gorino: the station reads the Onboard Console of [gorino]
     focal_px: float                                 # calibrated focal length, in pixels at the size of the pictures it sends
     min_inliers: int = 30                           # fewest inliers of a pose for a fix; 12 or more (docs/runbook.md)
-    host: str = "root@10.15.125.1"                  # maixcam-usb only
+    host: str = ""                                  # maixcam-usb only; empty: the board on the USB cable (ssh.usb_board)
     fps: float = 2.0                                # maixcam-usb, gorino, and the board app that robomap.station.board installs
     mount: Mount | None = None                      # [camera.mount]: the camera is worn on the body
 

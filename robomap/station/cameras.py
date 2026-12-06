@@ -6,7 +6,7 @@ from collections import deque
 
 from robomap import wire
 from robomap.station.settings import ROOT, Camera
-from robomap.station.ssh import Remote, finish, show_lines
+from robomap.station.ssh import Remote, finish, show_lines, usb_board
 
 PROGRAM = ROOT / "robomap" / "devices" / "maixcam_stream.py"
 # The snapshot app (devices/maixcam_snapshot.py) holds the camera when the board started it at boot. It writes this file.
@@ -21,7 +21,7 @@ class MaixcamUsb:
 
     def __init__(self, camera: Camera):
         self.camera = camera
-        self.remote = Remote(camera.host, os.environ.get("MAIXCAM_PASSWORD", "sipeed"))
+        self.remote = Remote(camera.host or usb_board(), os.environ.get("MAIXCAM_PASSWORD", "sipeed"))
         self.process, self.recent = None, deque(maxlen=30)
 
     def start(self, on_picture, on_end) -> None:
