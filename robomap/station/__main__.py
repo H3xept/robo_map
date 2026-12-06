@@ -22,11 +22,12 @@ from pathlib import Path
 
 from robomap.station import acceptance, arm, gorino, lampos, polybot, recording, shoulder
 from robomap.station import settings as config
-from robomap.station.agent_tools import Fleet
+from robomap.station.agent_tools import Fleet, Switch
 from robomap.station.camera_robot import CameraRobot
 from robomap.station.cameras import MaixcamUsb
 from robomap.station.chat import Chat
 from robomap.station.journal import Journal
+from robomap.station.lamp_control import Service
 from robomap.station.locator import Link, deploy
 from robomap.station.server import serve
 from robomap.station.tracker import Tracker
@@ -112,13 +113,12 @@ def main() -> int:
         arm_robot = arm.Arm(settings.arm) if settings.arm else None     # loads the recorded wave
         shoulder_robot = shoulder.Shoulder(settings.shoulder) if settings.shoulder else None
         polybot_robot = polybot.Polybot(settings.polybot) if settings.polybot else None
-        lamp_control = None
-        if settings.lamp and settings.lamp.control:
-            from robomap.station.lamp_control import Service
-            lamp_control = Service(settings.lamp)
-        # IMU mode of the lamp needs the inbox: the voice stick sends its readings there.
-        lamp_robot = (lampos.Lamp(settings.lamp, control=lamp_control, imu=bool(settings.inbox.token))
-                      if settings.lamp else None)
+
+        def make_lamp(simulated: bool) -> lampos.Lamp:
+            # IMU mode of the lamp needs the inbox: the voice stick sends its readings there.
+            lamp = dataclasses.replace(settings.lamp, simulated=simulated)
+            return lampos.Lamp(lamp, control=Service(lamp) if lamp.control else None, imu=bool(settings.inbox.token))
+        lamp_robot = make_lamp(settings.lamp.simulated) if settings.lamp else None
     except config.SettingsError as error:
         print(f"[station] {error}", file=sys.stderr)
         return 2
@@ -134,7 +134,32 @@ def main() -> int:
     robots += [CameraRobot(robot, tracker) for robot in settings.robots]
     journal = Journal(tracker.clock)
     chat = Chat(settings.gateway, os.environ.get("OPENCLAW_GATEWAY_TOKEN"), journal)
-    fleet = Fleet(tracker, robots, partial(chat.tell, from_person=False) if chat.available else None, journal)
+    # The switch of the dashboard links each robot except the shoulder to the robot or to its simulator (simulated/).
+    gorino_camera = next((camera for camera in settings.cameras if camera.kind == "gorino"), None) if mode == "live" else None
+    switches = {}
+    if arm_robot:
+        switches[arm_robot.name] = Switch(
+            lambda on: arm.Arm(dataclasses.replace(settings.arm, simulated=on)),
+            lambda robot: threading.Thread(target=arm.watch, args=(robot, fleet.changed, fleet.hear), daemon=True).start())
+    if polybot_robot:
+        switches[polybot_robot.name] = Switch(
+            lambda on: polybot.Polybot(dataclasses.replace(settings.polybot, simulated=on)),
+            lambda robot: threading.Thread(target=polybot.watch, args=(robot, fleet.changed), daemon=True).start())
+    if gorino_robot:
+        def serve_gorino(robot: gorino.Gorino) -> None:
+            threading.Thread(target=gorino.watch, args=(robot, fleet.changed), daemon=True).start()
+            if gorino_camera:
+                threading.Thread(target=gorino.watch_camera, args=(robot, tracker, gorino_camera.fps), daemon=True).start()
+        switches[gorino_robot.name] = Switch(lambda on: gorino.Gorino(dataclasses.replace(settings.gorino, simulated=on), tracker),
+                                             serve_gorino)
+    if lamp_robot:
+        switches[lamp_robot.name] = Switch(
+            make_lamp, lambda robot: threading.Thread(target=lampos.watch, args=(robot,), daemon=True).start())
+    for robot in settings.robots:
+        switches[robot.name] = Switch(lambda on, robot=robot: CameraRobot(dataclasses.replace(robot, simulated=on), tracker),
+                                      lambda robot: None)       # the fleet tick walks a simulated camera robot
+    fleet = Fleet(tracker, robots, partial(chat.tell, from_person=False) if chat.available else None, journal,
+                  switches=switches)
     transcriber = Transcriber(settings.voice) if settings.voice else None
     voice = transcriber and Voice(transcriber, fleet, chat.tell if chat.available else None)
     recorder = recording.Recorder(config.DATA / "sessions" / time.strftime("%Y%m%d-%H%M%S")) if args.record else None
@@ -181,20 +206,18 @@ def main() -> int:
                     "the robots. agent/start.sh sets the token.")
             threading.Thread(target=start_voice, args=(transcriber, settings.voice.model), daemon=True).start()
         threading.Thread(target=fleet.run, daemon=True).start()
-        if arm_robot:
-            threading.Thread(target=arm.watch, args=(arm_robot, fleet.changed, fleet.hear), daemon=True).start()
         if shoulder_robot:
             threading.Thread(target=shoulder.watch, args=(shoulder_robot, fleet.changed), daemon=True).start()
-        if polybot_robot:
-            threading.Thread(target=polybot.watch, args=(polybot_robot, fleet.changed), daemon=True).start()
-        if lamp_robot:
-            threading.Thread(target=lampos.watch, args=(lamp_robot,), daemon=True).start()
+        for name, switch in switches.items():
+            switch.serve(fleet.robots[name])
+        simulated = [robot.name for robot in robots if robot.simulated]
+        if simulated:
+            say(f"simulated (station.toml): {', '.join(simulated)}. The switch on the dashboard links a robot to the robot itself.")
         if stick:
             threading.Thread(target=fleet.run_imu, daemon=True).start()
         if gorino_robot:
             say(f"{gorino_robot.name}: the Onboard Console at {gorino_robot.console.origin} "
                 f"(target = {gorino_robot.target}). A person starts and ends the walk run on the dashboard.")
-            threading.Thread(target=gorino.watch, args=(gorino_robot, fleet.changed), daemon=True).start()
 
         if mode == "playback":
             say(f"playback of {len(answers)} answers" + (f" and {len(motion)} batches of IMU samples" if motion else "")
@@ -223,8 +246,6 @@ def main() -> int:
                                 lambda reason, name=camera.name: tracker.set_camera(name, "lost", reason.splitlines()[0]))
                 elif camera.kind == "gorino":
                     say(f"camera {camera.name}: the pictures come from the Onboard Console of {gorino_robot.name}")
-                    threading.Thread(target=gorino.watch_camera, args=(gorino_robot, tracker, camera.fps),
-                                     daemon=True).start()
                 else:
                     say(f"camera {camera.name} sends its pictures to the inbox")
         if mode == "replay":
@@ -244,14 +265,18 @@ def main() -> int:
         say("stopping (up to 20 s)")
         for server in servers:
             server.shutdown()
-        if gorino_robot and gorino_robot.state != "off":
-            say(f"ending the walk run of {gorino_robot.name}: the robot switches its motors off")
-        for robot in robots:
+        with fleet.changed:
+            linked = list(fleet.robots.values())          # a switch may have replaced a robot of the start
+        walking = [robot for robot in linked if robot.kind == "gorino" and robot.state != "off"]
+        for robot in walking:
+            say(f"ending the walk run of {robot.name}: the robot switches its motors off")
+        for robot in linked:
             robot.halt()
             robot.close()
-        if gorino_robot and gorino_robot.state != "off":
-            say(f"{gorino_robot.name} did not confirm the end of its walk run: look at the robot, and at Run details "
-                "in its Onboard Console")
+        for robot in walking:
+            if robot.state != "off":
+                say(f"{robot.name} did not confirm the end of its walk run: look at the robot, and at Run details "
+                    "in its Onboard Console")
         for part in (*boards, *links, *([transcriber] if transcriber else [])):
             try:
                 say(part.stop_and_check())

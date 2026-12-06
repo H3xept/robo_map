@@ -2,8 +2,9 @@
 
 The agent reaches the tools at POST /mcp (server.py). The dashboard reads the same state at GET /api/state.
 STOP on the dashboard goes to the fleet directly, not to the agent. The dashboard also adds and removes
-simulated robots (sim.py), and sends them goto and follow through the same tools. The fleet writes each tool
-call, each button press, each command to a robot and each end of a task to the journal (journal.py).
+simulated robots (sim.py), and sends them goto and follow through the same tools. It also switches a configured
+robot between the robot itself and its simulator (simulated/). The fleet writes each tool call, each button press,
+each switch, each command to a robot and each end of a task to the journal (journal.py).
 """
 import itertools
 import json
@@ -11,9 +12,10 @@ import math
 import random
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from robomap.station import feedback, gorino, lamp_control, sim, stick_imu
+from robomap.station import feedback, gorino, lamp_control, settings, sim, stick_imu
 from robomap.station.arm import MAX_WAVES, Arm
 from robomap.station.graph import FUNCTIONS
 from robomap.station.journal import Journal
@@ -75,9 +77,16 @@ class Task:
         return {**shown, "note": self.note} if self.note else shown
 
 
+@dataclass
+class Switch:
+    """A configured robot that runs on the robot itself or on its simulator (robomap/station/simulated/)."""
+    make: Callable[[bool], object]          # make(simulated): a new adapter of the robot, with no thread yet
+    serve: Callable[[object], None]         # serve(adapter): start the threads that link the adapter to its far end
+
+
 class Fleet:
     def __init__(self, tracker: Tracker, robots: list, wake=None, journal: Journal | None = None,
-                 monotonic=time.monotonic):
+                 monotonic=time.monotonic, switches: dict[str, Switch] | None = None):
         self.changed = threading.Condition()      # guards everything below; notified when a task ends
         self.tracker = tracker
         self.robots = {robot.name: robot for robot in robots}
@@ -94,6 +103,7 @@ class Fleet:
         self.lines: dict[str, list] = {}          # robot name -> the expression calls that wait, the first first
         self.playing: dict[str, list] = {}        # robot name -> [name, start time, seen in the state] of its expression
         self.lamp_moves: set[str] = set()         # the lamps that play a lamp_move now
+        self.switches = switches or {}            # robot name -> its Switch, for the robots that have a simulator
 
     # ---- the tools of the agent --------------------------------------------------------------------------------
 
@@ -108,7 +118,9 @@ class Fleet:
              "description": "Read the state of every robot (link, task, and position when the robot carries a "
                             "camera or is simulated), of every person who carries a camera (position in plan metres, "
                             "nearest place, age of the position), of every camera (ready, loading or lost) and the "
-                            "list of named places. Call this before you answer a question about the robots or the people.",
+                            "list of named places. A robot with simulated true runs on a simulator of the station, not on the real "
+                            "robot: say so when you tell a person what it did. Call this before you answer a question about "
+                            "the robots or the people.",
              "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
             {"name": "stop",
              "description": "Stop one robot, or all robots, and end its station tasks. Polybot releases station "
@@ -778,8 +790,10 @@ class Fleet:
     # ---- the robot arm -----------------------------------------------------------------------------------------
 
     def hear(self, arm: Arm, report: dict) -> None:
-        """Take one report of the arm program."""
+        """Take one report of the arm program. An arm that a switch replaced reports nothing more."""
         with self.changed:
+            if self.robots.get(arm.name) is not arm:
+                return
             ended = arm.hear(report)
             if ended:
                 self.end(arm.name, *ended)
@@ -840,6 +854,35 @@ class Fleet:
             self.latest.pop(name, None)
             self.tracker.drop(name)
             self.journal.add("sim", action="remove", robot=name)
+
+    # ---- the switch of the dashboard: the robot itself or its simulator -----------------------------------------
+
+    def simulate(self, robot: str, simulated: bool) -> None:
+        """Link a robot to its simulator (simulated) or to the robot itself. The running task of the robot stops.
+        The station makes a new adapter and starts its threads; it closes the old adapter in another thread, because
+        a close can take seconds (the walk run of a robot that walks waits for the end of the run)."""
+        with self.changed:
+            old = self.robot(robot)
+            switch = self.switches.get(robot)
+            if switch is None:
+                raise Refused(f"{robot} has no simulator")
+            if old.simulated == simulated:
+                return
+            if old.kind == "gorino" and old.state != "off":
+                raise Refused(f"the walk run of {robot} is {old.state}: end the walk run first")
+            if robot in self.lamp_moves:
+                raise Refused(LAMP_MOVING.format(robot=robot))
+            self.end(robot, "stopped")
+            self.playing.pop(robot, None)
+            try:
+                new = switch.make(simulated)
+            except (OSError, ValueError, settings.SettingsError) as error:
+                raise Refused(f"the station cannot link to {'the simulator of ' if simulated else ''}{robot}: {error}") from None
+            self.robots[robot] = new
+            switch.serve(new)
+            self.journal.add("simulate", robot=robot, simulated=simulated)
+            self.changed.notify_all()
+        threading.Thread(target=old.close, daemon=True).start()
 
     # ---- IMU mode: the voice stick steers the gimbal of a Polybot or the head of the lamp (stick_imu.py) --------
 
@@ -1041,6 +1084,7 @@ class Fleet:
         task = self.latest.get(robot.name)
         position = positions.get(robot.camera) if robot.camera else None
         shown = {"robot": robot.name, "kind": robot.kind, "can": robot.can, "camera": robot.camera or None,
+                 "simulated": robot.simulated, "switchable": robot.name in self.switches,
                  **robot.describe(), "pose": position and pose_of(position), "task": task and task.public()}
         if position:
             shown["nearest_place"] = near(places, position)

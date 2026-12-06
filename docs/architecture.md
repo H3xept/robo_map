@@ -165,6 +165,16 @@ reads the same state with `get_state`, and commands with `wave`, `graph`, `goto`
 `gimbal`, `prompt`, `face_tracking`, `imu_mode`, `wait` and `stop`.
 The tool list stays the same when a person adds a simulated robot, because the agent can read it only once.
 
+A **simulated far end** stands in for a configured robot: the arm, the Polybot, the Gorino, the lamp or a
+`[[robot]]`. The station adapter of the robot (`arm.py`, `polybot.py`, `gorino.py`, `lampos.py` and
+`lamp_control.py`, `camera_robot.py`) runs unchanged. Only the far end changes: a local program or an in-process
+server in `station/simulated/` answers in place of the ssh sidecar, the Onboard Console or the lamp kit. The
+simulator of a robot that carries a camera (the Gorino, a `[[robot]]`) gives the positions of that camera with
+`"source": "sim"`; the tracker (`Tracker.simulate`) then shows the camera as ready and drops the answers of its
+real locator. `simulated = true` in a section of station.toml starts the robot on its simulator. The Simulated
+switch on the dashboard (`POST /api/simulate`, `Fleet.simulate`) stops the running task, makes a new adapter for
+the other side, starts its threads and closes the old adapter. `get_state` shows `simulated` for each robot.
+
 STOP on the dashboard goes to the fleet directly, not through the agent. While STOP is pressed, the fleet
 refuses new activity but permits safe releases, prompt cancellation and face-tracking disable. For Polybot,
 STOP is not power-off: after an override it returns to its selected tracking mode. For Gorino, STOP is not
@@ -222,6 +232,7 @@ The station keeps an event log of the run in memory (`station/journal.py`, the n
 | A tool call of the agent, and a refusal with its reason | agent → station, station → agent | `Fleet.call` |
 | A goto or follow from the map, and a refusal with its reason | dashboard → station, station → dashboard | `Fleet.call` |
 | A simulated robot added or removed | dashboard → station | `Fleet.add_sim`, `Fleet.remove_sim` |
+| A robot linked to its simulator, or to the robot itself | dashboard → station | `Fleet.simulate` |
 | STOP and Release | dashboard → station | `Fleet.press_stop`, `Fleet.release` |
 | A wave, goto, follow or stop | station → robot | `Fleet.wave`, `Fleet.move`, `Fleet.halt` |
 | The end of a task: done, stopped, replaced or failed | robot → station | `Fleet.end` |
@@ -273,7 +284,8 @@ robomap/
   wire.py            message format between the station and the locate services
   station/           the station (Mac): __main__, settings, tracker, locator, cameras, recording,
                      acceptance, agent_tools, journal (the event log), chat (to the agent), arm, motion (records
-                     the wave), motions/ (the recorded wave), shoulder, sim (the simulated robots), camera_robot,
+                     the wave), motions/ (the recorded wave), shoulder, sim (the simulated robots), simulated/ (the
+                     simulated far ends of the configured robots), camera_robot,
                      gorino (the robot on two legs), onboard (the client of its Console),
                      voice, feedback (the outcome of a voice command for the stick), server, ssh, board (installs
                      the snapshot app), web/ (the two dashboard pages)

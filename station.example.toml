@@ -61,6 +61,7 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # [arm]
 # host = "root@192.168.116.102"       # the computer of the arm
 # name = "arm"
+# simulated = false                  # true: start on the simulator of the station, not the robot (docs/runbook.md)
 # wave = "wave"                       # the motion robomap/station/motions/wave.json (python3 -m robomap.station.motion wave)
 # The board of the graphs: a vertical rectangle in front of the arm. The station refuses a board that the arm cannot
 # reach with the gripper level. python3 -m robomap.station.graph "x**2" -2 2 shows a plan without the arm.
@@ -75,6 +76,7 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # [polybot]
 # host = "orangepi@192.168.117.167"
 # name = "polybot"
+# simulated = false                  # true: start on the simulator of the station, not the robot (docs/runbook.md)
 # host_key_alias = "10.72.138.143"     # the Pi's existing trusted identity, if stored under its Datasurf address
 # Optional camera: use a configured camera that is not already carried by another robot (see docs/runbook.md).
 #
@@ -86,6 +88,7 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # console = "https://gorino.local:8443"   # the address of the Onboard Web Console, without a path
 # camera = "gorino-head"              # the [[camera]] of the kind gorino
 # name = "gorino"
+# simulated = false                  # true: start on the simulator of the station, not the robot (docs/runbook.md)
 # target = "robot"                    # "robot": the real robot. "simulation": the MuJoCo simulator of Onboard.
 #                                     # "m3": a robot that walks with the program m3; `console` is then the
 #                                     # address of robomap/devices/gorino_sidecar.py (docs/runbook.md)
@@ -101,6 +104,7 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # Install only the client: python3 -m pip install '.[lamp]'
 # [lamp]
 # name = "lamp"
+# simulated = false                  # true: start on the simulator of the station, not the robot (docs/runbook.md)
 # host = "lamp-340d.local"             # ws://lamp-340d.local:8765, Foxglove JSON, no password on this WiFi
 # control = false                     # the paired control link: agent moves (lamp_move), and IMU mode with [inbox] token
 # pairing = ""                        # optional exact lamp ID in the dedicated private control keyring
@@ -119,6 +123,7 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # the position of its camera, and the camera shows as the robot, not as a person. One [[robot]] per robot.
 # [[robot]]
 # name = "maixcam-body"               # 1 to 40 letters, digits, - or _
+# simulated = false                  # true: start on the simulator of the station, not the robot (docs/runbook.md)
 # camera = "maixcam-body"             # the [[camera]] that it carries; leave it out when it has the robot's name
 
 # Voice commands: hold Talk on the dashboard, or the button of the voice stick, and speak. Parakeet turns the speech
