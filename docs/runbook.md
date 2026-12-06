@@ -62,7 +62,9 @@ The panel of the map view has three tabs:
 
 ## MaixCAM2 on the USB cable
 
-1. Connect the board to the Mac. The board gets the address `10.15.125.1`.
+1. Connect the board to the Mac. Each board has an address of its own on the cable (`10.15.125.1`,
+   `10.96.137.1`). The station and `robomap.station.board` find it: macOS names the network port of the board
+   `maixcam2`, and the board is `.1` of its subnet. Give `host` (or `--board`) for a board that you reach otherwise.
 2. Start the station. It logs "camera maixcam: map loaded" when the locate service is ready.
 
 The password of the board is `sipeed`. Set `MAIXCAM_PASSWORD` in the shell when the owner changed it.

@@ -5,7 +5,11 @@
 set -euo pipefail
 walk=$1
 name=${2:-maixcam}
-board=${MAIXCAM_HOST:-root@10.15.125.1}
+# The board on the USB cable: macOS names its network port "maixcam2", and the board is .1 of that subnet.
+port=$(networksetup -listallhardwareports | awk '/^Hardware Port: maixcam/ {getline; print $2; exit}')
+address=$(ipconfig getifaddr "${port:-none}" || true)
+board=${MAIXCAM_HOST:-root@${address%.*}.1}
+if [ -z "${MAIXCAM_HOST:-}" ] && [ -z "$address" ]; then echo "No MaixCAM2 on the USB cable. Set MAIXCAM_HOST."; exit 1; fi
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../../data"
 out="$walk/frames/$name"

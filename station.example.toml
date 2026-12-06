@@ -22,7 +22,7 @@ top_lost = 20                         # map frames matched with a picture of a c
 [[camera]]
 name = "maixcam"
 kind = "maixcam-usb"                  # the station starts the camera program on the board over ssh
-host = "root@10.15.125.1"             # the board on the USB cable. Its password: MAIXCAM_PASSWORD (default sipeed)
+# host = "root@10.15.125.1"           # default: the board on the USB cable. Its password: MAIXCAM_PASSWORD (sipeed)
 fps = 2.0
 focal_px = 745.0                      # MaixCAM2 at 1280x720
 
