@@ -127,3 +127,9 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # [voice]
 # python = "uv run --no-project --python 3.12 --with parakeet-mlx==0.8.0 python"   # a Python with parakeet-mlx
 # model = "mlx-community/parakeet-tdt-0.6b-v3"   # 25 European languages; parakeet-tdt-0.6b-v2 is English only
+
+# The voice stick over Bluetooth, for a WiFi that is weak or slow. The station runs a bridge that connects to the
+# stick and posts its speech and readings to the inbox. Set the stick with: stick_setup.py --link ble
+# Needs uv, the [inbox] token, and the Bluetooth permission of macOS for the terminal. docs/runbook.md has the steps.
+# [stick]
+# python = "uv run --no-project --python 3.12 --with bleak==3.1.0 python"   # a Python with bleak

@@ -2,7 +2,8 @@
 Runs on the Mac. Python standard library only.
 
   python3 robomap/devices/stick_setup.py --ssid "<WiFi name>"      WiFi, station address and token
-  python3 robomap/devices/stick_setup.py --show                     the settings and the WiFi state of the stick
+  python3 robomap/devices/stick_setup.py --link ble                 send over Bluetooth, not WiFi (--link wifi: back)
+  python3 robomap/devices/stick_setup.py --show                     the settings and the link state of the stick
   python3 robomap/devices/stick_setup.py --talk 3                   record 3 s now, as if a person held the button
 
 The program asks for the WiFi password, so that the password stays out of the shell history. STICK_WIFI_PASSWORD
@@ -10,6 +11,8 @@ gives it without the question. The stick only uses 2.4 GHz WiFi.
 --station is the inbox of the station; the default is this Mac on the network and the [inbox] port of
 station.toml. --token is the [inbox] token; the default comes from station.toml. Run the program again when the
 address of the Mac changes. The stick keeps its settings in its flash, also through a new firmware.
+With --link ble, the stick needs no WiFi, address or token: the Bluetooth bridge of the station ([stick] in
+station.toml) connects to it. The stick restarts to change the link.
 """
 import argparse
 import getpass
@@ -86,6 +89,18 @@ class Stick:
         raise TimeoutError("the stick does not answer: is the firmware robomap/devices/stick_voice on it?")
 
 
+def reopened(port: str) -> Stick:
+    """The port of a stick that restarts: the USB port goes away and comes back."""
+    deadline = time.monotonic() + 15
+    while True:
+        time.sleep(1)
+        try:
+            return Stick(port)
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python3 robomap/devices/stick_setup.py", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -93,6 +108,8 @@ def main() -> int:
     parser.add_argument("--ssid", help="the name of the WiFi network (2.4 GHz)")
     parser.add_argument("--station", help="the inbox of the station, http://<Mac address>:<port>")
     parser.add_argument("--token", help="the [inbox] token of station.toml")
+    parser.add_argument("--link", choices=("wifi", "ble"), help="how the stick reaches the Mac: WiFi, or Bluetooth "
+                        "to the bridge of the station; the stick restarts")
     parser.add_argument("--config", type=Path, default=ROOT / "station.toml", help="settings of the station")
     parser.add_argument("--show", action="store_true", help="show the settings of the stick and change nothing")
     parser.add_argument("--talk", type=float, metavar="SECONDS", help="record now for this time, then send")
@@ -114,10 +131,20 @@ def main() -> int:
             for key, value in (("station", station), ("token", token), ("password", password), ("ssid", args.ssid)):
                 stick.ask(f"set {key} {value}")
             print(f"[setup] the stick sends to {station}/api/speech; it joins the WiFi {args.ssid}")
-            deadline = time.monotonic() + 20                     # the stick joins the WiFi within a few seconds
-            while "wifi=connected" not in (shown := stick.ask("show")) and time.monotonic() < deadline:
+        if args.link:
+            stick.ask(f"set link {args.link}")
+            stick.ask("restart")
+            stick.close()
+            stick = reopened(ports[0])
+            stick.wait_until_ready()
+            print(f"[setup] the stick restarted; it reaches the Mac over {'Bluetooth' if args.link == 'ble' else 'WiFi'}")
+        if args.ssid or args.link:
+            # the stick joins the WiFi, or the bridge of the station finds the stick, within a few seconds
+            wanted = "bluetooth=connected" if "link=ble" in stick.ask("show") else "wifi=connected"
+            deadline = time.monotonic() + 20
+            while wanted not in (shown := stick.ask("show")) and time.monotonic() < deadline:
                 time.sleep(1)
-        if args.show or args.ssid:
+        if args.show or args.ssid or args.link:
             print(f"[setup] {shown}")
         if args.talk:
             stick.ask(f"talk {args.talk:g}")

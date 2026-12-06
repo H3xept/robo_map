@@ -44,6 +44,7 @@ flowchart LR
   browser -- "speech" --> http
   stick -- "speech, WAV over WiFi" --> inbox --> speech
   stick -- "orientation, JSON over WiFi (IMU mode)" --> inbox --> fleet
+  stick -. "or both over Bluetooth" .-> bridge["stick bridge<br/>voice/stick_bridge.py"] --> inbox
   http <-- "audio / text" --> speech
   http -. "chat, Voice: text, Station: reports, chat completions" .-> agent
 ```
@@ -174,7 +175,10 @@ power-off either: the robot stands in its walk run and keeps its balance.
 
 The dashboard records the speech while a person holds Talk, and sends it to `POST /api/speech`. The voice stick
 (an M5Stack StickS3 with `devices/stick_voice`) records while a person holds its front button, and sends one WAV
-file (16 kHz, mono) to the same path on the inbox, with the inbox token. The station gives the audio to the speech
+file (16 kHz, mono) to the same path on the inbox, with the inbox token. With `[stick]` in `station.toml`, the
+stick uses Bluetooth Low Energy in place of WiFi: the station runs `voice/stick_bridge.py` (`station/stick_link.py`),
+which connects to the stick, takes the speech as IMA ADPCM (a quarter of the WAV bytes) and the stick posts, and
+posts both to the inbox for the stick. The station gives the audio to the speech
 service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then acts on the text:
 
 1. A text that is only one stop word ("stop", "halt" or "freeze") stops every robot at once. This stop does not

@@ -21,12 +21,23 @@
 // head's forward: the head looks forward. Turn and tilt the stick, and the head follows. The side button (B) makes
 // the present turn the centre of the pan.
 //
+// The link to the Mac is WiFi or Bluetooth (the setting "link"). Over WiFi, the stick posts to the inbox as above.
+// Over Bluetooth Low Energy, the stick needs no WiFi: it advertises the service BLE_SERVICE, and the bridge of the
+// station on the Mac (robomap/voice/stick_bridge.py) connects and posts to the inbox for the stick. The stick sends
+// each request as notifications of the characteristic BLE_REQUEST:
+//   kind (1 byte: 'A' speech, 'I' stick post), number (1 byte), body length (4 bytes, little-endian), body
+// The body of a speech request is IMA ADPCM (4 bits per sample, 16 kHz, low nibble first, predictor and step index
+// start at 0): a quarter of the WAV bytes. The body of a stick post is its JSON. The bridge writes each answer to
+// the characteristic BLE_ANSWER:
+//   kind, number, HTTP status of the station (2 bytes, little-endian), body length (4 bytes), body
+//
 // The settings live in the flash of the stick (NVS), not in this file. Set them over USB with
 // robomap/devices/stick_setup.py, or type these lines in a serial monitor:
 //   set ssid <WiFi name>        set password <WiFi password>
 //   set station http://<Mac address>:8781        set token <the [inbox] token of station.toml>
-//   show                        the settings (without the password and the token), WiFi state, address, IMU
-//                               (yaw, pitch, and up: the up direction in IMU axes)
+//   set link wifi|ble           the link to the Mac; the stick uses it after the next restart
+//   show                        the settings (without the password and the token), the state of the link, address,
+//                               IMU (yaw, pitch, and up: the up direction in IMU axes)
 //   talk <seconds>              record for that time, as if a person held the button, then send
 //   restart
 // Each command answers one line that starts with "ok" or "error".
@@ -37,6 +48,7 @@
 //     robomap/devices/stick_voice
 // Needs the esp32 core of Espressif and the library M5Unified (with M5GFX).
 
+#include <BLEDevice.h>
 #include <HTTPClient.h>
 #include <M5Unified.h>
 #include <Preferences.h>
@@ -63,11 +75,17 @@ constexpr float GRAVITY_TAU_S = 0.5f;              // the accelerometer corrects
 constexpr float STILL_TURN_DPS = 1.5f;
 constexpr float STILL_SHAKE_G = 0.03f;
 constexpr float BIAS_TAU_S = 5.0f;
+constexpr char BLE_SERVICE[] = "7e1f0001-5c1b-4b6e-9f0a-8d2c6b5a4e10";
+constexpr char BLE_REQUEST[] = "7e1f0002-5c1b-4b6e-9f0a-8d2c6b5a4e10";   // the stick notifies: requests
+constexpr char BLE_ANSWER[] = "7e1f0003-5c1b-4b6e-9f0a-8d2c6b5a4e10";    // the bridge writes: answers
+constexpr int BLE_NO_MAC = -1, BLE_NOT_SENT = -2, BLE_NO_ANSWER = -3;    // in place of the HTTP status
+constexpr uint32_t BLE_STALL_MS = 3000;            // a notification that cannot go out for this long: the link broke
+constexpr size_t BLE_ANSWER_MAX = 4096;            // a longer answer is a bridge out of step
 
 enum class State { Idle, Recording, Sending, Answer };
 
 struct Settings {
-  String ssid, password, station, token;
+  String ssid, password, station, token, link;     // link: "ble", or WiFi
 };
 
 struct Answer {
@@ -120,6 +138,26 @@ uint32_t awaited = 0;         // 0: the stick waits for no outcome
 String outcome, outcomeText;  // for example "refused" and "wave arm: refused: arm is busy ..."
 bool outcomeChanged = false;  // the post task got a new outcome: the loop shows it
 
+// The Bluetooth link. The loop sends the speech, the post task sends the stick posts, and the Bluetooth task takes
+// the answers. bleSendLock makes one request go out whole; bleLock guards `pending`.
+struct Pending {
+  uint8_t number = 0;           // the number of the last request of this kind
+  bool waits = false;           // the sender waits for the answer with this number
+  int status = 0;
+  String reply;
+  SemaphoreHandle_t done = nullptr;
+};
+bool overBluetooth = false;   // the setting "link" at the start of the stick
+SemaphoreHandle_t bleLock = nullptr, bleSendLock = nullptr;
+Pending pending[2];           // 0: speech ('A'), 1: stick posts ('I')
+BLEServer* bleServer = nullptr;
+BLECharacteristic* bleRequest = nullptr;
+volatile bool bleReady = false;       // the bridge is connected and takes the requests
+volatile uint16_t bleConnection = 0;
+BLECharacteristicCallbacks::Status notified;   // the result of the last notification, and
+uint32_t notifyCode = 0;                       // its NimBLE error
+std::string bleIncoming;      // the bytes of the answer that is coming in
+
 void say(const String& text) { Serial.println("[stick] " + text); }
 
 // ---- settings ---------------------------------------------------------------------------------------------
@@ -127,7 +165,7 @@ void say(const String& text) { Serial.println("[stick] " + text); }
 void loadSettings() {
   store.begin("voice", true);
   Settings loaded{store.getString("ssid", ""), store.getString("password", ""), store.getString("station", ""),
-                  store.getString("token", "")};
+                  store.getString("token", ""), store.getString("link", "wifi")};
   store.end();
   xSemaphoreTake(imuLock, portMAX_DELAY);    // the post task reads the station and the token
   settings = loaded;
@@ -135,7 +173,8 @@ void loadSettings() {
 }
 
 bool saveSetting(const String& key, const String& value) {
-  if (key != "ssid" && key != "password" && key != "station" && key != "token") return false;
+  if (key != "ssid" && key != "password" && key != "station" && key != "token" && key != "link") return false;
+  if (key == "link" && value != "wifi" && value != "ble") return false;
   store.begin("voice", false);
   store.putString(key.c_str(), value);
   store.end();
@@ -143,7 +182,9 @@ bool saveSetting(const String& key, const String& value) {
   return true;
 }
 
-bool configured() { return settings.ssid.length() && settings.station.length() && settings.token.length(); }
+bool configured() {
+  return overBluetooth || (settings.ssid.length() && settings.station.length() && settings.token.length());
+}
 
 // ---- the WAV file and the answer of the station -----------------------------------------------------------
 
@@ -212,6 +253,12 @@ String jsonField(const String& json, const char* key) {
 }
 
 Answer understand(int status, const String& body) {
+  if (status < 0 && overBluetooth) {
+    return {TFT_RED, "No station",
+            status == BLE_NO_MAC     ? "The Bluetooth bridge of the station is not connected. Is the station running?"
+            : status == BLE_NOT_SENT ? "The Bluetooth link broke during the send."
+                                     : "The station did not answer over Bluetooth."};
+  }
   if (status < 0) {
     return {TFT_RED, "No station", "Cannot reach " + settings.station + ": " + HTTPClient::errorToString(status)};
   }
@@ -251,7 +298,206 @@ Answer outcomeAnswer(const String& state, const String& text, const Answer& sent
   return shown;
 }
 
+// ---- the Bluetooth link -----------------------------------------------------------------------------------
+
+constexpr int8_t ADPCM_INDEX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+constexpr int16_t ADPCM_STEP[89] = {
+    7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,    23,    25,    28,
+    31,    34,    37,    41,    45,    50,    55,    60,    66,    73,    80,    88,    97,    107,   118,
+    130,   143,   157,   173,   190,   209,   230,   253,   279,   307,   337,   371,   408,   449,   494,
+    544,   598,   658,   724,   796,   876,   963,   1060,  1166,  1282,  1411,  1552,  1707,  1878,  2066,
+    2272,  2499,  2749,  3024,  3327,  3660,  4026,  4428,  4871,  5358,  5894,  6484,  7132,  7845,  8630,
+    9493,  10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
+
+// Packs the first `count` samples as IMA ADPCM into the start of `wav`, and returns the byte count. The packed
+// bytes overwrite the WAV header and samples that are packed already: byte i / 2 lies before sample i.
+size_t encodeAdpcm(size_t count) {
+  int predictor = 0, index = 0;
+  for (size_t i = 0; i < count; i++) {
+    int step = ADPCM_STEP[index];
+    int difference = samples[i] - predictor;
+    uint8_t code = 0;
+    if (difference < 0) {
+      code = 8;
+      difference = -difference;
+    }
+    int change = step >> 3;
+    if (difference >= step) {
+      code |= 4;
+      difference -= step;
+      change += step;
+    }
+    if (difference >= step >> 1) {
+      code |= 2;
+      difference -= step >> 1;
+      change += step >> 1;
+    }
+    if (difference >= step >> 2) {
+      code |= 1;
+      change += step >> 2;
+    }
+    predictor = constrain(predictor + (code & 8 ? -change : change), -32768, 32767);
+    index = constrain(index + ADPCM_INDEX[code & 7], 0, 88);
+    if (i & 1) {
+      wav[i / 2] |= code << 4;
+    } else {
+      wav[i / 2] = code;
+    }
+  }
+  return (count + 1) / 2;
+}
+
+class LinkEvents : public BLEServerCallbacks {
+  void onConnect(BLEServer* server, ble_gap_conn_desc* connection) override {
+    bleConnection = connection->conn_handle;
+    // 15 ms between two connection events: the shortest time that macOS accepts. The link is lost after 4 s.
+    server->updateConnParams(connection->conn_handle, 12, 12, 0, 400);
+    ble_gap_set_data_len(connection->conn_handle, 251, 2120);      // the longest packets of Bluetooth 4.2
+  }
+  void onDisconnect(BLEServer*, ble_gap_conn_desc*) override { bleReady = false; }
+};
+
+// The state of the Bluetooth link for "show": the time between two connection events, the signal, the radio mode
+// (1: 1 Mbit/s, 2: 2 Mbit/s) and the packet size.
+String bluetoothState() {
+  ble_gap_conn_desc connection;
+  if (!bleReady || ble_gap_conn_find(bleConnection, &connection) != 0) return "not connected";
+  int8_t rssi = 0;
+  uint8_t sends = 0, receives = 0;
+  ble_gap_conn_rssi(bleConnection, &rssi);
+  ble_gap_read_le_phy(bleConnection, &sends, &receives);
+  return "connected ble_interval_ms=" + String(connection.conn_itvl * 1.25f, 2) + " ble_rssi=" + String(rssi) +
+         " ble_phy=" + String(sends) + " ble_mtu=" + String(bleServer->getPeerMTU(bleConnection));
+}
+
+class RequestEvents : public BLECharacteristicCallbacks {
+  void onSubscribe(BLECharacteristic*, ble_gap_conn_desc* connection, uint16_t subscribed) override {
+    bleConnection = connection->conn_handle;
+    bleIncoming.clear();
+    bleReady = subscribed & 1;
+  }
+  void onStatus(BLECharacteristic*, Status status, uint32_t code) override {   // in the task that notified
+    notified = status;
+    notifyCode = code;
+  }
+};
+
+class AnswerEvents : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic* characteristic) override {
+    bleIncoming.append((const char*)characteristic->getData(), characteristic->getLength());
+    while (bleIncoming.size() >= 8) {
+      const uint8_t* head = (const uint8_t*)bleIncoming.data();
+      int16_t status;
+      uint32_t length;
+      memcpy(&status, head + 2, 2);
+      memcpy(&length, head + 4, 4);
+      if (length > BLE_ANSWER_MAX) {
+        bleIncoming.clear();
+        return;
+      }
+      if (bleIncoming.size() < 8 + length) return;
+      Pending& slot = pending[head[0] == 'A' ? 0 : 1];
+      xSemaphoreTake(bleLock, portMAX_DELAY);
+      if (slot.waits && slot.number == head[1]) {
+        slot.status = status;
+        slot.reply = String(bleIncoming.data() + 8, length);
+        slot.waits = false;
+        xSemaphoreGive(slot.done);
+      }
+      xSemaphoreGive(bleLock);
+      bleIncoming.erase(0, 8 + length);
+    }
+  }
+};
+
+void startBluetooth() {
+  bleLock = xSemaphoreCreateMutex();
+  bleSendLock = xSemaphoreCreateMutex();
+  for (Pending& slot : pending) slot.done = xSemaphoreCreateBinary();
+  BLEDevice::init("voice-stick");
+  BLEDevice::setMTU(517);
+  bleServer = BLEDevice::createServer();
+  bleServer->setCallbacks(new LinkEvents());
+  bleServer->advertiseOnDisconnect(true);
+  BLEService* service = bleServer->createService(BLE_SERVICE);
+  bleRequest = service->createCharacteristic(BLE_REQUEST, BLECharacteristic::PROPERTY_NOTIFY);
+  bleRequest->setCallbacks(new RequestEvents());
+  BLECharacteristic* answers = service->createCharacteristic(BLE_ANSWER, BLECharacteristic::PROPERTY_WRITE);
+  answers->setCallbacks(new AnswerEvents());
+  service->start();
+  BLEAdvertising* advertising = BLEDevice::getAdvertising();
+  advertising->addServiceUUID(BLE_SERVICE);
+  advertising->setScanResponse(true);       // the name goes into the scan response: the UUID fills the advertisement
+  BLEDevice::startAdvertising();
+}
+
+// One notification. The Bluetooth stack has few buffers: when they are full, wait until the radio sent some.
+bool bleNotify(const uint8_t* data, size_t length) {
+  bleRequest->setValue(data, length);
+  uint32_t started = millis();
+  while (bleReady) {
+    bleRequest->notify();
+    if (notified == BLECharacteristicCallbacks::SUCCESS_NOTIFY) return true;
+    if (notified != BLECharacteristicCallbacks::ERROR_GATT || notifyCode == BLE_HS_ENOTCONN) return false;
+    if (millis() - started > BLE_STALL_MS) {
+      bleServer->disconnect(bleConnection);   // the bridge starts again at the start of a request
+      return false;
+    }
+    delay(2);
+  }
+  return false;
+}
+
+// One request to the station through the bridge, and its answer. Returns the HTTP status of the station, or
+// BLE_NO_MAC, BLE_NOT_SENT or BLE_NO_ANSWER. `sentMs` gets the time that the request took to go out.
+int blePost(char kind, const uint8_t* body, size_t length, String& reply, uint32_t timeoutMs, uint32_t* sentMs = nullptr) {
+  if (!bleReady) return BLE_NO_MAC;
+  Pending& slot = pending[kind == 'A' ? 0 : 1];
+  xSemaphoreTake(bleLock, portMAX_DELAY);
+  uint8_t number = ++slot.number;
+  slot.waits = true;
+  xSemaphoreGive(bleLock);
+  xSemaphoreTake(slot.done, 0);             // an answer that came after the end of its wait
+
+  xSemaphoreTake(bleSendLock, portMAX_DELAY);
+  uint32_t started = millis();
+  uint8_t chunk[512] = {(uint8_t)kind, number};
+  put32(chunk + 2, length);
+  uint16_t mtu = bleServer->getPeerMTU(bleConnection);
+  size_t room = min((size_t)max(mtu, (uint16_t)23) - 3, sizeof chunk), used = 6, at = 0;
+  bool sent = true;
+  do {                                      // the header goes out with the first bytes of the body
+    size_t take = min(room - used, length - at);
+    memcpy(chunk + used, body + at, take);
+    at += take;
+    sent = bleNotify(chunk, used + take);
+    used = 0;
+  } while (sent && at < length);
+  if (sentMs) *sentMs = millis() - started;
+  xSemaphoreGive(bleSendLock);
+
+  bool answered = sent && xSemaphoreTake(slot.done, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
+  xSemaphoreTake(bleLock, portMAX_DELAY);
+  slot.waits = false;
+  int status = answered ? slot.status : sent ? BLE_NO_ANSWER : BLE_NOT_SENT;
+  if (answered) reply = slot.reply;
+  xSemaphoreGive(bleLock);
+  return status;
+}
+
+Answer sendBluetooth(size_t count) {
+  uint32_t started = millis(), sentMs = 0;
+  size_t bytes = encodeAdpcm(count);
+  String body;
+  int status = blePost('A', wav, bytes, body, ANSWER_TIMEOUT_MS, &sentMs);
+  say("sent " + String(count * 1000 / RATE) + " ms of audio over Bluetooth (" + String(bytes) + " bytes in " +
+      String(sentMs) + " ms); the station answered " + String(status) + " after " + String(millis() - started) +
+      " ms: " + body);
+  return understand(status, body);
+}
+
 Answer send(size_t count) {
+  if (overBluetooth) return sendBluetooth(count);
   if (WiFi.status() != WL_CONNECTED) return {TFT_RED, "No WiFi", "The stick is not on " + settings.ssid + "."};
   writeHeader(count * 2);
   HTTPClient http;
@@ -307,7 +553,8 @@ void statusBar() {
   screen.setFont(&fonts::Font0);
   screen.setTextColor(TFT_LIGHTGREY);
   screen.setTextDatum(top_left);
-  String wifi = !settings.ssid.length()            ? "no WiFi set"
+  String wifi = overBluetooth                      ? (bleReady ? "Bluetooth" : "Bluetooth...")
+                : !settings.ssid.length()         ? "no WiFi set"
                 : WiFi.status() == WL_CONNECTED   ? WiFi.localIP().toString()
                 : WiFi.status() == WL_NO_SSID_AVAIL ? "no " + settings.ssid
                                                     : "WiFi...";
@@ -490,7 +737,7 @@ void updateOrientation() {
 }
 
 // The post task: it posts the orientation to the station 10 times per second while IMU mode is on, and once per
-// second while it is off. It runs beside the loop, so a slow WiFi never stops the IMU reads and the buttons. The
+// second while it is off. It runs beside the loop, so a slow link never stops the IMU reads and the buttons. The
 // answer of the station turns IMU mode on or off. A post without an answer leaves IMU mode as it is, up to
 // IMU_LOST_MS. While the stick waits for the outcome of a voice command, each post asks for it too.
 void imuTask(void*) {
@@ -506,22 +753,29 @@ void imuTask(void*) {
     bool zeroing = zeroAsked != zeroSent;
     uint32_t asked = awaited;
     xSemaphoreGive(imuLock);
-    if (orientation.ready && station.length() && token.length() && WiFi.status() == WL_CONNECTED) {
+    bool reachable = overBluetooth || (station.length() && token.length() && WiFi.status() == WL_CONNECTED);
+    if (orientation.ready && reachable) {
       char body[128];
       int length = snprintf(body, sizeof body, "{\"yaw_deg\":%.2f,\"pitch_deg\":%.2f,\"zero\":%s", orientation.yawDeg,
                             orientation.pitchDeg, zeroing ? "true" : "false");
       if (asked) length += snprintf(body + length, sizeof body - length, ",\"command\":%u", (unsigned)asked);
       snprintf(body + length, sizeof body - length, "}");
-      http.begin(client, station + "/api/stick");
-      http.setConnectTimeout(IMU_TIMEOUT_MS);
-      http.setTimeout(IMU_TIMEOUT_MS);
-      http.addHeader("Content-Type", "application/json");
-      http.addHeader("Authorization", "Bearer " + token);
-      int status = http.POST((uint8_t*)body, strlen(body));
-      String reply = status == 200 ? http.getString() : "";
-      http.end();
-      // Without Nagle, the body of the next post goes out with its header, not after the ACK of the Mac.
-      if (client.connected()) client.setNoDelay(true);
+      String reply;
+      int status;
+      if (overBluetooth) {
+        status = blePost('I', (uint8_t*)body, strlen(body), reply, IMU_TIMEOUT_MS);
+      } else {
+        http.begin(client, station + "/api/stick");
+        http.setConnectTimeout(IMU_TIMEOUT_MS);
+        http.setTimeout(IMU_TIMEOUT_MS);
+        http.addHeader("Content-Type", "application/json");
+        http.addHeader("Authorization", "Bearer " + token);
+        status = http.POST((uint8_t*)body, strlen(body));
+        if (status == 200) reply = http.getString();
+        http.end();
+        // Without Nagle, the body of the next post goes out with its header, not after the ACK of the Mac.
+        if (client.connected()) client.setNoDelay(true);
+      }
       if (status == 200) answeredMs = millis();
       xSemaphoreTake(imuLock, portMAX_DELAY);
       bool was = imuOn;
@@ -559,7 +813,7 @@ void imuTask(void*) {
       if (on != was) {
         // In modem sleep, the radio wakes only at the beacons of the access point: each answer comes up to 300 ms
         // late. IMU mode needs the answers at once; outside IMU mode, sleep saves the battery.
-        WiFi.setSleep(!on);
+        if (!overBluetooth) WiFi.setSleep(!on);
         say(on ? "IMU mode on: the stick aims " + robot : "IMU mode off (the station answered " + String(status) + ")");
       }
     }
@@ -584,17 +838,18 @@ void command(String text) {
       while (value.endsWith("/")) value.remove(value.length() - 1);
     }
     if (!saveSetting(key, value)) {
-      Serial.println("error unknown setting " + key + "; known: ssid password station token");
+      Serial.println("error unknown setting " + rest + "; known: ssid password station token, link wifi|ble");
       return;
     }
     Serial.println("ok " + key);
-    if (key == "ssid" || key == "password") {
+    if (!overBluetooth && (key == "ssid" || key == "password")) {
       WiFi.disconnect();
       if (settings.ssid.length()) WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
     }
   } else if (verb == "show") {
     Serial.println("ok ssid=" + settings.ssid + " password=" + (settings.password.length() ? "set" : "empty") +
                    " station=" + settings.station + " token=" + (settings.token.length() ? "set" : "empty") +
+                   " link=" + settings.link + " bluetooth=" + bluetoothState() +
                    " wifi=" + (WiFi.status() == WL_CONNECTED ? "connected" : "not connected") +
                    " address=" + WiFi.localIP().toString() + " rssi=" + String(WiFi.RSSI()) +
                    " psram=" + String(ESP.getPsramSize()) +
@@ -653,9 +908,14 @@ void setup() {
 
   imuLock = xSemaphoreCreateMutex();
   loadSettings();
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  if (settings.ssid.length()) WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
+  overBluetooth = settings.link == "ble";
+  if (overBluetooth) {       // one radio, one link: the WiFi stays off
+    startBluetooth();
+  } else {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    if (settings.ssid.length()) WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
+  }
   if (M5.Imu.isEnabled()) {
     xTaskCreatePinnedToCore(imuTask, "imu", 8192, nullptr, 1, nullptr, 0);   // core 0, beside WiFi; the loop is on 1
   } else {

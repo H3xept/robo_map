@@ -671,6 +671,8 @@ class SettingsTest(unittest.TestCase):
             '[station]\nport = "8780"': "port must be of type int",
             '[voice]\npython = ""': "must name the command",
             '[voice]\npython = "uv \'run"': "not a command",
+            '[stick]\npython = ""\n[inbox]\ntoken = "t"': "a Python that has bleak",
+            "[stick]": "[stick] needs [inbox] token",
             '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[camera.mount]\nyaw_deg = 270': "yaw_deg must be",
             '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[camera.mount]\nup_m = 1': "up_m",
         }
