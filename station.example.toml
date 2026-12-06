@@ -71,6 +71,15 @@ focal_px = 745.0                      # MaixCAM2 at 1280x720
 # board_height_m = 0.20
 # board_left_m = 0.0                  # its centre to the left of the axis of the base joint, for a person who faces the arm
 
+# The Seeed Studio SO-101 arm (the SO-ARM101 follower of LeRobot) on the USB cable of this Mac. The agent can make it
+# wave. Calibrate it once with LeRobot (lerobot-calibrate) before the first run. Leave this section out when the
+# arm is not there.
+# [so101]
+# port = "/dev/cu.usbmodem5B790811081"  # its bus servo board: ls /dev/cu.usbmodem*
+# name = "so101"
+# simulated = false                  # true: start on the simulator of the station, not the robot (docs/runbook.md)
+# wave = "so101-wave"                 # the motion robomap/station/motions/so101-wave.json (python3 -m robomap.station.so101 so101-wave)
+
 # Polybot: the controllable shoulderbot. The station uses trusted SSH and the existing tracker; it never writes PWM.
 # Deploy its bridge and default-off tracker (supervised restart): python3 -m robomap.station.polybot_install --config station.toml
 # [polybot]

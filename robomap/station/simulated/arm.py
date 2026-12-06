@@ -26,10 +26,10 @@ REPORT_STEPS = round(sidecar.REPORT_S * sidecar.HZ)     # the joints during a mo
 
 
 class Arm:
-    """The joints of the simulated arm."""
+    """The joints of a simulated arm, in `rest` (joint -> degrees) at the start. simulated/so101.py uses it too."""
 
-    def __init__(self, speed: float):
-        self.angles = {joint: math.radians(degrees) for joint, degrees in REST_DEG.items()}
+    def __init__(self, speed: float, rest: dict = REST_DEG):
+        self.angles = {joint: math.radians(degrees) for joint, degrees in rest.items()}
         self.on = []                              # the joints whose motors are on
         self.step_s = sidecar.STEP_S / speed
 

@@ -15,6 +15,7 @@ becomes the motion of the station. Each take also goes to data/motions/<name>-<t
 The motion of the station is robomap/station/motions/<name>.json:
     {"name": "wave", "recorded": "...", "source": "...", "hz": 50, "joints": [1, 2, 3, 4, 5, 6, 7],
      "frames": [[degrees of J1, ..., degrees of J7], ...]}
+The motions of the SO-101 arm (robomap/station/so101.py) have the same format, with the joints J1 to J6.
 """
 import argparse
 import json
@@ -94,11 +95,11 @@ def trimmed(rows: list, hz: float = HZ) -> list:
     return rows[max(0, moving[0] - margin):min(len(rows), settling[-1] + margin + 1)]
 
 
-def summary(rows: list, hz: float = HZ) -> str:
+def summary(rows: list, hz: float = HZ, joints: tuple = JOINTS) -> str:
     """The time, and per joint the range and the top speed, as a table."""
     lines = [f"{len(rows) / hz:.1f} s ({len(rows)} frames at {hz:g} per second)",
              "joint   start    end    min    max   top speed"]
-    for index, joint in enumerate(JOINTS):
+    for index, joint in enumerate(joints):
         values = [row[index] for row in rows]
         top = max((abs(b - a) * hz / 2 for a, b in zip(values, values[2:])), default=0.0)
         lines.append(f"J{joint}   {values[0]:7.1f}{values[-1]:7.1f}{min(values):7.1f}{max(values):7.1f}"
@@ -106,28 +107,30 @@ def summary(rows: list, hz: float = HZ) -> str:
     return "\n".join(lines)
 
 
-def text(name: str, rows: list, hz: float = HZ) -> str:
+def text(name: str, rows: list, hz: float = HZ, joints: tuple = JOINTS, source: str = SOURCE) -> str:
     """The motion file: one frame per line, so that git shows a new take as a readable change."""
-    head = {"name": name, "recorded": datetime.now().astimezone().isoformat(timespec="seconds"), "source": SOURCE,
-            "hz": hz, "joints": list(JOINTS)}
+    head = {"name": name, "recorded": datetime.now().astimezone().isoformat(timespec="seconds"), "source": source,
+            "hz": hz, "joints": list(joints)}
     body = ",\n".join("  " + json.dumps([round(angle, 2) for angle in row]) for row in rows)
     return json.dumps(head, indent=1)[:-2] + ',\n "frames": [\n' + body + "\n ]\n}\n"
 
 
-def load(name: str) -> dict:
-    """The motion robomap/station/motions/<name>.json. Raises ValueError with the reason."""
+def load(name: str, joints: tuple = JOINTS, how: str = "") -> dict:
+    """The motion robomap/station/motions/<name>.json of the joints `joints`. `how` is the command that records it.
+    Raises ValueError with the reason."""
     path = MOTIONS / f"{name}.json"
     shown = path.relative_to(settings.ROOT)
     try:
         recorded = json.loads(path.read_text())
     except OSError:
-        raise ValueError(f"{shown} does not exist. Record it: python3 -m robomap.station.motion {name} --host <rig>") from None
+        how = how or f"python3 -m robomap.station.motion {name} --host <rig>"
+        raise ValueError(f"{shown} does not exist. Record it: {how}") from None
     except ValueError as error:
         raise ValueError(f"{shown} is not valid JSON: {error}") from None
     frames = recorded.get("frames") if isinstance(recorded, dict) else None
-    if (not isinstance(frames, list) or len(frames) < 2 or recorded.get("joints") != list(JOINTS)
-            or recorded.get("hz") != HZ or any(not isinstance(row, list) or len(row) != len(JOINTS) for row in frames)):
-        raise ValueError(f"{shown} is not a motion of the joints J1 to J7 at {HZ} frames per second")
+    if (not isinstance(frames, list) or len(frames) < 2 or recorded.get("joints") != list(joints)
+            or recorded.get("hz") != HZ or any(not isinstance(row, list) or len(row) != len(joints) for row in frames)):
+        raise ValueError(f"{shown} is not a motion of the joints J{joints[0]} to J{joints[-1]} at {HZ} frames per second")
     return recorded
 
 
