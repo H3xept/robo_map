@@ -1,0 +1,22 @@
+# The shoulder-camera sender of the robo_map station (camera_push.py), on the Orange Pi of the Polybot.
+# docs/runbook.md has the install steps: "The shoulder robot (Orange Pi)".
+# It starts at boot, because the Pi reboots by itself and a sender started by hand does not come back.
+# The sender ends when the stream of the robot dashboard ends (a restart of robot-control-gui), so it starts again
+# 3 s after each end.
+# /etc/robomap-camera-push.env (root, mode 600) holds two lines:
+#   POST=http://<Mac address>:8781/api/picture?camera=shoulder-camera
+#   TOKEN=<the inbox token of station.toml>
+[Unit]
+Description=Shoulder camera sender of the robo_map station
+After=robot-control-gui.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=orangepi
+EnvironmentFile=/etc/robomap-camera-push.env
+ExecStart=/usr/bin/python3 -u /home/orangepi/camera_push.py --device http://127.0.0.1:8765/stream/gimbal.mjpg --post ${POST} --token ${TOKEN}
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
