@@ -97,12 +97,38 @@ class Servos:
                     self.turns[joint] = 0
 
 
+class FaultsTest(unittest.TestCase):
+    """Readings of sensed() 20 ms apart, as during a motion: J6 reports the voltage fault bit in some of them."""
+
+    @staticmethod
+    def troubles(bits_of_j6: list) -> list:
+        faults, troubles = sidecar.Faults(), []
+        for step, bits in enumerate(bits_of_j6):
+            seen = {joint: (0.0, 30, bits if joint == 6 else 0) for joint in sidecar.JOINTS}
+            with mock.patch.object(sidecar.time, "monotonic", return_value=step * sidecar.STEP_S):
+                troubles.append(faults(seen))
+        return troubles
+
+    def test_single_low_voltage_readings_are_no_trouble(self):
+        self.assertEqual(self.troubles([0, 1, 0, 1, 1, 0, 1, 0]), [""] * 8)
+
+    def test_a_voltage_fault_that_lasts_is_a_trouble(self):
+        steps = round(sidecar.VOLTAGE_S / sidecar.STEP_S)
+        troubles = self.troubles([1] * (steps + 1))
+        self.assertEqual(troubles[:steps], [""] * steps)
+        self.assertEqual(troubles[steps], "J6 reports a fault: voltage")
+
+    def test_an_overload_is_a_trouble_at_once(self):
+        self.assertEqual(self.troubles([0x20 | 0x01]), ["J6 reports a fault: overload"])
+
+
 class HiddenTurnTest(unittest.TestCase):
     POSE = REST_DEG | {5: 168.0}
 
     def check(self, servos: Servos) -> list:
         with mock.patch.object(sidecar.time, "sleep"):
-            return sidecar.checked(servos, RANGES, lambda angles: sidecar.planned(angles, WAVE, 1, RANGES))[0]
+            return sidecar.checked(servos, RANGES, lambda angles: sidecar.planned(angles, WAVE, 1, RANGES),
+                                   sidecar.Faults())[0]
 
     def assert_left_as_found(self, servos: Servos) -> None:
         self.assertEqual(servos.saved, [])

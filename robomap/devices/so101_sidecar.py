@@ -37,9 +37,9 @@ This program is the last one before the motors, so the safety rules are here and
     when the count stays, it refuses the motion.
   - When the hub says stop, when the hub is silent for 2 s, when the link closes, and on SIGINT, SIGHUP or SIGTERM,
     the arm goes back to its start pose at RETURN_DEG_S, then the motors switch off.
-  - When a servo reports a fault (voltage, angle sensor, temperature, current, overload), when a motor is hotter than
-    HOT_C, and when a joint is more than FOLLOW_DEG from its target, all motors switch off at once. A raised arm then
-    falls.
+  - When a servo reports a fault (angle sensor, temperature, current, overload), when a motor is hotter than HOT_C,
+    and when a joint is more than FOLLOW_DEG from its target, all motors switch off at once. A voltage fault must
+    last VOLTAGE_S first (see Faults). A raised arm then falls.
   - The servos have no watchdog. When this program dies during a motion (kill -9, a crash of the Mac), the motors
     stay on and hold the last target. Unplug the power of the arm to free them.
 
@@ -67,6 +67,8 @@ JUMP_DEG = 3.0                # no joint may move more than this when the motors
 SLACK_DEG = 3.0               # a pose this far outside the calibrated range is at an end stop that the calibration
                               # missed by a little: the targets of the pose go to the end of the range
 HOT_C = 60                    # a motor this hot ends a motion, and a motion does not start
+VOLTAGE = 0x01                # the fault bit of a supply outside Min_Voltage_Limit and Max_Voltage_Limit of the servo
+VOLTAGE_S = 0.1               # a voltage fault counts when it lasts this long; a single low reading ends nothing
 BAUD = 1_000_000
 ANSWER_S = 0.02               # the longest wait for the answers of the servos
 IOSSIOSPEED = 0x80085402      # macOS: _IOW('T', 2, speed_t), a baud rate that termios has no constant for
@@ -231,17 +233,33 @@ def unturn(bus: Bus, joints: list[int]) -> None:
         unlocked(bus, [(MODE, dict.fromkeys(joints, b"\x00"))])
 
 
-def troubles(seen: dict) -> str:
-    """The faults and the hot motors in sensed(), for people. Empty when there is none."""
-    return "; ".join([f"J{joint} reports a fault: {faults_of(bits)}" for joint, (_, _, bits) in seen.items() if bits] +
-                     [f"J{joint} is at {heat} °C" for joint, (_, heat, _) in seen.items() if heat >= HOT_C])
+class Faults:
+    """Turns the fault bits and temperatures of sensed() into troubles for people. Each fault counts at once, except a
+    voltage fault: it counts when the servo reports it for VOLTAGE_S. On a supply of 4.9 V the servos at the end of
+    the bus (J5, J6) read single samples of 3.7 to 4.2 V, below their Min_Voltage_Limit of 4.0 V, also with every motor
+    off; one such reading ended waves. The servos keep their motors on through a voltage fault (Unloading_Condition)."""
+
+    def __init__(self):
+        self.low: dict[int, float] = {}           # joint -> the time its voltage fault began
+
+    def __call__(self, seen: dict) -> str:
+        """The troubles in `seen`. Empty when there is none."""
+        now = time.monotonic()
+        for joint, (_, _, bits) in seen.items():
+            if bits & VOLTAGE:
+                self.low.setdefault(joint, now)
+            else:
+                self.low.pop(joint, None)
+        counted = {joint: bits if now - self.low.get(joint, now) >= VOLTAGE_S else bits & ~VOLTAGE
+                   for joint, (_, _, bits) in seen.items()}
+        return "; ".join([f"J{joint} reports a fault: {faults_of(bits)}" for joint, bits in counted.items() if bits] +
+                         [f"J{joint} is at {heat} °C" for joint, (_, heat, _) in seen.items() if heat >= HOT_C])
 
 
-def report(seen: dict, on: bool) -> None:
-    trouble = troubles(seen)
+def report(seen: dict, on: bool, trouble: str = "") -> None:
     emit(joints=[{"joint": joint, "state": "enabled" if on else "disabled", "angle_deg": round(math.degrees(angle), 1),
                   "motor_c": heat} for joint, (angle, heat, _) in seen.items()],
-         **({"problem": f"The arm cannot move: {trouble}."} if trouble and not on else {}))
+         **({"problem": f"The arm cannot move: {trouble}."} if trouble else {}))
 
 
 def limited(plan: list) -> None:
@@ -312,14 +330,14 @@ def counts(angles) -> dict[int, bytes]:
     return {joint: count_of(angle).to_bytes(2, "little") for joint, angle in zip(JOINTS, angles)}
 
 
-def checked(bus: Bus, ranges: dict, plan_for) -> tuple[list, dict]:
+def checked(bus: Bus, ranges: dict, plan_for, faults: Faults) -> tuple[list, dict]:
     """The plan that plan_for(angles) gives for the angles of the arm now, after every check that needs no motor on.
     Returns (plan, angles). Raises Refusal."""
     on = [f"J{joint}" for joint, (_, data) in bus.read(TORQUE, 1).items() if data[0]]
     if on:
         raise Refusal(f"the motors of {', '.join(on)} are on: another program drives the arm")
     before = sensed(bus)
-    trouble = troubles(before)
+    trouble = faults(before)
     if trouble:
         raise Refusal(trouble)
     turns = turned(bus)
@@ -341,10 +359,10 @@ def checked(bus: Bus, ranges: dict, plan_for) -> tuple[list, dict]:
     return plan, angles
 
 
-def play(bus: Bus, inbox: Inbox, ranges: dict, plan_for) -> None:
+def play(bus: Bus, inbox: Inbox, ranges: dict, plan_for, faults: Faults) -> None:
     """Play the motion that plan_for(angles) gives."""
     try:
-        plan, angles = checked(bus, ranges, plan_for)
+        plan, angles = checked(bus, ranges, plan_for, faults)
     except Refusal as refusal:
         emit(motion="refused", why=str(refusal))
         return
@@ -355,7 +373,7 @@ def play(bus: Bus, inbox: Inbox, ranges: dict, plan_for) -> None:
         """Send one target to each motor. Returns sensed()."""
         bus.write(GOAL, counts(targets))
         seen = sensed(bus)
-        trouble = troubles(seen)
+        trouble = faults(seen)
         if trouble:
             raise Failure(trouble)
         for joint, target in zip(JOINTS, targets):
@@ -422,14 +440,15 @@ def play(bus: Bus, inbox: Inbox, ranges: dict, plan_for) -> None:
 
 
 def serve(bus: Bus, inbox: Inbox) -> None:
-    ranges, due, motion = None, 0.0, None
+    ranges, due, motion, faults = None, 0.0, None, Faults()
     while not closing:
         if time.monotonic() >= due:
             due = time.monotonic() + REPORT_S
             try:
                 if ranges is None:
                     ranges = calibrated(bus)
-                report(sensed(bus), on=False)
+                seen = sensed(bus)
+                report(seen, on=False, trouble=faults(seen))
             except BusError as error:
                 emit(problem=f"The servos of the arm do not answer ({error}). Is the power of the arm on?")
         for command in inbox.read(max(0.0, due - time.monotonic())):
@@ -438,7 +457,7 @@ def serve(bus: Bus, inbox: Inbox) -> None:
             elif command["do"] == "wave" and ranges is None:
                 emit(motion="refused", why="the servos of the arm do not answer")
             elif command["do"] == "wave":
-                play(bus, inbox, ranges, lambda angles: planned(angles, motion, command.get("times"), ranges))
+                play(bus, inbox, ranges, lambda angles: planned(angles, motion, command.get("times"), ranges), faults)
 
 
 def interrupted(signum, frame):
