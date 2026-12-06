@@ -98,9 +98,9 @@ When the shell has no `OPENROUTER_API_KEY`, `just demo` and `just up` read it fr
 
 ### Optional devices
 
-- **Polybot.** Add `[polybot]` to `station.toml`, then deploy its bridge and its default-off tracker with
-  `python3 -m robomap.station.polybot_install --config station.toml`. The install restarts the tracker into
-  calibrated forward idle. See the [Polybot setup](docs/runbook.md#polybot-controllable-shoulderbot).
+- **Polybot.** Add `[polybot]` to `station.toml`, then deploy its bridge and tracker with
+  `python3 -m robomap.station.polybot_install --config station.toml`. The install restarts the tracker with
+  face tracking enabled. See the [Polybot setup](docs/runbook.md#polybot-controllable-shoulderbot).
 - **Autonomous lamp.** Add `[lamp]` with `host = "lamp-340d.local"`, and install only the optional client with
   `python3 -m pip install -e '.[lamp]'`. The label suffix is a device identity, not a password. Read
   [lampOS setup and safety](docs/runbook.md#lampos-autonomous-lamp) before you enable SDK access.
@@ -118,7 +118,7 @@ build a map.
 | MaixCAM2 on the USB cable of the Mac | The station starts the camera program over ssh | Works |
 | MaixCAM2 worn on the body, on a power bank | A snapshot app on the board starts at boot and posts the steadiest frame with gravity and IMU samples over WiFi; `python3 -m robomap.station.board install` sets it up | Gives the position and heading of the wearer, and an IMU fused path at 10 positions per second |
 | Shoulder robot (`[shoulder]`, read-only; Orange Pi, camera on a gimbal) | Pictures over WiFi; the station reads its tracking state | Position and state only; use `[polybot]` below for controls |
-| Polybot / shoulderbot | A fixed SSH control bridge uses the existing tracker owner and its authenticated protocol | Forward-facing idle by default; MCP face-tracking enable/disable, eight emotions, bounded gimbal override/gestures, prompt controls, and IMU mode (the voice stick steers the head) |
+| Polybot / shoulderbot | A fixed SSH control bridge uses the existing tracker owner and its authenticated protocol | Face tracking enabled by default, including after restart; MCP face-tracking enable/disable, eight emotions, bounded gimbal override/gestures, prompt controls, and IMU mode (the voice stick steers the head) |
 | Robot arm (reBot Arm B601-DM) | The station runs a sidecar on the arm computer | Optional; the agent can make it wave, and draw the graph of a spoken function such as "x squared" in the air |
 | SO-101 arm (Seeed Studio SO-ARM101 follower of LeRobot, `[so101]`) | On the USB cable of the Mac; the station runs a sidecar on the Mac that drives the six Feetech servos | Optional; the agent can make it wave. Tested on the arm: a wave recorded by hand plays from start to end |
 | Gorino M3 (`[gorino]`; walks on two legs, camera in its head) | The station uses the Onboard Web Console of the robot: it reads the camera pictures and sends the walk speed | Optional; a person starts and ends each walk run on the dashboard, then the dashboard and the agent send `goto`, `follow`, `walk`, `walk_straight` and `walk_circle`, and the W, A, S, D keys of the dashboard walk it by hand. A robot without that Console gets `robomap/devices/gorino_sidecar.py`: it answers as a Console and presses the keys of the walk program `m3`. Tested against a fake Console and a stand-in walk program only: nobody walked the robot with the station yet. See the [Gorino setup](docs/runbook.md#gorino-a-robot-that-walks-on-two-legs) |

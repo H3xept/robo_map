@@ -128,11 +128,11 @@ carries that name.
   through an ssh tunnel (`station/shoulder.py`). The station sends no command to this robot.
 - **Polybot** (`[polybot]`) uses a fixed SSH helper to send authenticated commands to its existing actuator
   owner. The maintained owner lives in `devices/polybot_tracker/`; installation deploys it on the Pi and keeps
-  its signing key there. Face tracking is an in-memory, default-false mode. Disabled mode skips vision and
+  its signing key there. Face tracking is an in-memory, default-true mode. Disabled mode skips vision and
   autonomous performances, holds the calibrated boot home, and still serves explicit overrides. The MCP
-  `face_tracking` tool changes the mode through authenticated actions 16/17; release/resume does not enable it.
-  Fresh state carries the actual mode and calibrated home. Enable restores the prior behavioral loop, and every
-  process restart returns to disabled idle. No second motor or eye owner is created.
+  `face_tracking` tool changes the mode through authenticated actions 16/17; release/resume preserves it.
+  Fresh state carries the actual mode and calibrated home. Enable restores the behavioral loop, and every
+  process restart re-enables tracking. No second motor or eye owner is created.
   In **IMU mode** (`station/stick_imu.py`), the voice stick steers the gimbal: the stick posts its turn and
   elevation to `POST /api/stick` 10 times per second, and the fleet sends each new reading as a gimbal aim that
   holds 0.5 s. The `imu_mode` tool turns it on. `imu_mode` off, gimbal release or resume, face-tracking disable

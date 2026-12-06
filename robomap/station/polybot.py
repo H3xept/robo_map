@@ -71,7 +71,7 @@ class Polybot:
                     'transport_hold': self._state.get('transport_hold'),
                     'target': self._state.get('target') if linked else None,
                     'control_pending': self._pending is not None,
-                    'stop_limitation': 'Release/STOP returns to the selected tracking mode (default static forward); not motor torque-off.'}
+                    'stop_limitation': 'Release/STOP returns to the selected tracking mode (face tracking by default); not motor torque-off.'}
 
     def _send(self, do, **fields):
         # All writes fit PIPE_BUF and are nonblocking. A full pipe is a failure,

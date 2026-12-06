@@ -110,11 +110,12 @@ class CommandEyes:
 class TrackerHarness:
     """Actual main, authenticated receiver, and guarded owner; no worker threads."""
     def __init__(self, *, position=(1500, 900), home=(1500, 900), voice=False,
-                 face=True, interval=.07, argv=()):
+                 face=True, interval=.07, argv=(), tracking=False):
         self.now = 100.0
         self.interval = interval
         self.position = list(position)
         self.home = home
+        self.tracking = tracking
         self.socket = DatagramSocket()
         self.motion = None
         self.eyes = Eyes(None)
@@ -223,6 +224,10 @@ class TrackerHarness:
     def start_motion(self, motion):
         self.motion = motion
         motion._tick()
+        if not self.tracking:
+            # Disabled scenarios use the real operator command before camera access.
+            self.connect()
+            self.action(17)
 
     def camera(self):
         self.camera_calls += 1
@@ -273,7 +278,9 @@ class TrackerHarness:
         self.send(stick_control._ACTION, action=code)
 
     def connect(self):
-        self.send(stick_control._HELLO)
+        # Discovery cannot replace a live reserved challenge, including boot disable.
+        if self.now >= self.motion._control._challenge_until:
+            self.send(stick_control._HELLO)
 
     def arm(self, x=1000, y=-1000):
         self.send(stick_control._IDLE)
@@ -295,13 +302,21 @@ class TrackerHarness:
         return [state for state in self.status if state.get('running') and 'error' not in state]
 
 
-class DefaultOffTrackerTest(unittest.TestCase):
+class TrackerModeTest(unittest.TestCase):
     def assert_mode_status(self, h):
         for state in h.status:
             self.assertIs(type(state['face_tracking_enabled']), bool)
             self.assertEqual((state['idle_pan_us'], state['idle_tilt_us']), h.home)
             self.assertIsInstance(state['pan_us'], int)
             self.assertIsInstance(state['tilt_us'], int)
+
+    def test_startup_tracks_faces_without_an_enable_command(self):
+        with TrackerHarness(tracking=True) as h:
+            self.assertEqual(h.run(6), 0)
+            self.assertTrue(all(state['face_tracking_enabled'] for state in h.status))
+            self.assertTrue(any(state['locked'] for state in h.frames))
+            self.assertGreater(h.camera_calls, 0)
+            self.assertTrue(any(old != new for _, _, old, new in h.writes))
 
     def test_disabled_loop_parks_at_calibration_without_camera_inference_or_wandering(self):
         with TrackerHarness(position=(1600, 650), interval=30.,
@@ -353,6 +368,7 @@ class DefaultOffTrackerTest(unittest.TestCase):
         with TrackerHarness() as h:
             self.assertEqual(h.run(20, step), 0)
             self.assertEqual(h.camera_controls, [
+                '--set-ctrl=gain=50,brightness=12,backlight_compensation=2',
                 '--set-ctrl=gain=0,brightness=0,backlight_compensation=1',
                 '--set-ctrl=gain=50,brightness=12,backlight_compensation=2',
                 '--set-ctrl=gain=0,brightness=0,backlight_compensation=1'])
@@ -552,18 +568,19 @@ class DefaultOffTrackerTest(unittest.TestCase):
             self.assertFalse(h.status[-1]['running'])
             self.assert_mode_status(h)
 
-    def test_process_restart_never_inherits_enabled_mode(self):
+    def test_process_restart_restores_tracking_after_an_explicit_disable(self):
         def step(h):
             if h.steps == 1:
                 h.connect()
-                h.action(16)
-        with TrackerHarness() as h:
+                h.action(17)
+        with TrackerHarness(tracking=True) as h:
             self.assertEqual(h.run(3, step), 0)
-            self.assertTrue(h.status[-1]['face_tracking_enabled'])
-        with TrackerHarness() as restarted:
+            self.assertFalse(h.status[-1]['face_tracking_enabled'])
+        with TrackerHarness(tracking=True) as restarted:
             self.assertEqual(restarted.run(3), 0)
-            self.assertEqual(restarted.camera_calls, 0)
-            self.assertFalse(any(state['face_tracking_enabled'] for state in restarted.status))
+            self.assertGreater(restarted.camera_calls, 0)
+            self.assertTrue(all(state['face_tracking_enabled'] for state in restarted.status))
+            self.assertTrue(any(state['locked'] for state in restarted.frames))
 
 
 if __name__ == '__main__':

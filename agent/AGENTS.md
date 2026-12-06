@@ -133,7 +133,7 @@ through the `fleet` tools.
   new station control. Never work around STOP. Gimbal release/resume, prompt cancel and face_tracking enabled:false
   remain safe exit paths; enabling tracking is not allowed during STOP.
   For Polybot, STOP releases station control and cancels dictation, returning to the selected tracking mode
-  (static forward by default, or explicitly enabled autonomy). It never enables tracking and is not emergency motor-off.
+  (face tracking by default, or explicitly disabled static forward). It preserves the tracking selection and is not emergency motor-off.
 - The station can start again between two messages. Then the old tasks are gone. Report the state that
   `fleet__get_state` gives now.
 - Answer in short, plain sentences.
