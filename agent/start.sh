@@ -5,6 +5,8 @@
 #   agent/start.sh --playback venue/sample-session --loop     options go to the station (python3 -m robomap.station)
 #   CLAW_OPEN=0 agent/start.sh                      do not open the two pages in the browser
 #   STATION_PORT=8790 agent/start.sh                when station.toml sets another port than 8780
+#   CLAW_THINKING=low agent/start.sh                how much the model reasons before each step: off (the default),
+#                                                   minimal, low, medium or high. More reasoning makes each step slower.
 #
 # The first run downloads the OpenClaw image (2.8 GB) and sets OpenClaw up. It needs OPENROUTER_API_KEY in
 # the shell. Ctrl-C stops the station and the Gateway. Delete agent/state/ to set OpenClaw up again.
@@ -14,6 +16,7 @@ cd "$(dirname "$0")"
 MODEL=openrouter/anthropic/claude-haiku-5.5
 PORT=${STATION_PORT:-8780}
 STATION=http://127.0.0.1:$PORT
+THINKING=${CLAW_THINKING:-off}
 
 say() { echo "start: $*"; }
 openclaw() { docker compose exec -T gateway node dist/index.js "$@"; }
@@ -24,6 +27,10 @@ if [ -z "${OPENROUTER_API_KEY:-}" ]; then
   exit 1
 fi
 export OPENROUTER_API_KEY
+case $THINKING in
+  off|minimal|low|medium|high) ;;
+  *) say "CLAW_THINKING is '$THINKING'. Use off, minimal, low, medium or high."; exit 1 ;;
+esac
 
 if ! docker info >/dev/null 2>&1; then
   say "Docker Desktop is not running. I start it now."
@@ -71,12 +78,17 @@ if [ ! -f state/openclaw/openclaw.json ]; then
 fi
 # At every start: the address of the station tools (the port can change), the chat endpoint that the station
 # sends every message to (with OPENCLAW_GATEWAY_TOKEN), and the instructions of the agent. `hooks: null` removes the
-# wake hook that earlier versions of the station used.
+# wake hook that earlier versions of the station used. The two speed settings: without toolSearch the model gets the
+# station tools with their arguments at once (with it, the model first searches and reads a tool, one model call
+# each, and often calls a tool without an argument), and thinkingDefault is the reasoning before each model call
+# (OpenClaw uses medium when nothing sets it).
 openclaw_once config patch --stdin <<EOF
 {
   hooks: null,
   mcp: {servers: {fleet: {url: "http://host.docker.internal:$PORT/mcp", transport: "streamable-http"}}},
   gateway: {http: {endpoints: {chatCompletions: {enabled: true}}}},
+  tools: {toolSearch: false},
+  agents: {defaults: {thinkingDefault: "$THINKING"}},
 }
 EOF
 mkdir -p state/openclaw/workspace

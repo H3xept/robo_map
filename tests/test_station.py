@@ -72,6 +72,19 @@ class FleetTest(unittest.TestCase):
             self.fleet.call("wave", {"robot": "arm"})
         self.assertIn("did not reach the computer of the arm", str(refusal.exception))
 
+    def test_a_command_answers_the_agent_with_the_state_of_its_robot_after_the_command(self):
+        self.arm.hear({"joints": []})                       # the arm program reported: the link is up
+        answer = self.fleet.call("wave", {"robot": "arm"})
+        self.assertEqual(answer["robot_state"]["robot"], "arm")
+        self.assertEqual(answer["robot_state"]["task"], {**self.fleet.tasks[answer["task"]].public(), "state": "running"})
+
+    def test_wait_without_seconds_returns_when_the_task_ended(self):
+        self.arm.hear({"joints": []})
+        task = self.fleet.call("wave", {"robot": "arm"})["task"]
+        self.fleet.call("stop", {"robot": "arm"})
+        answer = self.fleet.call("wait", {"tasks": [task]})
+        self.assertEqual((answer["all_ended"], answer["tasks"][0]["state"]), (True, "stopped"))
+
     def test_stop_button_ends_the_wave_and_blocks_the_next_one(self):
         self.arm.hear({"joints": []})                       # the arm program reported: the link is up
         task = self.fleet.call("wave", {"robot": "arm", "times": 2})["task"]
@@ -490,6 +503,17 @@ class ChatTest(unittest.TestCase):
         self.assertEqual([m["content"] for m in self.handler.requests[-1][2]["messages"]],
                          ["wave", "you said: wave", "Station: arm did not finish task 1.",
                           "you said: Station: arm did not finish task 1.", "Voice: wave again"])
+
+    def test_attached_text_goes_to_the_agent_with_its_message_and_stays_out_of_the_history_and_the_journal(self):
+        states = iter(["\nstate 1", "\nstate 2"])
+        self.chat.tell("Voice: wave", attach=lambda: next(states))
+        self.chat.tell("Voice: wave again", attach=lambda: next(states))
+        deadline = time.monotonic() + 5
+        while len(self.said()) < 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual([m["content"] for m in self.handler.requests[-1][2]["messages"]],
+                         ["Voice: wave", "you said: Voice: wave\nstate 1", "Voice: wave again\nstate 2"])
+        self.assertEqual([text for who, text in self.said() if who == "person"], ["Voice: wave", "Voice: wave again"])
 
     def test_a_watch_follows_the_turn_of_the_agent_for_a_voice_command(self):
         self.release.clear()

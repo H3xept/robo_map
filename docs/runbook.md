@@ -39,6 +39,10 @@ agent/start.sh                             # the station and the agent; the chat
 `agent/start.sh` gives its options to the station. Ctrl-C stops everything: the camera programs, the locate
 services on the Halo and the Gateway.
 
+The model of the agent does not reason before each step: a voice command must be fast. `CLAW_THINKING=low
+agent/start.sh` makes it reason (off, minimal, low, medium or high); each step then takes longer. The setting
+holds until the next start.
+
 Without hardware:
 
 ```
@@ -692,7 +696,9 @@ What the station does with the text:
   Believing", goes to the agent as a normal request. This stop is the same as the agent tool `stop`: it does not
   press the STOP button of the dashboard.
 - The station gives the text to the agent as the message `Voice: <text>`, after the message that the agent answers
-  now. The dashboard chat shows the message and the answer of the agent.
+  now. It attaches the state of the station, so the agent can command at once. The dashboard chat shows the message
+  and the answer of the agent. The agent answers when the command started, not when the task ended: the voice
+  stick shows the end of the task.
 - The dashboard shows the text that the station heard, and whether the agent got it.
 
 Without a microphone, send a recording:

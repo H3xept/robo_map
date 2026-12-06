@@ -180,8 +180,11 @@ service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then a
 1. A text that is only one stop word ("stop", "halt" or "freeze") stops every robot at once. This stop does not
    wait for the language model, and it works when the agent is down. A sentence with a stop word goes to the agent.
 2. The station gives the text to the agent as `Voice: <text>`, in its conversation with the agent (see "The chat
-   and the event log" below). The agent handles it as a chat message of the person, and the dashboard chat shows
-   the message and the answer.
+   and the event log" below). The station attaches the state of the station to the message, the same that the tool
+   `get_state` returns, at the moment that it sends the message: the agent starts the command with its first model
+   call, and each model call takes 2 to 4 s. The agent does not wait for the end of a task in a voice command
+   (`agent/AGENTS.md`), and the answer of each command has `robot_state`, the state of that robot after the call.
+   The dashboard chat shows the message, without the state, and the answer.
 3. The station collects the outcome of the command for the voice stick (`station/feedback.py`). The agent answers
    one message at a time, so each tool call of the agent between the start and the end of its answer to the voice
    command belongs to that command (`Fleet.call`). Each call other than `get_state` and `wait` is a step: accepted,

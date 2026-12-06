@@ -117,11 +117,13 @@ class Fleet:
                  "robot": {"type": "string", "description": "Exact robot name, as get_state lists it, or all."}}}},
             {"name": "wait",
              "description": f"Wait until the given tasks end, {MAX_WAIT_S} seconds at most. Use it after you "
-                            "started a task, then tell the person the result.",
-             "inputSchema": {"type": "object", "required": ["tasks", "seconds"], "additionalProperties": False,
+                            "started a task for a chat message, then tell the person the result. Do not use it for "
+                            "a Voice: message.",
+             "inputSchema": {"type": "object", "required": ["tasks"], "additionalProperties": False,
                              "properties": {
                  "tasks": {"type": "array", "items": {"type": "integer"}, "minItems": 1},
-                 "seconds": {"type": "number", "minimum": 0, "maximum": MAX_WAIT_S}}}},
+                 "seconds": {"type": "number", "minimum": 0, "maximum": MAX_WAIT_S,
+                             "description": f"{MAX_WAIT_S} when you give no number."}}}},
             {"name": "goto",
              "description": "Send a robot that lists goto in `can` to one point: a named place, or x and y in plan "
                             "metres. The robot finds its own way around the walls. Give either place, or x and y. "
@@ -295,7 +297,7 @@ class Fleet:
                 "name": "wave",
                 "description": "Make the robot arm wave: it plays the wave that a person recorded, goes back to its "
                                "rest pose, then its motors switch off. Returns a task number and the time of the wave "
-                               "in seconds. Then call wait with that task, and tell the person the result.",
+                               "in seconds. For a chat message, then call wait with that task, and tell the person the result.",
                 "inputSchema": {"type": "object", "required": ["robot"], "additionalProperties": False,
                                 "properties": {
                     "robot": {"type": "string", "enum": arms},
@@ -312,7 +314,8 @@ class Fleet:
                                "x grows to the right and y grows up. The curve fills the board unless you give y_min and "
                                "y_max. The arm goes to the start of the curve, draws it once, goes back to its rest pose, "
                                "then its motors switch off. Returns a task number, the time in seconds and the y range "
-                               "of the board. Then call wait with that task, and tell the person the result.",
+                               "of the board. For a chat message, then call wait with that task, and tell the person the "
+                               "result.",
                 "inputSchema": {"type": "object", "required": ["robot", "function", "x_min", "x_max"],
                                 "additionalProperties": False, "properties": {
                     "robot": {"type": "string", "enum": list(drawers)},
@@ -341,6 +344,9 @@ class Fleet:
             self.feedback.end(heard, refusal="the station failed on this call")
             raise
         self.feedback.end(heard, self.tasks[answer["task"]] if name in TASK_TOOLS else None)
+        if by == "agent" and name != "stop" and isinstance(answer, dict) and arguments.get("robot") in self.robots:
+            # The agent reads the result of its command here, and needs no get_state call (one more model call) for it.
+            answer = {**answer, "robot_state": self.state_of(arguments["robot"])}
         return answer
 
     def dispatch(self, name: str, arguments: dict):
@@ -377,6 +383,12 @@ class Fleet:
             for name in self.robots if robot == "all" else [self.robot(robot).name]:
                 self.end(name, "stopped")
         return self.get_state()
+
+    def state_of(self, robot: str) -> dict:
+        """The state of one robot, as get_state lists it."""
+        with self.changed:
+            venue = self.tracker.venue
+            return self.describe(self.robots[robot], self.tracker.positions(), venue["places"] if venue else [])
 
     def wave(self, robot: str, times=1) -> dict:
         with self.changed:
@@ -747,7 +759,7 @@ class Fleet:
             # Never retry a transport error: this request may already have reached the lamp.
             raise Refused(str(error)) from None
 
-    def wait(self, tasks: list, seconds) -> dict:
+    def wait(self, tasks: list, seconds=MAX_WAIT_S) -> dict:
         with self.changed:
             unknown = [ident for ident in tasks if ident not in self.tasks]
             if unknown:

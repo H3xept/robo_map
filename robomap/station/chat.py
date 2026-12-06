@@ -2,7 +2,7 @@
 
 Three kinds of message go to the agent:
   - a message of the dashboard chat (POST /api/chat): the station waits for the answer and returns it to the page;
-  - a voice command, "Voice: <text>" (voice.py), and
+  - a voice command, "Voice: <text>" with the state of the station attached (voice.py), and
   - a report of a failed task, "Station: ..." (agent_tools.py): the station sends these two later, from a thread.
 
 The station passes each message to the chat completions endpoint of the OpenClaw Gateway (POST
@@ -11,7 +11,8 @@ endpoint on and gives the station the token (OPENCLAW_GATEWAY_TOKEN).
 
 Each request is a new agent session. The station sends the newest HISTORY_TURNS messages and their answers with
 it, as text, and nothing older: a long history makes each model call slower (4 to 5 s at 140,000 tokens, about
-2 s at 12,000). The station writes each message and each answer to the journal (journal.py).
+2 s at 12,000). The history and the journal (journal.py) keep each message and each answer without the attached
+state, which is true only for the moment of the message.
 """
 import json
 import queue
@@ -64,33 +65,34 @@ class Chat:
         finally:
             self.turn.release()
 
-    def tell(self, text: str, from_person: bool = True, watch=None) -> None:
+    def tell(self, text: str, from_person: bool = True, watch=None, attach=None) -> None:
         """Pass one message to the agent later, after the message that the agent answers now. The journal shows the
         message as said by the person when from_person, and the answer always. A watch (feedback.py) learns when the
-        agent starts and ends its answer."""
-        self.later.put((text, from_person, watch))
+        agent starts and ends its answer. attach() gives text that the agent reads after this message, such as the
+        state of the station: the station calls it when it sends the message, and keeps its text nowhere."""
+        self.later.put((text, from_person, watch, attach))
 
     def send_later(self) -> None:
         while True:
-            text, from_person, watch = self.later.get()
+            text, from_person, watch, attach = self.later.get()
             with self.turn:
                 if watch:
                     watch.started()
                 answer, refusal = None, None
                 try:
-                    answer = self.exchange(text, from_person)
+                    answer = self.exchange(text, from_person, attach)
                 except ChatRefused as error:
                     refusal = str(error)
                     print(f"[station] the agent did not get {text!r}: {refusal}", flush=True)
                 if watch:
                     watch.ended(answer, refusal)
 
-    def exchange(self, text: str, from_person: bool) -> str:
+    def exchange(self, text: str, from_person: bool, attach=None) -> str:
         """One message and its answer, with self.turn held. Raises ChatRefused."""
         if from_person:
             self.journal.add("said", who="person", text=text)
         try:
-            answer = self.complete(text)
+            answer = self.complete(text + attach() if attach else text)
         except ChatRefused as refusal:
             self.journal.add("said", who="station", text=str(refusal))
             raise
