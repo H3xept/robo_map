@@ -282,6 +282,10 @@ def jpeg_size(data: bytes) -> tuple[int, int] | None:
 
 
 class Sidecar:
+    backend = BACKEND                             # the page names it
+    program = Session                             # the class that runs the walk session of a run. The simulator of
+    #                                               the station (robomap/station/simulated/gorino.py) puts a stand-in here
+
     def __init__(self, session: list[str], camera: Camera | None = None, walk_delay_s: float = WALK_DELAY_S,
                  stand_after_s: float = STAND_AFTER_S, end_after_s: float = END_AFTER_S):
         self.session, self.camera = session, camera
@@ -297,7 +301,7 @@ class Sidecar:
     def handle(self, path: str, body: bytes | None, headers) -> tuple[int, object, dict]:
         """One request: GET without a body, POST with one. Returns the status, the answer and its headers."""
         if body is None and path == "/":
-            return 200, PAGE.format(instance=self.instance, backend=BACKEND, state=self.state()).encode(), {
+            return 200, PAGE.format(instance=self.instance, backend=self.backend, state=self.state()).encode(), {
                 "Content-Type": "text/html; charset=utf-8"}
         if body is None and path == "/api/sidecar/log":
             with self.lock:
@@ -338,7 +342,7 @@ class Sidecar:
             return 200, {}, {}
         if path == "/api/motion/submit" and body == run.request and run.task is None:
             try:
-                run.program = Session(self.session)
+                run.program = self.program(self.session)
             except OSError as error:
                 return 422, {"detail": f"the walk session did not start: {error}"}, {}
             run.task, run.pulsed = run.number, now

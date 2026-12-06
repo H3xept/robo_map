@@ -388,6 +388,31 @@ A simulated robot needs no hardware. It needs the floor plan only, so the playba
 A point inside a wall becomes the nearest free floor within 1.5 m. The station refuses a point outside the floor
 plan, or a point that walls close off from the robot, and the dashboard shows the reason.
 
+## Simulated far ends
+
+A configured robot can run on a simulator of the station, so a person can debug the station, the dashboard and the
+agent with no robot online. The station adapter of the robot stays the same; only the far end is simulated:
+
+| Robot | Simulator (`robomap/station/simulated/`) |
+|---|---|
+| `[arm]` | `arm.py`: a local program that speaks the protocol of `arm_sidecar.py` and plays the wave and the drawings in real time |
+| `[polybot]` | `polybot.py`: the control code of `polybot_sidecar.py` with a simulated tracker |
+| `[gorino]` | `gorino.py`: an Onboard Console on 127.0.0.1 with a simulated body that walks on the floor plan |
+| `[lamp]` | `lamp.py`: a simulated bridge and control link of the lamp |
+| `[[robot]]` | a simulated robot of `sim.py` that walks at random on the floor plan |
+
+1. To start a robot on its simulator, add `simulated = true` to its section of station.toml.
+2. To switch at run time, use the **Simulated** switch on the card of the robot in the Robots section. The switch
+   stops the running task of the robot. The card of a simulated robot has a dashed border, and its kind ends in
+   "simulated". The event log shows each switch.
+3. The station refuses the switch of a Gorino during its walk run (end the walk run first), and of a lamp during a
+   `lamp_move`.
+4. The simulator of the Gorino and of a `[[robot]]` gives the positions of the camera of that robot. Their marker is
+   a square, as for the other simulated robots. While the switch is on, the station drops the answers of the real
+   locator of that camera. The Gorino and a `[[robot]]` need the floor plan, so the playback or a locator must run.
+5. `get_state` shows `"simulated": true` for a simulated robot, so the agent can tell a person that it did not
+   move the real robot.
+
 ## Gorino (a robot that walks on two legs)
 
 The Gorino M3 walks on two legs and has a camera in its head. Its Onboard software serves the Onboard Web Console

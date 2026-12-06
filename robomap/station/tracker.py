@@ -16,6 +16,7 @@ from robomap.station.fusion import Fusion
 
 TRAIL_MS = 60_000     # the dashboard draws the answers of this time
 OLD_MS = 5_000        # a position older than this is not current
+SIMULATED = {"state": "ready", "message": "Simulated: a simulator of the station gives the positions of this camera"}
 
 
 def now_ms() -> int:
@@ -57,6 +58,7 @@ class Tracker:
         self.clock = clock
         self.lock = threading.Condition()                  # guards everything below
         self.cameras: dict[str, dict] = {}                 # name -> {"state": loading, ready or lost, "message"}
+        self.simulated: set[str] = set()                   # the cameras that a simulator of the station stands in for
         self.waiting: dict[str, Picture] = {}               # name -> newest picture
         self.answers: deque[dict] = deque()                # answers of the last TRAIL_MS, oldest first
         self.last_fix: dict[str, dict] = {}                # newest answer with a fix per camera
@@ -118,8 +120,12 @@ class Tracker:
     # ---- answers out --------------------------------------------------------------------------------------------
 
     def record(self, answer: dict, taken: int) -> dict:
-        """Keep one answer of a locator and send it to the listeners. `taken` is the time of its picture."""
+        """Keep one answer of a locator and send it to the listeners. `taken` is the time of its picture. While a
+        simulator gives the positions of the camera (simulate), the answers of its locator are dropped."""
         with self.lock:
+            simulated = answer["camera"] in self.simulated
+            if simulated and answer.get("source") != "sim":
+                return answer
             self.seq += 1
             answer.update(type="answer", seq=self.seq, taken=taken, done=self.clock())
             self.answers.append(answer)
@@ -127,7 +133,7 @@ class Tracker:
             if answer["fix"]:
                 self.last_fix[answer["camera"]] = answer
             self.publish(answer)
-            fusion = self.fusions.get(answer["camera"])
+            fusion = None if simulated else self.fusions.get(answer["camera"])
             if fusion and answer["fix"]:
                 correction = fusion.fix(taken, answer["x"], answer["y"], answer.get("heading_deg"))
                 if correction:
@@ -138,7 +144,22 @@ class Tracker:
     def set_camera(self, name: str, state: str, message: str) -> None:
         with self.lock:
             self.cameras[name] = {"state": state, "message": message}
-            self.publish({"type": "status", "cameras": {k: dict(v) for k, v in self.cameras.items()}})
+            self.publish_states()
+
+    def simulate(self, camera: str, on: bool) -> None:
+        """Let a simulator of the station give the positions of a camera (on), or the camera itself again (off).
+        While on, the camera shows as ready and the answers of its locator are dropped. Off drops the simulated
+        positions, so that the map shows no old simulated position as a real one."""
+        with self.lock:
+            if on:
+                self.simulated.add(camera)
+            else:
+                self.simulated.discard(camera)
+                self.answers = deque(a for a in self.answers if a["camera"] != camera or a.get("source") != "sim")
+                if self.last_fix.get(camera, {}).get("source") == "sim":
+                    del self.last_fix[camera]
+                self.publish(self.snapshot())
+            self.publish_states()
 
     def set_venue(self, venue: dict) -> None:
         with self.lock:
@@ -172,7 +193,7 @@ class Tracker:
             recent = list(self.answers)
             older = [a for a in self.last_fix.values() if a not in recent]
             return {"type": "snapshot", "now": self.clock(), "venue": self.venue is not None,
-                    "cameras": {k: dict(v) for k, v in self.cameras.items()},
+                    "cameras": self.states(),
                     "frames": {k: {"n": f.n, "taken": f.taken} for k, f in self.frames.items()},
                     "answers": sorted(older, key=lambda a: a["seq"]) + recent,
                     "fused": {name: {"points": list(path["points"]), "refused": list(path["refused"])}
@@ -188,11 +209,13 @@ class Tracker:
 
     def camera_states(self) -> list[dict]:
         with self.lock:
-            return [{"name": name, **state} for name, state in self.cameras.items()]
+            return [{"name": name, **state} for name, state in self.states().items()]
 
     def camera_state(self, name: str) -> dict | None:
+        """The state of a camera. A camera that a simulator stands in for is ready, also when the station has no
+        such camera (playback)."""
         with self.lock:
-            state = self.cameras.get(name)
+            state = SIMULATED if name in self.simulated else self.cameras.get(name)
             return dict(state) if state else None
 
     def answer_age_ms(self, camera: str) -> int | None:
@@ -232,6 +255,13 @@ class Tracker:
     def publish(self, event: dict | None) -> None:
         for inbox in self.listeners:
             inbox.put(event)
+
+    def states(self) -> dict[str, dict]:
+        """The state of each camera of the station, as the dashboard shows it: a simulated camera is ready."""
+        return {name: dict(SIMULATED if name in self.simulated else state) for name, state in self.cameras.items()}
+
+    def publish_states(self) -> None:
+        self.publish({"type": "status", "cameras": self.states()})
 
     def keep_frame(self, camera: str, jpeg: bytes, taken: int) -> None:
         """Keep the newest picture of a camera and tell the listeners its number. The event has no JPEG: a page

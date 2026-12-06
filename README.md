@@ -122,6 +122,7 @@ build a map.
 | Voice commands (microphone of the Mac) | Hold Talk on the dashboard; Parakeet on the Mac writes the text for the agent | Optional (`[voice]`); the spoken word "stop" alone stops the robots at once |
 | Voice stick (M5Stack StickS3) | Hold the front button and speak; the stick sends the audio to the station over WiFi | Optional (`[voice]` and an `[inbox]` token); tested on the stick. In IMU mode it also aims the head of one robot: the Polybot (`[polybot]`) or the lamp (`[lamp] control` and a body pairing); both need an `[inbox]` token and are not yet tested on the robot |
 | Simulated robots | Press + Sim robot on the dashboard; the station moves them on the floor plan | Up to 6; each walks at random until the dashboard or the agent sends goto (a setpoint) or follow (a path) |
+| Simulated far ends | The Simulated switch on the card of a robot links the station to a simulator of that robot in the station (`robomap/station/simulated/`) | The arm, the Polybot, the Gorino, the lamp and each `[[robot]]`; `simulated = true` in station.toml starts a robot on its simulator. The station adapter runs unchanged, so the agent, the tools, STOP and the event log work as with the robot. See [Simulated far ends](docs/runbook.md#simulated-far-ends) |
 
 ## How it works
 

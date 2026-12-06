@@ -102,6 +102,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 .badge.bad{background:var(--lamp-lost);color:#1b0b0a}
 .card{background:var(--enamel-2);border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
 .card + .card{margin-top:10px}
+.card.simulated{outline:1px dashed var(--paint-muted);outline-offset:-1px}
+.sim-switch{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--paint-muted);cursor:pointer;width:max-content}
+.sim-switch input{margin:0;accent-color:var(--paint-muted)}
 .card header{display:flex;align-items:center;gap:8px}
 .card header .name{font-weight:600}
 .card header .kind{font:15px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted);position:relative;top:2px}
@@ -853,17 +856,18 @@ function showRobots(robots) {
   }
   const cards = robots.map(robot => {
     if (robot.kind === 'polybot') return polybotCard(robot);
-    const card = element('article', 'card');
+    const card = element('article', robot.simulated && robot.kind !== 'sim' ? 'card simulated' : 'card');
     const head = element('header', '', null, card);
     if (robot.camera) {
       const sw = element('span', 'lamp', null, head);
       sw.style.cssText = `background:${colourOf(robot.camera)};box-shadow:none;border:2px solid #fff`;
     }
     element('span', 'name', robot.robot, head);
-    element('span', 'kind', robot.kind, head);
+    element('span', 'kind', robot.simulated && robot.kind !== 'sim' ? `${robot.kind} · simulated` : robot.kind, head);
     const link = element('span', 'link', null, head);
     element('span', `lamp ${robot.link === 'ok' ? 'ok' : 'lost'}`, null, link);
     link.append(robot.link === 'ok' ? 'link ok' : 'link lost');
+    if (robot.switchable) card.append(simSwitch(robot));
     if (robot.problem) element('p', 'problem', robot.problem, card);
     const list = element('dl', '', null, card);
     const row = (label, value) => { element('dt', '', label, list); return element('dd', '', value, list); };
@@ -909,6 +913,34 @@ function showRobots(robots) {
     polybotCards.delete(name);
   }
   for (const name of moverActs.keys()) if (!robots.some(r => r.robot === name)) moverActs.delete(name);
+  for (const name of simSwitches.keys()) if (!robots.some(r => r.robot === name && r.switchable)) simSwitches.delete(name);
+}
+
+// The switch of a configured robot: the robot itself (off), or its simulator in the station (on). The station
+// answers with its state, which decides the position of the switch.
+function simSwitch(robot) {
+  const name = robot.robot;
+  let entry = simSwitches.get(name);
+  if (!entry) {
+    const node = element('label', 'sim-switch');
+    const box = element('input', '', null, node);
+    box.type = 'checkbox';
+    box.setAttribute('role', 'switch');
+    node.append('Simulated');
+    node.title = `On: ${name} runs on a simulator in the station. Off: the station links to the real ${name}. The switch stops the running task of ${name}.`;
+    entry = {node, box, busy: false, simulated: robot.simulated};
+    box.onchange = async () => {
+      entry.busy = box.disabled = true;
+      await simPost('/api/simulate', {robot: name, simulated: box.checked},
+                    `Switching ${name} to ${box.checked ? 'its simulator' : 'the real robot'}`);
+      entry.busy = box.disabled = false;
+      box.checked = entry.simulated;
+    };
+    simSwitches.set(name, entry);
+  }
+  entry.simulated = robot.simulated;
+  if (!entry.busy) entry.box.checked = robot.simulated;
+  return entry.node;
 }
 
 function showCameras(list) {
@@ -1108,7 +1140,8 @@ function polybotCard(robot) {
     entry = {name, card, robot, busy: 0, hold: null, buttons: []};
     const head = element('header', '', null, card);
     element('span', 'name', name, head);
-    element('span', 'kind', 'Polybot · real', head);
+    entry.head = head;
+    entry.kind = element('span', 'kind', 'Polybot · real', head);
     entry.link = element('span', 'link', '', head);
     entry.problem = element('p', 'problem', '', card);
     const list = element('dl', '', null, card);
@@ -1190,6 +1223,13 @@ function polybotCard(robot) {
     polybotCards.set(name, entry);
   }
   entry.robot = robot;
+  entry.kind.textContent = `Polybot · ${robot.simulated ? 'simulated' : 'real'}`;
+  entry.card.setAttribute('aria-label', `${name}, ${robot.simulated ? 'simulated' : 'real'} Polybot controls`);
+  entry.card.classList.toggle('simulated', robot.simulated);
+  if (robot.switchable) {
+    const toggle = simSwitch(robot);
+    if (toggle.parentNode !== entry.card) entry.head.after(toggle);
+  }
   if (robot.link !== 'ok' || stopPressed || robot.transport_hold || robot.problem || robot.imu_mode || !(robot.can || []).includes('gimbal')) endAim(entry);
   entry.link.replaceChildren(element('span', `lamp ${robot.link === 'ok' ? 'ok' : 'lost'}`),
     document.createTextNode(robot.link === 'ok' ? 'link ok' : 'link lost'));
@@ -1224,6 +1264,7 @@ const RUN_TEXT = {off: 'not started: the robot does not walk', starting: 'starts
 let movers = [], stopPressed = false;
 const canPick = robot => robot.kind === 'sim' || robot.run === 'standing' || robot.run === 'walking';
 const pick = {robot: null, mode: '', points: []};   // mode: goto (one click) or path (clicks in order, then Send path)
+const simSwitches = new Map();                          // robot -> its simulator switch, kept across redraws like moverActs
 const moverActs = new Map();                            // robot -> its buttons, kept across redraws so that no click gets lost
 
 function simMotion(robot) {
@@ -1722,6 +1763,9 @@ function describe(e) {
     case 'sim':
       return {route: 'dashboard → station', dir: 'in', text: e.action === 'add'
         ? `added the simulated robot ${e.robot} at x ${e.x}, y ${e.y}` : `removed the simulated robot ${e.robot}`};
+    case 'simulate':
+      return {route: 'dashboard → station', dir: 'in', text: e.simulated
+        ? `linked ${e.robot} to its simulator` : `linked ${e.robot} to the real robot`};
     case 'button':
       return {route: 'dashboard → station', text: e.button === 'stop' ? 'STOP pressed' : 'STOP released', dir: 'in',
               badge: e.button === 'stop' ? ['stop', 'bad'] : null};
@@ -1864,7 +1908,7 @@ $('say-text').addEventListener('keydown', event => {
 let logFilter = 'all', laneWindow = 600000;
 const FILTERS = {
   all: () => true,
-  received: e => ['tool', 'refused', 'button', 'voice', 'sim'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
+  received: e => ['tool', 'refused', 'button', 'voice', 'sim', 'simulate'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
   robots: e => e.kind === 'command' || e.kind === 'task',
 };
 const LANES = {said: 'chat', voice: 'voice', tool: 'agent', refused: 'agent', wake: 'agent', button: 'dashboard'};

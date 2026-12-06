@@ -5,7 +5,8 @@ The wave is a motion that a person recorded on the teleoperation rig of the Halo
 A graph is a path of joint angles that graph.py computes from a formula such as x**2.
 The station starts robomap/devices/arm_sidecar.py on the computer of the arm over ssh and sends it the wave once.
 That program moves the motors and reports the joints; it ends a motion by itself when it does not hear the station
-for 2 s.
+for 2 s. A simulated arm runs robomap/station/simulated/arm.py on this computer instead, with the same commands and
+reports.
 """
 import json
 import math
@@ -13,12 +14,15 @@ import os
 import select
 import shlex
 import subprocess
+import sys
+import threading
 import time
 
 from robomap.devices import arm_sidecar as sidecar
 from robomap.station import graph, motion, settings
 
 SIDECAR = settings.ROOT / "robomap" / "devices" / "arm_sidecar.py"
+SIMULATOR = [sys.executable, "-u", "-m", "robomap.station.simulated.arm"]
 SILENT_S = 3.0        # the link to the arm is lost after this time without a report
 RETRY_S = 5.0
 PING_S = 0.5          # the arm program must hear the station 2 times per second
@@ -33,7 +37,7 @@ class Arm:
     camera = ""                                   # the arm carries no camera: it has no position
 
     def __init__(self, config: settings.Arm):
-        self.name, self.host = config.name, config.host
+        self.name, self.host, self.simulated = config.name, config.host, config.simulated
         try:
             recorded = motion.load(config.wave)
         except ValueError as error:
@@ -51,7 +55,8 @@ class Arm:
         self.problem = "The station did not reach the computer of the arm yet."
         self.heard = -math.inf                    # time of the newest report on the monotonic clock
         self.pinged = 0.0
-        self.ssh: subprocess.Popen | None = None
+        self.ssh: subprocess.Popen | None = None  # the ssh session, or the simulator of a simulated arm
+        self.ended = threading.Event()            # close() was called: watch() starts no new link
 
     def send(self, **command) -> None:
         """Write one command line. A command that finds no room in the link for SEND_S is lost. When a part of it went
@@ -71,7 +76,7 @@ class Arm:
                     select.select([], [self.pipe], [], left)
         except OSError:       # a full or closed link: the arm program ends a motion by itself after 2 s of silence
             if len(data) < size:
-                self.close()
+                self.cut()
 
     def wave(self, times: int) -> float:
         """Start a wave. Returns its time in seconds."""
@@ -105,10 +110,19 @@ class Arm:
     def halt(self) -> None:
         self.send(do="stop")
 
-    def close(self) -> None:
-        """End the ssh session. The arm program then switches the motors off and ends."""
+    @property
+    def closed(self) -> bool:
+        return self.ended.is_set()
+
+    def cut(self) -> None:
+        """End the link. The arm program then switches the motors off and ends; watch() starts a new link."""
         if self.ssh and self.ssh.poll() is None:
             self.ssh.terminate()
+
+    def close(self) -> None:
+        """End the link for good: watch() returns."""
+        self.ended.set()
+        self.cut()
 
     def tick(self) -> None:
         now = time.monotonic()
@@ -136,14 +150,17 @@ class Arm:
 
 
 def watch(arm: Arm, lock, on_report) -> None:
-    """Keep the arm program running on the computer of the arm, and give each of its reports to on_report(arm, report).
-    `lock` guards the fields of the arm."""
-    program = SIDECAR.read_text()
-    while True:
-        ssh = subprocess.Popen(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=1",
-             "-o", "ServerAliveCountMax=3", arm.host, "exec python3 -u -c " + shlex.quote(program)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    """Keep the arm program running on the computer of the arm (or the simulator of a simulated arm), and give each of
+    its reports to on_report(arm, report) until arm.close(). `lock` guards the fields of the arm."""
+    if arm.simulated:
+        command, where = SIMULATOR, "The simulated arm says"
+    else:
+        command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=1",
+                   "-o", "ServerAliveCountMax=3", arm.host, "exec python3 -u -c " + shlex.quote(SIDECAR.read_text())]
+        where = "The computer of the arm says"
+    while not arm.closed:
+        ssh = subprocess.Popen(command, cwd=settings.ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
         try:                          # the wave first, with a blocking write: it is larger than the pipe buffer
             data = (json.dumps(arm.learn) + "\n").encode()
             while data:
@@ -153,6 +170,8 @@ def watch(arm: Arm, lock, on_report) -> None:
         os.set_blocking(ssh.stdin.fileno(), False)        # a full link must not block the station
         with lock:
             arm.pipe, arm.ssh = ssh.stdin.fileno(), ssh
+        if arm.closed:                # close() came before arm.ssh was set: it did not end this link
+            ssh.terminate()
         for line in ssh.stdout:
             try:
                 report = json.loads(line)
@@ -162,9 +181,10 @@ def watch(arm: Arm, lock, on_report) -> None:
                 on_report(arm, report)
             else:                     # an error text of ssh or of Python
                 with lock:
-                    arm.problem = f"The computer of the arm says: {line.decode(errors='replace').strip()}"
+                    arm.problem = f"{where}: {line.decode(errors='replace').strip()}"
         with lock:
             arm.pipe = None           # before the file closes: its number can go to another file
         ssh.stdin.close()
+        ssh.stdout.close()
         ssh.wait()
-        time.sleep(RETRY_S)
+        arm.ended.wait(RETRY_S)

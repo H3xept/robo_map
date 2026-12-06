@@ -26,6 +26,7 @@ RETRY_S = 5.0
 
 class Shoulder:
     kind = "shoulder"
+    simulated = False                             # the shoulder has no simulator
     can: list[str] = []                           # the station reads only
 
     def __init__(self, config: settings.Shoulder):

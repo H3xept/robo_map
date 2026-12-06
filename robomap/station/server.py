@@ -17,6 +17,8 @@ On the loopback of the Mac (port 8780 by default):
   POST /api/sim/remove      {"robot": "sim-1"}: remove a simulated robot
   POST /api/gorino/run      {"robot": "gorino", "action": "start" or "end"}: start the walk run of a robot that walks
                             on two legs, or end it; the end switches the motors of the robot off (gorino.py)
+  POST /api/simulate        {"robot": "arm", "simulated": true or false}: link a robot to its simulator, or to the
+                            robot itself again (robomap/station/simulated/); the running task of the robot stops
   POST /api/command         {"tool": "goto", "follow", "walk", "walk_straight", "walk_circle", "emotion", "gimbal",
                             "prompt", "face_tracking" or "imu_mode", "arguments": {...}}:
                             the same tools as the agent; the response is the state with actual SDK `answer`
@@ -277,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
             self.sim(url.path, json_object(body))
         elif url.path == "/api/gorino/run":
             self.walk_run(json_object(body))
+        elif url.path == "/api/simulate":
+            self.simulate(json_object(body))
         elif url.path == "/api/gorino/drive":
             self.drive(json_object(body))
         elif url.path == "/api/command":
@@ -300,6 +304,17 @@ class Handler(BaseHTTPRequestHandler):
     def walk_run(self, message: dict) -> None:
         try:
             self.fleet.walk_run(str(message.get("robot", "")), str(message.get("action", "")))
+        except Refused as refusal:
+            self.reply(409, {"error": str(refusal)})
+            return
+        self.reply(200, self.fleet.get_state())
+
+    def simulate(self, message: dict) -> None:
+        if not isinstance(message.get("simulated"), bool):
+            self.reply(400, {"error": "simulated must be true or false"})
+            return
+        try:
+            self.fleet.simulate(str(message.get("robot", "")), message["simulated"])
         except Refused as refusal:
             self.reply(409, {"error": str(refusal)})
             return

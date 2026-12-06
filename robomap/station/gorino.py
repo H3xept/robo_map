@@ -24,6 +24,10 @@ position, the robot stands. The station sees the walls of the floor plan only: i
 A straight walk and a circle walk are walk tasks with one speed that also hold a heading: the heading of the robot
 at the start, plus the turn rate times the time. A walk policy turns a little by itself, so the station corrects
 the turn with the heading of the camera. Without a current position, the robot walks on without the correction.
+
+A simulated Gorino (`[gorino] simulated = true`, or the switch on the dashboard) walks with the same control, but its
+Onboard Console is the simulator of the station (simulated/gorino.py) on this Mac. That simulator also gives the
+positions of the camera, so the station reads no pictures of the camera then.
 """
 import math
 import subprocess
@@ -32,6 +36,7 @@ import time
 from dataclasses import dataclass
 
 from robomap.station import onboard, settings, sim
+from robomap.station.simulated.gorino import Simulator
 from robomap.station.tracker import Tracker
 
 CYCLE_S = 0.1            # the control thread makes one step this often
@@ -121,7 +126,10 @@ class Gorino:
         self.clearance_m = config.clearance_m
         self.target, self.backend = config.target, onboard.BACKENDS[config.target]
         self.tracker, self.clock = tracker, clock
-        self.console = console or onboard.Console(config.console, config.ca_file, clock)
+        self.simulated = config.simulated
+        self.simulator = Simulator(config, tracker) if config.simulated else None    # the far end, on this Mac
+        self.console = (onboard.Console(self.simulator.origin, clock=clock) if self.simulator
+                        else console or onboard.Console(config.console, config.ca_file, clock))
         self.wake = threading.Event()             # set: the control thread makes its next step now
         self.settled = threading.Event()          # set: the station stops, and no walk run is left
         # The lock of the fleet guards these fields:
@@ -250,11 +258,14 @@ class Gorino:
         return shown
 
     def close(self) -> None:
-        """The station stops: end the walk run, and wait until the robot confirms it. Call this without the lock."""
+        """The station stops: end the walk run, and wait until the robot confirms it. A simulated robot then also stops
+        its simulator. Call this without the lock."""
         self.closed = True
         self.wake.set()
         if self.watched:
             self.settled.wait(CLOSE_WAIT_S)
+        if self.simulator:
+            self.simulator.stop()
 
     # ---- the control thread ------------------------------------------------------------------------------------
 
@@ -599,7 +610,10 @@ def relay(robot: Gorino, tracker: Tracker, seen: str | None, ffmpeg: str = "ffmp
 
 
 def watch_camera(robot: Gorino, tracker: Tracker, fps: float) -> None:
-    """The camera thread: read the pictures of the camera from the Console, `fps` per second."""
+    """The camera thread: read the pictures of the camera from the Console, `fps` per second. A simulated robot has
+    no pictures: its simulator gives the positions of the camera, so the thread ends at once."""
+    if robot.simulated:
+        return
     seen, shown = None, ""
     while not robot.closed:
         began = time.monotonic()

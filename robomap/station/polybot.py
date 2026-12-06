@@ -3,16 +3,21 @@
 The helper talks only to authenticated tracker UDP; no signing key leaves the
 Pi. Commands return tracker acceptance, never motion/task completion. Release
 and STOP return control to the selected tracking mode, not emergency motor torque-off.
+
+A simulated Polybot runs the same helper with a simulated onboard tracker on this computer
+(robomap/station/simulated/polybot.py) instead of SSH; everything else stays the same.
 """
 import json
 import math
 import os
 import select
 import subprocess
+import sys
 import threading
 import time
 
 from robomap.devices.polybot_sidecar import validate_command
+from robomap.station.settings import ROOT
 
 PING_S = .10
 SILENT_S = .40
@@ -20,6 +25,7 @@ RETRY_S = 2.
 COMMAND_S = 1.2
 MAX_LINE = 4096
 HELPER = '/usr/local/libexec/robomap-polybot-control.py'
+SIMULATOR = (sys.executable, '-u', '-m', 'robomap.station.simulated.polybot')
 
 
 class Polybot:
@@ -30,6 +36,7 @@ class Polybot:
         self.name, self.host = config.name, config.host
         self.camera = config.camera
         self.host_key_alias = config.host_key_alias
+        self.simulated = config.simulated
         self.problem = 'The station has not reached Polybot yet.'
         self.heard = -math.inf
         self._lock = threading.RLock()
@@ -219,7 +226,7 @@ def _ssh_arguments(robot):
 
 
 def watch(robot, fleet_lock):
-    """Maintain SSH; fleet_lock is deliberately never needed by the reader.
+    """Maintain SSH, or the local simulator; fleet_lock is deliberately never needed by the reader.
 
     Station tick supplies heartbeats, so a stalled station cannot keep an aim
     alive merely because this reader thread is still running. No deployment,
@@ -228,8 +235,11 @@ def watch(robot, fleet_lock):
     while not robot._closed.is_set():
         process = None
         try:
-            process = subprocess.Popen(_ssh_arguments(robot), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                       stderr=subprocess.DEVNULL, bufsize=0)
+            # The simulator writes its faults to the station's stderr, so that a developer sees them.
+            process = subprocess.Popen(list(SIMULATOR) if robot.simulated else _ssh_arguments(robot),
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=None if robot.simulated else subprocess.DEVNULL, bufsize=0,
+                                       cwd=ROOT if robot.simulated else None)
             with robot._lock:
                 if robot._closed.is_set():
                     process.terminate()
