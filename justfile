@@ -50,6 +50,13 @@ board *args:
     python3 -m robomap.station.board "$@"
 
 # The way from this Mac to the sidecar of a Gorino that walks with the program m3: keep it running (docs/runbook.md).
+# ssh starts again 2 s after each end, so that a short WiFi drop needs nobody. Ctrl-C ends the loop.
 gorino-tunnel robot port="18090":
-    ssh -N -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
-      -L {{port}}:127.0.0.1:8480 root@{{robot}}
+    #!/usr/bin/env bash
+    trap 'exit 130' INT TERM    # bash runs the trap once ssh has ended: Ctrl-C ends the loop, not only ssh
+    while true; do
+      ssh -N -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+        -L {{port}}:127.0.0.1:8480 root@{{robot}}
+      echo "[gorino-tunnel] the tunnel to {{robot}} ended (ssh exit $?); it starts again in 2 s"
+      sleep 2
+    done

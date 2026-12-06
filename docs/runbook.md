@@ -69,9 +69,20 @@ The panel of the map view has three tabs:
 1. Connect the board to the Mac. Each board has an address of its own on the cable (`10.15.125.1`,
    `10.96.137.1`). The station and `robomap.station.board` find it: macOS names the network port of the board
    `maixcam2`, and the board is `.1` of its subnet. Give `host` (or `--board`) for a board that you reach otherwise.
-2. Start the station. It logs "camera maixcam: map loaded" when the locate service is ready.
+2. Start the station. It logs "camera maixcam: map loaded" when the locate service is ready. The station starts
+   also without the board: the camera shows `lost` ("no MaixCAM2 on the USB cable; the station tries again") until
+   you connect it.
 
 The password of the board is `sipeed`. Set `MAIXCAM_PASSWORD` in the shell when the owner changed it.
+
+The station reconnects to the board by itself. When the stream ends (a loose cable, a crashed camera program) or
+sends no picture for 10 s (20 s for the first picture after a start), the station ends the ssh session, sets the
+camera `lost` with a message that ends in "The station tries again.", and tries again every 3 s: it finds the
+board again (a reconnected board may get another network port), copies the camera program and starts it. The
+console prints one line per cause of the outage ("the camera stream from the board ended", "no MaixCAM2 on the
+USB cable"), not one per try, and "pictures again from <address>" when the pictures flow. A board that was off
+needs its boot time, about 20 s, before macOS shows its network port; positions resume a few seconds after that.
+A `lost` that the locate service set stays until the locate service is ready again.
 
 ## MaixCAM2 worn on the body (WiFi, power bank)
 
@@ -553,8 +564,9 @@ For each session:
 2. Start the sidecar: `ssh root@<robot> systemctl start gorino-sidecar`. It listens on port 8480 of the robot,
    for programs on the robot only.
 3. Open the way from the Mac to that port, and keep this command running: `just gorino-tunnel <robot>`. It
-   forwards port 18090 of the Mac to the sidecar through `ssh`, and it ends when the robot does not answer for
-   15 s. With the USB cable: `adb forward tcp:18090 tcp:8480`.
+   forwards port 18090 of the Mac to the sidecar through `ssh`. ssh ends when the robot does not answer for 15 s;
+   the command prints one line and starts ssh again 2 s later, so a short WiFi drop needs nobody. Ctrl-C ends
+   it. With the USB cable: `adb forward tcp:18090 tcp:8480`.
 4. Name the sidecar in `station.toml`, and start the station:
    ```toml
    [gorino]
