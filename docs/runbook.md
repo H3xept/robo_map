@@ -394,6 +394,58 @@ follower, on `can0` of the Halo. The follower has the same motors and the same z
 The tool only listens to `can0`. Every take also goes to `data/motions/`. The sidecar refuses a wave that turns a
 joint faster than `TOP_DEG_S` in `arm_sidecar.py`, and it keeps each joint inside `LIMITS_DEG`.
 
+## The SO-101 arm
+
+The SO-101 is the Seeed Studio SO-ARM101 follower arm of LeRobot: six Feetech STS3215 servos on one bus, with a bus
+servo board on the USB cable of the Mac. The station runs `robomap/devices/so101_sidecar.py` on the Mac. The
+sidecar has the protocol of `arm_sidecar.py` and needs only the Python standard library. The agent can make the arm
+wave ("wave with the so101" in the chat). The SO-101 draws no graphs.
+
+1. Assemble and calibrate the arm once with LeRobot, as the
+   [Seeed Studio guide](https://wiki.seeedstudio.com/lerobot_so100m_new/) shows (`lerobot-calibrate`). The
+   calibration writes the homing offset and the range of each joint into its servo. The sidecar reads the range
+   from the servos, so it needs no file of LeRobot.
+2. Find the serial port: `ls /dev/cu.usbmodem*`.
+3. Add `[so101]` with `port = "/dev/cu.usbmodem..."` to `station.toml`, then restart the station. The SO-101 shows
+   in the Robots section of the dashboard with the angle and the temperature of each joint.
+
+Stand next to the arm, with its power plug in reach, each time it can move. STOP on the dashboard takes the arm back
+to the pose where the wave started, then the motors switch off. The sidecar does the same when the station is silent
+for 2 s. When a servo reports a fault or a joint does not follow its target, all motors switch off at once. A raised
+arm then falls.
+
+### The limits of a wave on the SO-101
+
+The sidecar refuses a wave before a motor switches on when the wave breaks one of these limits. The values are in
+`so101_sidecar.py`.
+
+| Limit | Value |
+|---|---|
+| Angle of each joint | the range that the LeRobot calibration wrote into the servo, plus at most 3° (`SLACK_DEG`) for a joint at its end stop |
+| Speed of each joint (`TOP_DEG_S`) | J1 to J3 120°/s, J4 to J6 180°/s |
+| A turn across ±180° in the wave | refused: the servo cannot follow it |
+| A servo that counts a hidden turn | the sidecar clears the count; when the count stays, it refuses the wave |
+
+A hidden turn comes from a joint that a hand turned across ±180° while the motors were off. Only the wrist roll (J5)
+can turn that far. The STS3215 then keeps an extra turn in its count, and its position controller uses that count:
+with the motors on, it drives a whole turn away from a goal at its own position
+([LeRobot issue 5324](https://github.com/huggingface/lerobot/issues/5324)). Before each wave the sidecar reads the
+count, and a short switch to velocity mode clears it. When the sidecar refuses with "count a turn", switch the power
+of the arm off and on.
+
+### Record a wave on the SO-101
+
+The SO-101 needs no leader arm: a person moves it by hand, with the motors off, and the tool records the angles.
+
+1. Stop the station: one program at a time can use the serial port.
+2. Run `python3 -m robomap.station.so101 so101-wave --seconds 12`. The Mac counts down aloud.
+3. Lift the arm, wave with the wrist (J4), and bring the arm back to its start pose before the take ends. Do not
+   turn the wrist roll (J5) across ±180°. Ctrl-C ends the take early.
+4. The tool slows down a take that is too fast for `TOP_DEG_S`, prints the range and the top speed of each joint,
+   and asks to keep the take. Answer `y`, then start the station.
+
+Every take also goes to `data/motions/`.
+
 ## Simulated robots
 
 A simulated robot needs no hardware. It needs the floor plan only, so the playback works:
@@ -420,6 +472,7 @@ agent with no robot online. The station adapter of the robot stays the same; onl
 | Robot | Simulator (`robomap/station/simulated/`) |
 |---|---|
 | `[arm]` | `arm.py`: a local program that speaks the protocol of `arm_sidecar.py` and plays the wave and the drawings in real time |
+| `[so101]` | `so101.py`: a local program that speaks the protocol of `so101_sidecar.py`, with the ranges of a calibrated SO-101, and plays the wave in real time |
 | `[polybot]` | `polybot.py`: the control code of `polybot_sidecar.py` with a simulated tracker |
 | `[gorino]` | `gorino.py`: an Onboard Console on 127.0.0.1 with a simulated body that walks on the floor plan |
 | `[lamp]` | `lamp.py`: a simulated bridge and control link of the lamp |

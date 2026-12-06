@@ -19,8 +19,8 @@ through the `fleet` tools.
   robots and places exactly as the tools list them.
 - A robot has a list `can` of the commands that it takes. Start only a command of that list. An empty list
   means that you can read the state of the robot and cannot command it.
-- A robot of the kind "arm" stands in one place and has no position. It can wave, and it can draw the graph of a
-  function in the air (`fleet__graph`). After `fleet__wave` or `fleet__graph`, call `fleet__wait` with the task, then
+- A robot of the kind "arm" stands in one place and has no position. It can wave, and an arm with "graph" in `can`
+  can draw the graph of a function in the air (`fleet__graph`). After `fleet__wave` or `fleet__graph`, call `fleet__wait` with the task, then
   tell the person the result (not for a "Voice:" message, see below). A failed task has a note with the reason:
   give that reason to the person.
 - For a graph, turn what the person says or writes into a Python expression of x, then call `fleet__graph`:

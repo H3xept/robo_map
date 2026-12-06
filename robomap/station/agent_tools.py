@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from robomap.station import feedback, gorino, lamp_control, settings, sim, stick_imu
-from robomap.station.arm import MAX_WAVES, Arm
+from robomap.station.arm import MAX_WAVES, Linked
 from robomap.station.graph import FUNCTIONS
 from robomap.station.journal import Journal
 from robomap.station.tracker import Tracker
@@ -801,8 +801,8 @@ class Fleet:
 
     # ---- the robot arm -----------------------------------------------------------------------------------------
 
-    def hear(self, arm: Arm, report: dict) -> None:
-        """Take one report of the arm program. An arm that a switch replaced reports nothing more."""
+    def hear(self, arm: Linked, report: dict) -> None:
+        """Take one report of an arm program. An arm that a switch replaced reports nothing more."""
         with self.changed:
             if self.robots.get(arm.name) is not arm:
                 return

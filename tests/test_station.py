@@ -651,6 +651,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(everything.robots, [settings.Robot(name="maixcam-body", camera="maixcam-body")])
         self.assertEqual(everything.voice, settings.Voice())     # the example shows the defaults
         self.assertEqual(everything.gorino, settings.Gorino(console="https://gorino.local:8443", camera="gorino-head"))
+        self.assertEqual(everything.so101, settings.So101(port="/dev/cu.usbmodem5B790811081"))
 
     def test_mistakes_are_named(self):
         cases = {
@@ -663,6 +664,9 @@ class SettingsTest(unittest.TestCase):
             '[locator]\nhots = "x"': "hots",
             '[shoulder]\nhost = "pi"\ncamera = "none"': "not the name of a [[camera]]",
             '[arm]\nname = "arm"': "host",
+            "[so101]": "port",
+            '[so101]\nport = "COM3"': "serial port of the arm",
+            '[so101]\nport = "/dev/cu.usbmodem1"\nname = "arm"\n[arm]\nhost = "root@arm"': "its own name",
             '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[[robot]]\nname = "r"\ncamera = "b"':
                 "not the name of a [[camera]]",
             '[[camera]]\nname = "a"\nkind = "maixcam-usb"\nfocal_px = 500\n[[robot]]\nname = "a"\n[[robot]]\nname = "r"\n'

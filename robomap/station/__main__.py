@@ -21,7 +21,7 @@ import webbrowser
 from functools import partial
 from pathlib import Path
 
-from robomap.station import acceptance, arm, gorino, lampos, polybot, recording, shoulder
+from robomap.station import acceptance, arm, gorino, lampos, polybot, recording, shoulder, so101
 from robomap.station import settings as config
 from robomap.station.agent_tools import Fleet, Switch
 from robomap.station.camera_robot import CameraRobot
@@ -113,6 +113,7 @@ def main() -> int:
     try:
         settings = config.load(args.config)
         arm_robot = arm.Arm(settings.arm) if settings.arm else None     # loads the recorded wave
+        so101_robot = so101.So101(settings.so101) if settings.so101 else None
         shoulder_robot = shoulder.Shoulder(settings.shoulder) if settings.shoulder else None
         polybot_robot = polybot.Polybot(settings.polybot) if settings.polybot else None
 
@@ -132,7 +133,7 @@ def main() -> int:
     except (OSError, ValueError) as error:              # the certificate file
         print(f"[station] [gorino] ca_file = {settings.gorino.ca_file!r}: {error}", file=sys.stderr)
         return 2
-    robots = [robot for robot in (arm_robot, shoulder_robot, polybot_robot, gorino_robot, lamp_robot) if robot]
+    robots = [robot for robot in (arm_robot, so101_robot, shoulder_robot, polybot_robot, gorino_robot, lamp_robot) if robot]
     robots += [CameraRobot(robot, tracker) for robot in settings.robots]
     journal = Journal(tracker.clock)
     chat = Chat(settings.gateway, os.environ.get("OPENCLAW_GATEWAY_TOKEN"), journal)
@@ -142,6 +143,10 @@ def main() -> int:
     if arm_robot:
         switches[arm_robot.name] = Switch(
             lambda on: arm.Arm(dataclasses.replace(settings.arm, simulated=on)),
+            lambda robot: threading.Thread(target=arm.watch, args=(robot, fleet.changed, fleet.hear), daemon=True).start())
+    if so101_robot:
+        switches[so101_robot.name] = Switch(
+            lambda on: so101.So101(dataclasses.replace(settings.so101, simulated=on)),
             lambda robot: threading.Thread(target=arm.watch, args=(robot, fleet.changed, fleet.hear), daemon=True).start())
     if polybot_robot:
         switches[polybot_robot.name] = Switch(

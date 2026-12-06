@@ -105,7 +105,7 @@ class SimulatedArmTest(unittest.TestCase):
 
     def test_close_ends_the_simulator_and_the_watch(self):
         self.start()
-        simulator = self.arm.ssh
+        simulator = self.arm.process
         self.arm.close()
         self.watcher.join(2)
         self.assertFalse(self.watcher.is_alive())
@@ -119,7 +119,7 @@ class SimulatedArmTest(unittest.TestCase):
         arm.close()
         watcher.join(2)
         self.assertFalse(watcher.is_alive())
-        self.assertTrue(arm.ssh is None or arm.ssh.poll() is not None)
+        self.assertTrue(arm.process is None or arm.process.poll() is not None)
 
 
 if __name__ == "__main__":

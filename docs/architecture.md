@@ -12,6 +12,7 @@ flowchart LR
     wifi["MaixCAM2 on the body, WiFi<br/>maixcam_snapshot.py"]
     pi["Shoulder robot<br/>Orange Pi, camera on a gimbal"]
     arm["Robot arm<br/>arm_sidecar.py"]
+    so101["SO-101 arm, USB<br/>so101_sidecar.py on the Mac"]
     gorino["Gorino M3<br/>Onboard Web Console"]
     stick["Voice stick<br/>StickS3, stick_voice"]
   end
@@ -37,6 +38,7 @@ flowchart LR
   tracker --> fleet --> http
   pi -. "tracking state, ssh tunnel" .-> fleet
   fleet <-- "commands / reports, ssh" --> arm
+  fleet <-- "commands / reports, stdin / stdout" --> so101
   gorino -- "pictures, HTTPS" --> tracker
   fleet <-- "walk run, speed, heartbeat, HTTPS" --> gorino
   http --> browser["Dashboard<br/>2D map and 3D view"]
@@ -160,6 +162,10 @@ carries that name.
   arm computer over ssh. The arm waves, and it draws the graph of a function in the air: `station/graph.py` turns
   the formula into joint angles with the vendor model of the arm. The sidecar holds the safety rules of the motors
   (angle, speed and acceleration limits, a minimum height) and ends a motion when the station is silent for 2 s.
+- The **SO-101 arm** also stands in one place. Its bus servo board is a serial port of the Mac, so the station runs
+  `devices/so101_sidecar.py` on the Mac, with the same protocol as `arm_sidecar.py`. It only waves. The sidecar
+  holds the safety rules: the calibrated range of each joint, speed and acceleration limits, and a check before
+  the motors go on that no servo counts a hidden turn.
 - A **simulated robot** exists only in the station (`station/sim.py`). A person adds it on the dashboard
   (`POST /api/sim/add`). It walks on random paths when it has no task, and it takes `goto` (one setpoint) and
   `follow` (points in order). The station plans its way on a grid of the floor plan: cells of 0.15 m, free when

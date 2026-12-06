@@ -69,6 +69,15 @@ class Arm:
 
 
 @dataclass
+class So101:
+    """[so101]: the Seeed Studio SO-101 arm on the USB cable of this Mac. robomap/station/so101.py uses it."""
+    port: str                                       # the serial port of its bus servo board: /dev/cu.usbmodem...
+    name: str = "so101"
+    wave: str = "so101-wave"                        # the motion robomap/station/motions/<wave>.json
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
+
+
+@dataclass
 class Shoulder:
     host: str
     name: str = "shoulder"
@@ -146,6 +155,7 @@ class Settings:
     cameras: list[Camera] = field(default_factory=list)
     inbox: Inbox = field(default_factory=Inbox)
     arm: Arm | None = None
+    so101: So101 | None = None
     shoulder: Shoulder | None = None
     polybot: Polybot | None = None
     gorino: Gorino | None = None
@@ -202,8 +212,8 @@ def parse(text: str) -> Settings:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"not valid TOML: {error}") from None
-    unknown = sorted(set(raw) - {"station", "locator", "camera", "inbox", "arm", "shoulder", "polybot", "gorino", "lamp",
-                                 "robot", "voice", "stick"})
+    unknown = sorted(set(raw) - {"station", "locator", "camera", "inbox", "arm", "so101", "shoulder", "polybot", "gorino",
+                                 "lamp", "robot", "voice", "stick"})
     if unknown:
         raise SettingsError(f"unknown sections {unknown}")
     station = build(Station, raw.get("station", {}), "station")
@@ -212,6 +222,7 @@ def parse(text: str) -> Settings:
                         inbox=build(Inbox, raw.get("inbox", {}), "inbox"),
                         cameras=[camera_of(table) for table in raw.get("camera", [])],
                         arm=build(Arm, raw["arm"], "arm") if "arm" in raw else None,
+                        so101=build(So101, raw["so101"], "so101") if "so101" in raw else None,
                         shoulder=build(Shoulder, raw["shoulder"], "shoulder") if "shoulder" in raw else None,
                         polybot=build(Polybot, raw["polybot"], "polybot") if "polybot" in raw else None,
                         gorino=build(Gorino, raw["gorino"], "gorino") if "gorino" in raw else None,
@@ -225,7 +236,7 @@ def parse(text: str) -> Settings:
 
 def check(settings: Settings) -> None:
     names = [camera.name for camera in settings.cameras]
-    robots = [robot.name for robot in (settings.arm, settings.shoulder, settings.polybot, settings.gorino,
+    robots = [robot.name for robot in (settings.arm, settings.so101, settings.shoulder, settings.polybot, settings.gorino,
                                        settings.lamp, *settings.robots) if robot]
     for name in names + robots:
         if not NAME.match(name):
@@ -250,6 +261,9 @@ def check(settings: Settings) -> None:
         raise SettingsError("a camera of the kind push needs [inbox] token: the devices send it with each picture")
     carried = [(f"[shoulder] camera = {settings.shoulder.camera!r}", settings.shoulder.camera)] \
         if settings.shoulder and settings.shoulder.camera else []
+    if settings.so101 and not re.fullmatch(r"/dev/[A-Za-z0-9._-]+", settings.so101.port):
+        raise SettingsError("[so101] port must be the serial port of the arm, such as /dev/cu.usbmodem5B790811081 "
+                            "(ls /dev/cu.usbmodem*)")
     if settings.lamp and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", settings.lamp.host):
         raise SettingsError("[lamp] host must be a hostname or IPv4 address, without a URL, password or port")
     if settings.polybot:
