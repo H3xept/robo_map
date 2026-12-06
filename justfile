@@ -24,6 +24,23 @@ up *args:
 # The whole stack on the recorded sample walk: no hardware needed.
 demo: (up "--playback" "venue/sample-session" "--loop")
 
+# The Python of the locate services and the map tools: .venv-locator with torch, lightglue and pycolmap.
+locator-venv:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    uv venv --allow-existing --python 3.12 .venv-locator
+    uv pip install --python .venv-locator/bin/python -e '.[locator]'
+    # torch and pycolmap each bring a libomp. Two OpenMP runtimes in one process abort (OMP Error #15) or crash,
+    # so pycolmap gets the one of torch.
+    site=$(.venv-locator/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+    if [ -f "$site/pycolmap/.dylibs/libomp.dylib" ] && [ ! -L "$site/pycolmap/.dylibs/libomp.dylib" ]; then
+      mv "$site/pycolmap/.dylibs/libomp.dylib" "$site/pycolmap/.dylibs/libomp.dylib.pycolmap"
+      ln -s ../../torch/lib/libomp.dylib "$site/pycolmap/.dylibs/libomp.dylib"
+    fi
+    .venv-locator/bin/python -c 'import pycolmap, torch, cv2, h5py, lightglue; torch.ones(9).sum(); print("locator venv ready")'
+    # The model weights, once: the locate services load them from data/map/weights and never download at start.
+    .venv-locator/bin/python robomap/locator/neural.py data/map/weights
+
 # The station and the dashboard only, without the agent.
 station *args:
     python3 -m robomap.station "$@"

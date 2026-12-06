@@ -1,5 +1,6 @@
 """ssh from the station to the other machines: the Halo, a MaixCAM2 board."""
 import os
+import re
 import shlex
 import subprocess
 import tempfile
@@ -42,6 +43,19 @@ class Remote:
     def forget(self) -> None:
         if self.askpass:
             self.askpass.unlink(missing_ok=True)
+
+
+def usb_board() -> str:
+    """The ssh address of the MaixCAM2 on the USB cable. Each board has a subnet of its own (10.15.125.0/24,
+    10.96.137.0/24): macOS names the network port of the board "maixcam2", the Mac gets an address in the subnet,
+    and the board is .1 of it."""
+    ports = subprocess.run(["networksetup", "-listallhardwareports"], capture_output=True, text=True).stdout
+    for device in re.findall(r"^Hardware Port: maixcam.*\nDevice: (\S+)", ports, re.IGNORECASE | re.MULTILINE):
+        address = subprocess.run(["ipconfig", "getifaddr", device], capture_output=True, text=True).stdout.strip()
+        if address:
+            return "root@" + address.rsplit(".", 1)[0] + ".1"
+    raise RuntimeError("no MaixCAM2 on the USB cable: macOS has no network port named maixcam with an address. "
+                       "Connect the board and wait 20 s, or give its ssh address")
 
 
 def show_lines(stream, prefix: str, keep, recent: deque) -> None:

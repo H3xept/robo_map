@@ -497,7 +497,9 @@ def serve(control, input_fd=0):
         control.drain()
 
 
-def main():
+def main(tracker=None, inhibited=HOLD_PATH.exists, status=safe_status):
+    """Serve the station on stdin/stdout. Without a tracker, open the onboard one with the key of KEY_PATH;
+    the simulator of the station (robomap/station/simulated/polybot.py) gives its own tracker and status."""
     os.set_blocking(1, False)
 
     def emit(report):
@@ -509,14 +511,14 @@ def main():
         except OSError:
             raise EOFError from None
 
-    tracker = control = None
     try:
-        with KEY_PATH.open('rb') as source:
-            raw = source.read(129)
-        if len(raw) > 128:
-            raise ValueError
-        tracker = Tracker(bytes.fromhex(raw.decode('ascii').strip()))
-        control = Control(tracker, emit)
+        if tracker is None:
+            with KEY_PATH.open('rb') as source:
+                raw = source.read(129)
+            if len(raw) > 128:
+                raise ValueError
+            tracker = Tracker(bytes.fromhex(raw.decode('ascii').strip()))
+        control = Control(tracker, emit, inhibited=inhibited, status=status)
 
         def interrupted(signum, frame):
             control.closed = True

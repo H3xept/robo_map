@@ -105,7 +105,7 @@ class LampImuTest(unittest.IsolatedAsyncioTestCase):
         self.clock = Clock()
         self.sdk = SDK(self.clock)
         self.connector = Connector(self.sdk)
-        self.config = SimpleNamespace(name='desk-lamp', host='lamp-340d.local', pairing='paired-lamp')
+        self.config = SimpleNamespace(name='desk-lamp', host='lamp-340d.local', pairing='paired-lamp', simulated=False)
         self.control = self.controller()
 
     def controller(self):

@@ -220,6 +220,7 @@ class Floor:
 class SimRobot:
     """A simulated robot. It turns on the spot to face its next point, then walks straight to it."""
     kind = "sim"
+    simulated = True
     clearance_m = RADIUS_M                         # a way of this robot stays this far from the walls
     can = ["goto", "follow"]
     problem = None

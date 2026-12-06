@@ -571,7 +571,8 @@ class ControlSafetyTest(unittest.TestCase):
 
 class StationContractTest(unittest.TestCase):
     def setUp(self):
-        self.robot = polybot.Polybot(SimpleNamespace(name='polybot', host='pi', camera='', host_key_alias='pi-control'))
+        self.robot = polybot.Polybot(SimpleNamespace(name='polybot', host='pi', camera='', host_key_alias='pi-control',
+                                                     simulated=False))
         self.robot._pipe = 123
         self.robot._hear({'session': 'a' * 32, 'fresh': 'b' * 16,
                           'state': {'tracker_available': True, 'command_phase': 'idle', 'transport_hold': False,

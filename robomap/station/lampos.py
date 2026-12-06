@@ -23,6 +23,7 @@ class Lamp:
     def __init__(self, config, *, clock=time.monotonic, control=None, imu=False):
         self.name, self.host = config.name, config.host
         self.config = config
+        self.simulated = config.simulated        # the simulated lamp of the station (simulated/lamp.py), not the lamp
         self.clock = clock
         self.problem = 'lampOS bridge not connected'
         self._lock = threading.RLock()
@@ -49,7 +50,7 @@ class Lamp:
         with self._lock:
             now = self.clock()
             return {'link': self.link(), 'problem': self.problem,
-                    'endpoint': f'ws://{self.host}:8765',
+                    'endpoint': 'simulated lamp of the station' if self.simulated else f'ws://{self.host}:8765',
                     'control_link': self.control.describe() if self.control else {'state': 'disabled'},
                     'readback': {topic: {'value': copy.deepcopy(value), 'age_s': round(now - at, 3),
                                           'old': now - at > TOPICS[topic]}
@@ -134,15 +135,21 @@ class Lamp:
 
 
 def watch(robot):
-    try:
-        import lamp
-    except ImportError:
-        robot.problem = 'lampOS client missing: install the project [lamp] extra (no lampOS installation needed)'
-        return
+    if robot.simulated:
+        # The same bridge calls, answered by the simulated lamp of this name: no kit, no network.
+        from robomap.station.simulated import lamp
+        address = robot.name
+    else:
+        try:
+            import lamp
+        except ImportError:
+            robot.problem = 'lampOS client missing: install the project [lamp] extra (no lampOS installation needed)'
+            return
+        address = robot.host
     while not robot._closed.is_set():
         bridge = None
         try:
-            bridge = lamp.connect(robot.host, timeout=3)
+            bridge = lamp.connect(address, timeout=3)
             robot.attach(bridge)
             for topic in TOPICS:
                 bridge.subscribe(topic, lambda value, name=topic: robot.hear(name, value), queue_size=1)

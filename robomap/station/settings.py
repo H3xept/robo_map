@@ -18,12 +18,13 @@ class SettingsError(Exception):
 
 
 @dataclass
-class Halo:
-    host: str = "pablo@192.168.117.117"
-    root: str = "~/venue-loc/m1"                    # the data root: walk frames and out/ with the map
-    app: str = "~/venue-loc/app"                    # the station copies robomap/ into this folder
-    python: str = "~/venue-loc/.venv/bin/python"
+class Locator:
+    """[locator]: the locate services, one per camera, on this Mac. Relative paths start at the repository."""
+    root: str = "data/map"                          # the data root: out/neural (the map) and out/floor.json
+    python: str = ".venv-locator/bin/python"        # a Python with torch, lightglue and pycolmap
     radius: float = 8.0                             # metres around the last fix that a locator searches
+    top_near: int = 10                              # map frames matched with a picture near the last fix
+    top_lost: int = 20                              # map frames matched with a picture of a camera without a fix
 
 
 @dataclass
@@ -41,7 +42,7 @@ class Camera:
     #                                                 posts; gorino: the station reads the Onboard Console of [gorino]
     focal_px: float                                 # calibrated focal length, in pixels at the size of the pictures it sends
     min_inliers: int = 30                           # fewest inliers of a pose for a fix; 12 or more (docs/runbook.md)
-    host: str = "root@10.15.125.1"                  # maixcam-usb only
+    host: str = ""                                  # maixcam-usb only; empty: the board on the USB cable (ssh.usb_board)
     fps: float = 2.0                                # maixcam-usb, gorino, and the board app that robomap.station.board installs
     mount: Mount | None = None                      # [camera.mount]: the camera is worn on the body
 
@@ -64,6 +65,7 @@ class Arm:
     board_width_m: float = 0.30
     board_height_m: float = 0.20
     board_left_m: float = 0.0                       # its centre to the left of the axis of the base joint
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass
@@ -81,6 +83,7 @@ class Polybot:
     name: str = "polybot"
     camera: str = ""
     host_key_alias: str = ""                        # existing trusted SSH identity when the Pi changes networks
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass
@@ -95,6 +98,7 @@ class Gorino:
     turn_deg_s: float = 20.0                        # the fastest turn that the station asks for
     clearance_m: float = 0.5                        # a way of goto and follow stays this far from the walls
     ca_file: str = ""                               # certificate authority of an https Console with a private certificate
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass
@@ -103,6 +107,7 @@ class Lamp:
     name: str = "lamp"
     control: bool = False                           # the paired control link: lamp_move, and IMU mode with [inbox] token
     pairing: str = ""                               # optional exact paired lamp ID; otherwise match host
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass
@@ -110,6 +115,7 @@ class Robot:
     """[[robot]]: a robot that carries a camera and takes no command. robomap/station/camera_robot.py uses it."""
     name: str
     camera: str = ""                                # the [[camera]] that this robot carries; default: the robot name
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass
@@ -136,7 +142,7 @@ class Station:
 class Settings:
     port: int = 8780
     gateway: str = "http://127.0.0.1:18789"         # the OpenClaw Gateway
-    halo: Halo = field(default_factory=Halo)
+    locator: Locator = field(default_factory=Locator)
     cameras: list[Camera] = field(default_factory=list)
     inbox: Inbox = field(default_factory=Inbox)
     arm: Arm | None = None
@@ -196,12 +202,13 @@ def parse(text: str) -> Settings:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"not valid TOML: {error}") from None
-    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder", "polybot", "gorino", "lamp",
+    unknown = sorted(set(raw) - {"station", "locator", "camera", "inbox", "arm", "shoulder", "polybot", "gorino", "lamp",
                                  "robot", "voice", "stick"})
     if unknown:
         raise SettingsError(f"unknown sections {unknown}")
     station = build(Station, raw.get("station", {}), "station")
-    settings = Settings(port=station.port, gateway=station.gateway, halo=build(Halo, raw.get("halo", {}), "halo"),
+    settings = Settings(port=station.port, gateway=station.gateway,
+                        locator=build(Locator, raw.get("locator", {}), "locator"),
                         inbox=build(Inbox, raw.get("inbox", {}), "inbox"),
                         cameras=[camera_of(table) for table in raw.get("camera", [])],
                         arm=build(Arm, raw["arm"], "arm") if "arm" in raw else None,

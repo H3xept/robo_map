@@ -1,14 +1,15 @@
-"""Builds the venue map and checks it. Runs on the Halo inside ~/venue-loc/.venv, from the folder that holds robomap/.
+"""Builds the venue map and checks it. Runs on the Mac inside .venv-locator, from the repository folder.
 
-All image names are relative to the data root (~/venue-loc/m1 on the Halo), for example
-walk-a/frames/loop-120/00012.jpg. One folder of frames is one camera.
+All image names are relative to the data root (data/map), for example walk-a/frames/loop-120/00012.jpg. One folder
+of frames is one camera.
 
-  python -m robomap.mapping.pipeline map    --root ~/venue-loc/m1 --frames walk-a/frames/loop-120
-  python -m robomap.mapping.pipeline floor  --root ~/venue-loc/m1 --fps 2 [--label loop1=0,1,2,3 --stop loop1=303,306
+  python -m robomap.mapping.pipeline map    --frames walk-a/frames/loop-120
+  python -m robomap.mapping.pipeline floor  --fps 2 [--label loop1=0,1,2,3 --stop loop1=303,306
                                             --dist 1,2,8.92 --plan venue-model/plan.json]
-  python -m robomap.mapping.pipeline locate --root ~/venue-loc/m1 --frames walk-b/frames/iphone
-  python -m robomap.mapping.pipeline report --root ~/venue-loc/m1 --fps 2
+  python -m robomap.mapping.pipeline locate --frames walk-b/frames/iphone
+  python -m robomap.mapping.pipeline report --fps 2
 
+`map` builds a SIFT map (out/model); mapping/fal_neural_map.py then gives it the learned features (out/neural).
 `locate` finds each picture with the functions of robomap/locator/localize.py, the same ones as the live service.
 """
 import argparse
@@ -20,6 +21,7 @@ import shutil
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pycolmap
 
@@ -28,17 +30,35 @@ from robomap.locator.localize import (
     FOCAL_MIN_INLIERS,
     FOCAL_MIN_MATCHES,
     POSE_MIN_MATCHES,
-    correspondences,
-    extract,
+    NeuralMap,
+    camera_for,
     load_model,
-    map_frames,
-    map_point_ids,
-    match_pairs,
     solve,
     to_floor,
 )
+from robomap.locator.neural import Models
+
+CPU = pycolmap.Device.cpu
+
 
 # ---------------------------------------------------------------- map
+
+def extract(db: Path, root: Path, names: list[str], max_features: int) -> None:
+    reader = pycolmap.ImageReaderOptions()
+    reader.camera_model = "SIMPLE_RADIAL"
+    options = pycolmap.FeatureExtractionOptions()
+    options.max_image_size = 1280
+    options.sift.max_num_features = max_features
+    pycolmap.extract_features(db, root, image_names=names, camera_mode=pycolmap.CameraMode.PER_FOLDER,
+                              reader_options=reader, extraction_options=options, device=CPU)
+
+
+def match_pairs(db: Path, pairs: list[tuple[str, str]], pair_file: Path) -> None:
+    pair_file.write_text("".join(f"{a} {b}\n" for a, b in pairs))
+    pairing = pycolmap.ImportedPairingOptions()
+    pairing.match_list_path = str(pair_file)
+    pycolmap.match_image_pairs(db, pairing_options=pairing, device=CPU)
+
 
 def frame_names(root: Path, folder: str) -> list[str]:
     names = sorted(str(p.relative_to(root)) for p in (root / folder).glob("*.jpg"))
@@ -484,23 +504,22 @@ def cmd_floor(a) -> None:
 def cmd_locate(a) -> None:
     root = Path(a.root).expanduser()
     out = root / "out"
-    model = load_model(root)
     names = frame_names(root, a.frames)[::a.step]
     tag = a.frames.strip("/").replace("/", "_")
-    db = out / f"locate-{tag}.db"
-    shutil.copy(out / "map.db", db)
 
     t = time.time()
-    extract(db, root, names, a.max_features)
-    placed = map_frames(model, a.map_step)
-    match_pairs(db, [(q, m.name) for q in names for m in placed], out / f"pairs-{tag}.txt")
-    print(f"[locate] {len(names)} frames against {len(placed)} map frames: {time.time() - t:.0f} s", flush=True)
+    neural_map, models = NeuralMap(root), Models(root / "weights")
+    matches, size = {}, None
+    for n in names:
+        picture = cv2.imread(str(root / n))
+        size = picture.shape[1], picture.shape[0]
+        query = models.features(picture)
+        frames = neural_map.rank(models.place(picture), np.arange(len(neural_map)), a.top)
+        matches[n] = neural_map.correspondences(models, query, frames)
+    print(f"[locate] {len(names)} frames against the {a.top} most similar of {len(neural_map)} map frames: "
+          f"{time.time() - t:.0f} s", flush=True)
 
-    database = pycolmap.Database.open(db)
-    ids = {i.name: i for i in database.read_all_images()}
-    point_ids = map_point_ids(placed)
-    matches = {n: correspondences(database, model, ids[n].image_id, placed, point_ids) for n in names}
-    camera = database.read_camera(ids[names[0]].camera_id)
+    camera = camera_for(*size, 1.2 * max(size))       # the start value of COLMAP for an unknown lens
     # pass 1: the lens is unknown. Each frame estimates its own focal length.
     focals = []
     for n in names:
@@ -673,7 +692,7 @@ def main() -> None:
     for name, fn in (("map", cmd_map), ("floor", cmd_floor), ("locate", cmd_locate), ("report", cmd_report)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
-        p.add_argument("--root", default="~/venue-loc/m1")
+        p.add_argument("--root", default="data/map")
         p.add_argument("--fps", type=float, default=2.0, help="frames per second of the extracted frames")
         p.add_argument("--min-stop", type=float, default=2.0, help="shortest stop in seconds")
         p.add_argument("--min-inliers", type=int, default=30, help="fewest inliers for a trusted fix")
@@ -692,7 +711,7 @@ def main() -> None:
             p.add_argument("--plan", help="floor plan (json with wall lines in metres), relative to the root: the map gets metres from it")
         if name == "locate":
             p.add_argument("--step", type=int, default=2, help="use every n-th test frame")
-            p.add_argument("--map-step", type=int, default=2, help="match against every n-th map frame")
+            p.add_argument("--top", type=int, default=20, help="match each frame with this many most similar map frames")
         if name == "report":
             p.add_argument("--order", help="taped point of each stop of walk B: 0 = a stop at no taped point, "
                                            "-3 = point 3 is on the route but the walk has no stop there")
