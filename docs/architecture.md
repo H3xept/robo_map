@@ -44,6 +44,7 @@ flowchart LR
   browser -- "speech" --> http
   stick -- "speech, WAV over WiFi" --> inbox --> speech
   stick -- "orientation, JSON over WiFi (IMU mode)" --> inbox --> fleet
+  stick -. "or both over Bluetooth" .-> bridge["stick bridge<br/>voice/stick_bridge.py"] --> inbox
   http <-- "audio / text" --> speech
   http -. "chat, Voice: text, Station: reports, chat completions" .-> agent
 ```
@@ -189,14 +190,20 @@ power-off either: the robot stands in its walk run and keeps its balance.
 
 The dashboard records the speech while a person holds Talk, and sends it to `POST /api/speech`. The voice stick
 (an M5Stack StickS3 with `devices/stick_voice`) records while a person holds its front button, and sends one WAV
-file (16 kHz, mono) to the same path on the inbox, with the inbox token. The station gives the audio to the speech
+file (16 kHz, mono) to the same path on the inbox, with the inbox token. With `[stick]` in `station.toml`, the
+stick uses Bluetooth Low Energy in place of WiFi: the station runs `voice/stick_bridge.py` (`station/stick_link.py`),
+which connects to the stick, takes the speech as IMA ADPCM (a quarter of the WAV bytes) and the stick posts, and
+posts both to the inbox for the stick. The station gives the audio to the speech
 service (`voice/transcriber.py`), which runs Parakeet. `station/voice.py` then acts on the text:
 
 1. A text that is only one stop word ("stop", "halt" or "freeze") stops every robot at once. This stop does not
    wait for the language model, and it works when the agent is down. A sentence with a stop word goes to the agent.
 2. The station gives the text to the agent as `Voice: <text>`, in its conversation with the agent (see "The chat
-   and the event log" below). The agent handles it as a chat message of the person, and the dashboard chat shows
-   the message and the answer.
+   and the event log" below). The station attaches the state of the station to the message, the same that the tool
+   `get_state` returns, at the moment that it sends the message: the agent starts the command with its first model
+   call, and each model call takes 2 to 4 s. The agent does not wait for the end of a task in a voice command
+   (`agent/AGENTS.md`), and the answer of each command has `robot_state`, the state of that robot after the call.
+   The dashboard chat shows the message, without the state, and the answer.
 3. The station collects the outcome of the command for the voice stick (`station/feedback.py`). The agent answers
    one message at a time, so each tool call of the agent between the start and the end of its answer to the voice
    command belongs to that command (`Fleet.call`). Each call other than `get_state` and `wait` is a step: accepted,

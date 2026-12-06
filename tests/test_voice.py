@@ -48,7 +48,7 @@ class VoiceTest(unittest.TestCase):
         self.task = self.fleet.call("wave", {"robot": "arm"})["task"]
         self.told = []                                           # (message, state of the wave at that moment)
 
-    def tell(self, text: str, watch=None) -> None:
+    def tell(self, text: str, watch=None, attach=None) -> None:
         self.told.append((text, self.fleet.tasks[self.task].state))
 
     def test_stop_word_stops_the_robots_before_the_agent_reads_the_text(self):
@@ -63,6 +63,15 @@ class VoiceTest(unittest.TestCase):
         heard = Voice(Heard("Wave with the arm three times."), self.fleet, self.tell).command(b"audio")
         self.assertEqual(heard, {"text": "Wave with the arm three times.", "stopped": False, "sent": True, "command": 1})
         self.assertEqual(self.told, [("Voice: Wave with the arm three times.", "running")])
+
+    def test_the_agent_gets_the_state_of_the_moment_the_station_sends_the_command(self):
+        attached = []
+        Voice(Heard("Wave again."), self.fleet, lambda text, watch, attach: attached.append(attach)).command(b"audio")
+        self.fleet.stop("arm")                                   # the state changes while the command waits for its turn
+        note, _, state = attached[0]().rpartition("\n")
+        self.assertIn("fleet__get_state", note)
+        self.assertEqual([(robot["robot"], robot["task"]["state"]) for robot in json.loads(state)["robots"]],
+                         [("arm", "stopped")])
 
     def test_journal_shows_the_voice_command_the_stop_and_the_text_the_agent_did_not_get(self):
         Voice(Heard("Stop!"), self.fleet, None).command(b"audio")
@@ -132,7 +141,7 @@ class SpeechServerTest(unittest.TestCase):
 
     def test_speech_becomes_a_command_and_the_dashboard_sees_the_talk_button(self):
         told = []
-        self.start(Voice(Heard("Where is everyone?"), Fleet(Tracker(), []), lambda text, watch: told.append(text)))
+        self.start(Voice(Heard("Where is everyone?"), Fleet(Tracker(), []), lambda text, watch, attach: told.append(text)))
         status, heard = call(self.port, "/api/speech", b"webm", {"Content-Type": "audio/webm;codecs=opus"})
         self.assertEqual((status, heard), (200, {"text": "Where is everyone?", "stopped": False, "sent": True, "command": 1}))
         self.assertEqual(told, ["Voice: Where is everyone?"])
@@ -140,14 +149,14 @@ class SpeechServerTest(unittest.TestCase):
 
     def test_speech_is_refused_from_a_form_and_a_foreign_host(self):
         told = []
-        self.start(Voice(Heard("wave"), Fleet(Tracker(), []), lambda text, watch: told.append(text)))
+        self.start(Voice(Heard("wave"), Fleet(Tracker(), []), lambda text, watch, attach: told.append(text)))
         self.assertEqual(call(self.port, "/api/speech", b"wave", {"Content-Type": "text/plain"})[0], 415)
         self.assertEqual(call(self.port, "/api/speech", b"wave", {"Content-Type": "audio/wav", "Host": "evil.example"})[0], 403)
         self.assertEqual(told, [])
 
     def test_network_inbox_takes_speech_of_a_voice_device_with_the_token_only(self):
         told = []
-        self.start(Voice(Heard("Wave with the arm."), Fleet(Tracker(), []), lambda text, watch: told.append(text)))
+        self.start(Voice(Heard("Wave with the arm."), Fleet(Tracker(), []), lambda text, watch, attach: told.append(text)))
         wrong = {"Content-Type": "audio/wav", "Authorization": "Bearer guess"}
         self.assertEqual(call(self.inbox, "/api/speech", b"wav", wrong)[0], 401)
         self.assertEqual(told, [])
@@ -182,7 +191,7 @@ class StickFeedbackTest(unittest.TestCase):
         self.fleet = Fleet(self.tracker, [self.arm])
         self.port, self.inbox = free_port(), free_port()
         self.watches = []                                        # the turn of the agent for each voice command
-        voice = Voice(Heard("Wave with the arm."), self.fleet, lambda text, watch: self.watches.append(watch))
+        voice = Voice(Heard("Wave with the arm."), self.fleet, lambda text, watch, attach: self.watches.append(watch))
         self.servers = serve(self.tracker, self.fleet, Chat("http://127.0.0.1:9", None, self.fleet.journal), "live",
                              self.port, ("127.0.0.1", self.inbox, self.TOKEN), voice)
 

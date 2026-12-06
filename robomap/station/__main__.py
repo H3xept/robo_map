@@ -31,6 +31,7 @@ from robomap.station.journal import Journal
 from robomap.station.lamp_control import Service
 from robomap.station.locator import Link
 from robomap.station.server import serve
+from robomap.station.stick_link import StickBridge
 from robomap.station.tracker import Tracker
 from robomap.station.voice import SpeechError, Transcriber, Voice
 
@@ -174,7 +175,7 @@ def main() -> int:
     for name in names:
         tracker.add_camera(name, "loading", "Loading the map")
 
-    links, boards, servers, failures = [], [], [], []
+    links, boards, servers, failures, bridge = [], [], [], [], None
     signal.signal(signal.SIGTERM, lambda *_: tracker.stop())
     try:
         if mode == "playback":
@@ -201,6 +202,13 @@ def main() -> int:
             say(f"inbox for the IMU mode of the voice stick: http://{inbox.bind}:{inbox.port}/api/stick")
         elif polybot_robot:
             say("IMU mode of polybot: the voice stick cannot reach the station without an [inbox] token")
+        if settings.stick and inbox:
+            say("voice stick: the Bluetooth bridge starts ([stick]); the first start downloads bleak")
+            bridge = StickBridge(settings.stick, inbox)
+            threading.Thread(target=bridge.run, daemon=True).start()
+        elif settings.stick:
+            say("voice stick: no Bluetooth bridge, because the inbox is off. The inbox needs [voice], or a robot "
+                "with IMU mode.")
         if transcriber:
             if not chat.available:
                 say("voice commands: no OPENCLAW_GATEWAY_TOKEN, so the agent gets no text. A stop word still stops "
@@ -276,7 +284,7 @@ def main() -> int:
             if robot.state != "off":
                 say(f"{robot.name} did not confirm the end of its walk run: look at the robot, and at Run details "
                     "in its Onboard Console")
-        for part in (*boards, *links, *([transcriber] if transcriber else [])):
+        for part in (*boards, *links, *([transcriber] if transcriber else []), *([bridge] if bridge else [])):
             try:
                 say(part.stop_and_check())
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:

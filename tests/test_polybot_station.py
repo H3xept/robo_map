@@ -98,7 +98,9 @@ class PolybotFleetTest(unittest.TestCase):
                  ("prompt", {"action": "finish"}), ("face_tracking", {"enabled": True}),
                  ("face_tracking", {"enabled": False})]
         for tool, args in cases:
-            self.assertIs(self.fleet.call(tool, {"robot": "other", **args}), self.other.acceptance)
+            answer = self.fleet.call(tool, {"robot": "other", **args})
+            self.assertEqual(answer.pop("robot_state")["robot"], "other")
+            self.assertEqual(answer, self.other.acceptance)
         self.assertEqual(self.other.sent, cases)
         self.assertEqual(self.robot.sent, [])
         self.assertEqual(self.fleet.tasks, {})
@@ -456,7 +458,9 @@ class PolybotServerTest(unittest.TestCase):
             self.assertEqual((status, rpc_status), (200, 200))
             self.assertEqual(dashboard["answer"], self.robot.acceptance)
             self.assertFalse(rpc["result"]["isError"])
-            self.assertEqual(json.loads(rpc["result"]["content"][0]["text"]), dashboard["answer"])
+            agent = json.loads(rpc["result"]["content"][0]["text"])
+            self.assertEqual(agent.pop("robot_state")["robot"], "polybot")       # the agent gets the state too
+            self.assertEqual(agent, dashboard["answer"])
         senders = [event["by"] for event in self.fleet.journal.events() if event["kind"] == "tool"]
         self.assertEqual(senders, ["dashboard", "agent"] * 5)
         self.assertIs(dashboard["robots"][0]["face_tracking_enabled"], False)

@@ -126,6 +126,13 @@ class Voice:
 
 
 @dataclass
+class Stick:
+    """[stick]: the voice stick sends over Bluetooth, not WiFi. robomap/station/stick_link.py runs the bridge."""
+    # The command of a Python that has bleak; the station adds "-m robomap.voice.stick_bridge --inbox <address>"
+    python: str = "uv run --no-project --python 3.12 --with bleak==3.1.0 python"
+
+
+@dataclass
 class Station:
     port: int = 8780                                # the dashboard and the agent tools, on the loopback of the Mac
     gateway: str = "http://127.0.0.1:18789"         # the OpenClaw Gateway
@@ -145,6 +152,7 @@ class Settings:
     lamp: Lamp | None = None
     robots: list[Robot] = field(default_factory=list)
     voice: Voice | None = None
+    stick: Stick | None = None
 
     def camera(self, name: str) -> Camera | None:
         return next((camera for camera in self.cameras if camera.name == name), None)
@@ -195,7 +203,7 @@ def parse(text: str) -> Settings:
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"not valid TOML: {error}") from None
     unknown = sorted(set(raw) - {"station", "locator", "camera", "inbox", "arm", "shoulder", "polybot", "gorino", "lamp",
-                                 "robot", "voice"})
+                                 "robot", "voice", "stick"})
     if unknown:
         raise SettingsError(f"unknown sections {unknown}")
     station = build(Station, raw.get("station", {}), "station")
@@ -209,7 +217,8 @@ def parse(text: str) -> Settings:
                         gorino=build(Gorino, raw["gorino"], "gorino") if "gorino" in raw else None,
                         lamp=build(Lamp, raw["lamp"], "lamp") if "lamp" in raw else None,
                         robots=[robot_of(table) for table in raw.get("robot", [])],
-                        voice=build(Voice, raw["voice"], "voice") if "voice" in raw else None)
+                        voice=build(Voice, raw["voice"], "voice") if "voice" in raw else None,
+                        stick=build(Stick, raw["stick"], "stick") if "stick" in raw else None)
     check(settings)
     return settings
 
@@ -277,13 +286,17 @@ def check(settings: Settings) -> None:
             raise SettingsError(f"{where} is not the name of a [[camera]]")
     if len({camera for _, camera in carried}) != len(carried):
         raise SettingsError("a camera can be carried by one robot only")
-    if settings.voice:
+    for where, part, package in (("voice", settings.voice, "parakeet-mlx"), ("stick", settings.stick, "bleak")):
+        if not part:
+            continue
         try:
-            program = shlex.split(settings.voice.python)
+            program = shlex.split(part.python)
         except ValueError as error:
-            raise SettingsError(f"[voice] python is not a command: {error}") from None
+            raise SettingsError(f"[{where}] python is not a command: {error}") from None
         if not program:
-            raise SettingsError("[voice] python must name the command of a Python that has parakeet-mlx")
+            raise SettingsError(f"[{where}] python must name the command of a Python that has {package}")
+    if settings.stick and not settings.inbox.token:
+        raise SettingsError("[stick] needs [inbox] token: the Bluetooth bridge sends it with each request of the stick")
 
 
 def load(path: Path | None) -> Settings:

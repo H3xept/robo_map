@@ -40,6 +40,10 @@ agent/start.sh                             # the station and the agent; the chat
 `agent/start.sh` gives its options to the station. Ctrl-C stops everything: the camera programs, the locate
 services and the Gateway.
 
+The model of the agent does not reason before each step: a voice command must be fast. `CLAW_THINKING=low
+agent/start.sh` makes it reason (off, minimal, low, medium or high); each step then takes longer. The setting
+holds until the next start.
+
 Without hardware:
 
 ```
@@ -720,7 +724,9 @@ What the station does with the text:
   Believing", goes to the agent as a normal request. This stop is the same as the agent tool `stop`: it does not
   press the STOP button of the dashboard.
 - The station gives the text to the agent as the message `Voice: <text>`, after the message that the agent answers
-  now. The dashboard chat shows the message and the answer of the agent.
+  now. It attaches the state of the station, so the agent can command at once. The dashboard chat shows the message
+  and the answer of the agent. The agent answers when the command started, not when the task ended: the voice
+  stick shows the end of the task.
 - The dashboard shows the text that the station heard, and whether the agent got it.
 
 Without a microphone, send a recording:
@@ -736,7 +742,8 @@ WebM, Ogg, MP4, AIFF.
 ## The voice stick (M5Stack StickS3)
 
 The stick is a handheld Talk button. Hold the front button (A), speak, and let go. The stick sends the recording
-over WiFi to the inbox of the station, and the station handles it like Talk on the dashboard. The screen shows
+over WiFi, or over [Bluetooth](#the-stick-over-bluetooth), to the inbox of the station, and the station handles it
+like Talk on the dashboard. The screen shows
 the text that the station heard: green "Sent" when the agent got it, orange "STOPPED" for a stop word, and red
 with the reason for an error. The side button (B) clears the last answer. The full answer of the agent is in the
 chat.
@@ -751,8 +758,8 @@ answer" means that the agent did not answer. The station counts a tool call for 
 answers that command (`station/feedback.py`). The stick asks for the outcome in its posts to `POST /api/stick`, so
 it shows a change within about 1 s; it needs its IMU for these posts.
 
-The stick joins 2.4 GHz WiFi only. The stick and the Mac must be on the same network, and the stick must reach
-port 8781 of the Mac.
+Over WiFi, the stick joins 2.4 GHz networks only. The stick and the Mac must be on the same network, and the stick
+must reach port 8781 of the Mac.
 
 1. In `station.toml`: add `[voice]`, and an `[inbox]` section with a token (`openssl rand -hex 24`). The station
    then starts the inbox also without a push camera, and logs `inbox for the voice devices`.
@@ -788,7 +795,35 @@ port 8781 of the Mac.
    ```
 
    The stick prints `[stick] sent ... the station answered 200` with the text. `--show` prints the settings and
-   the WiFi state.
+   the state of the link.
+
+### The stick over Bluetooth
+
+Use Bluetooth where the WiFi is weak. On MUSZ_Welcome, the stick heard the access points at -72 to -78 dBm: at
+most 3 of 10 posts of the stick reached the Mac, and a recording of 4 s did not arrive in 33 s. Over Bluetooth
+Low Energy, the same recording arrives in 0.5 s. The stick then needs no WiFi, no address of the Mac and no token.
+It must stay near the Mac (in the same room).
+
+1. In `station.toml`: add `[stick]`, next to `[voice]` and the `[inbox]` token. The station then runs the Bluetooth
+   bridge (`robomap/voice/stick_bridge.py`) and logs `[stick] searching for the voice stick over Bluetooth`. At the
+   first start, `uv` downloads the package bleak, and macOS asks to allow Bluetooth for the terminal.
+2. Flash the stick as in step 3 above, then change its link. The stick restarts:
+
+   ```
+   python3 robomap/devices/stick_setup.py --link ble
+   ```
+
+   The status line of the stick shows `Bluetooth...` while no bridge is connected, and `Bluetooth` when the bridge
+   is connected. The station logs `[stick] the voice stick is connected over Bluetooth`.
+3. Test as in step 5 above. The stick prints `[stick] sent ... over Bluetooth (<bytes> in <time> ms)`, and the
+   station logs `[stick] speech: 4.1 s of audio came in 0.44 s`. For a connected stick, `--show` prints the state
+   of the Bluetooth link: `ble_interval_ms` (the time between two radio exchanges; macOS gave 30 ms), `ble_rssi`
+   (the signal in dBm), `ble_phy` (2 is the 2 Mbit/s radio mode) and `ble_mtu` (the packet size; 517 is the largest).
+
+`--link wifi` goes back to WiFi; the stick keeps its WiFi settings. The stick uses one link at a time: with the
+link `ble`, its WiFi stays off. The bridge connects to the first voice stick that it finds, so use one stick over
+Bluetooth per station. The Bluetooth link has no pairing and no encryption: a computer in Bluetooth range can
+connect to the stick in place of the bridge, and then gets the recordings. The inbox token stays on the Mac.
 
 A recording is at most 30 s; at 30 s the stick sends what it has. A press shorter than 0.4 s sends nothing. The
 stick logs the level of each recording (`peak`, `rms`, `clipped`) on its USB serial port: `clipped` above 0 means
@@ -796,9 +831,9 @@ that the person spoke too close or too loud.
 
 The stick also steers the head of the Polybot or the lamp in [IMU mode](#imu-mode-the-voice-stick-steers-the-head). For this, it
 posts its orientation to `POST /api/stick` on the inbox: once per second while IMU mode is off, and up to 10 times
-per second while it is on. Each post waits for the answer, so the WiFi sets the rate: on MUSZ_Welcome, a ping to
-the stick takes 160 ms on average, and the stick sends about 5 readings per second. While IMU mode is on, the WiFi
-of the stick does not sleep, so the battery lasts less. `--show` prints `imu=on|off`, the turn and the elevation of
+per second while it is on. Each post waits for the answer, so the link sets the rate: on the WiFi MUSZ_Welcome, a
+ping to the stick takes 160 ms on average, and the stick sends about 5 readings per second. While IMU mode is on,
+the WiFi of the stick does not sleep, so the battery lasts less. `--show` prints `imu=on|off`, the turn and the elevation of
 the top of the screen, and `up`: the up direction in the axes of the IMU (`0,0,1` when the stick lies flat, screen
 up; `0,1,0` when the top of the screen points up).
 
@@ -947,6 +982,8 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 | The stick shows "Wrong token" | The token on the stick is not the `[inbox]` token | Run `stick_setup.py --ssid ...` again. |
 | The stick shows "Voice off" | `station.toml` has no `[voice]` | Add `[voice]` and start the station again. |
 | The status line of the stick says `no <WiFi name>` | The stick does not see the network | The stick joins 2.4 GHz networks only. |
+| The status line of the stick stays at `Bluetooth...` | No bridge is connected: `station.toml` has no `[stick]`, the station is not running, Bluetooth of the Mac is off, or the terminal has no Bluetooth permission | Read the `[stick]` lines of the station log. Allow Bluetooth for the terminal in System Settings, Privacy & Security. |
+| Sending takes many seconds, or the stick shows "No station" on a weak WiFi | The WiFi loses the packets of the stick | Use [Bluetooth](#the-stick-over-bluetooth). |
 | The stick does not show "IMU mode" after IMU mode on | The station has no `[inbox]` token, or the stick runs older firmware | Add the token, start the station again, and flash the stick. |
 | IMU mode is on, but the head moves late or `imu_mode` shows `stick: silent` | The WiFi delays the posts of the stick (USB log: `IMU mode off (the station answered -11)`) | Move the stick nearer to the access point. `ping <address of the stick>` should average below 200 ms. |
 | "the speech service did not start" | `uv` or `ffmpeg` is missing, or the model download failed | Read the `[voice]` lines of the station log. |
