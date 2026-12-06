@@ -412,7 +412,9 @@ wave ("wave with the so101" in the chat). The SO-101 draws no graphs.
 Stand next to the arm, with its power plug in reach, each time it can move. STOP on the dashboard takes the arm back
 to the pose where the wave started, then the motors switch off. The sidecar does the same when the station is silent
 for 2 s. When a servo reports a fault or a joint does not follow its target, all motors switch off at once. A raised
-arm then falls.
+arm then falls. A voltage fault must last 0.1 s first (`VOLTAGE_S`): the servos at the end of the bus (J5, J6) read
+single samples below their limit of 4.0 V on a good 5 V supply. A voltage fault that lasts means a weak supply or
+a loose cable on the bus.
 
 ### The limits of a wave on the SO-101
 
