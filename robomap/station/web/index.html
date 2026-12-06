@@ -102,6 +102,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 .badge.bad{background:var(--lamp-lost);color:#1b0b0a}
 .card{background:var(--enamel-2);border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
 .card + .card{margin-top:10px}
+.card.simulated{outline:1px dashed var(--paint-muted);outline-offset:-1px}
+.sim-switch{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--paint-muted);cursor:pointer;width:max-content}
+.sim-switch input{margin:0;accent-color:var(--paint-muted)}
 .card header{display:flex;align-items:center;gap:8px}
 .card header .name{font-weight:600}
 .card header .kind{font:15px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--paint-muted);position:relative;top:2px}
@@ -125,11 +128,17 @@ details li + li{margin-top:4px}
 .tool-btn{background:none;border:1px solid var(--enamel-line);border-radius:5px;padding:6px 9px 5px;font:12px/1 var(--mono);color:var(--paint);white-space:nowrap}
 .tool-btn:hover:not(:disabled){border-color:var(--tape);color:var(--tape)}
 .tool-btn:disabled{opacity:.4;cursor:default}
-.tool-btn[aria-pressed=true]{background:var(--tape);border-color:var(--tape);color:var(--floor-ink)}
+.tool-btn[aria-pressed=true],.tool-btn[aria-pressed=true]:hover{background:var(--tape);border-color:var(--tape);color:var(--floor-ink)}
 .tool-btn.danger:hover:not(:disabled){border-color:var(--lamp-lost);color:#FFB4AC}
 .panel h2 .tool-btn{margin-left:auto;letter-spacing:0;text-transform:none;align-self:center}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
 .acts .danger{margin-left:auto}
+.drive{flex-basis:100%;display:flex;align-items:center;gap:10px;margin-top:4px}
+.drive-pad{display:grid;grid-template-columns:repeat(3,34px);gap:4px}
+.drive-pad .tool-btn{padding:7px 0 6px;text-align:center;touch-action:none;user-select:none}
+.drive-pad .up{grid-column:2}
+.drive-pad .left{grid-column:1}
+.drive-hint{font-size:12px;color:var(--paint);opacity:.7;line-height:1.35;margin:6px 0 0}
 .polybot-controls{display:flex;flex-direction:column;gap:7px}
 .polybot-controls label{display:flex;align-items:center;gap:8px;font-size:13px}
 .polybot-controls select{min-width:0;background:var(--enamel);color:var(--paint);border:1px solid var(--enamel-line);border-radius:4px;padding:4px;font:inherit}
@@ -847,17 +856,18 @@ function showRobots(robots) {
   }
   const cards = robots.map(robot => {
     if (robot.kind === 'polybot') return polybotCard(robot);
-    const card = element('article', 'card');
+    const card = element('article', robot.simulated && robot.kind !== 'sim' ? 'card simulated' : 'card');
     const head = element('header', '', null, card);
     if (robot.camera) {
       const sw = element('span', 'lamp', null, head);
       sw.style.cssText = `background:${colourOf(robot.camera)};box-shadow:none;border:2px solid #fff`;
     }
     element('span', 'name', robot.robot, head);
-    element('span', 'kind', robot.kind, head);
+    element('span', 'kind', robot.simulated && robot.kind !== 'sim' ? `${robot.kind} · simulated` : robot.kind, head);
     const link = element('span', 'link', null, head);
     element('span', `lamp ${robot.link === 'ok' ? 'ok' : 'lost'}`, null, link);
     link.append(robot.link === 'ok' ? 'link ok' : 'link lost');
+    if (robot.switchable) card.append(simSwitch(robot));
     if (robot.problem) element('p', 'problem', robot.problem, card);
     const list = element('dl', '', null, card);
     const row = (label, value) => { element('dt', '', label, list); return element('dd', '', value, list); };
@@ -903,6 +913,34 @@ function showRobots(robots) {
     polybotCards.delete(name);
   }
   for (const name of moverActs.keys()) if (!robots.some(r => r.robot === name)) moverActs.delete(name);
+  for (const name of simSwitches.keys()) if (!robots.some(r => r.robot === name && r.switchable)) simSwitches.delete(name);
+}
+
+// The switch of a configured robot: the robot itself (off), or its simulator in the station (on). The station
+// answers with its state, which decides the position of the switch.
+function simSwitch(robot) {
+  const name = robot.robot;
+  let entry = simSwitches.get(name);
+  if (!entry) {
+    const node = element('label', 'sim-switch');
+    const box = element('input', '', null, node);
+    box.type = 'checkbox';
+    box.setAttribute('role', 'switch');
+    node.append('Simulated');
+    node.title = `On: ${name} runs on a simulator in the station. Off: the station links to the real ${name}. The switch stops the running task of ${name}.`;
+    entry = {node, box, busy: false, simulated: robot.simulated};
+    box.onchange = async () => {
+      entry.busy = box.disabled = true;
+      await simPost('/api/simulate', {robot: name, simulated: box.checked},
+                    `Switching ${name} to ${box.checked ? 'its simulator' : 'the real robot'}`);
+      entry.busy = box.disabled = false;
+      box.checked = entry.simulated;
+    };
+    simSwitches.set(name, entry);
+  }
+  entry.simulated = robot.simulated;
+  if (!entry.busy) entry.box.checked = robot.simulated;
+  return entry.node;
 }
 
 function showCameras(list) {
@@ -1102,7 +1140,8 @@ function polybotCard(robot) {
     entry = {name, card, robot, busy: 0, hold: null, buttons: []};
     const head = element('header', '', null, card);
     element('span', 'name', name, head);
-    element('span', 'kind', 'Polybot · real', head);
+    entry.head = head;
+    entry.kind = element('span', 'kind', 'Polybot · real', head);
     entry.link = element('span', 'link', '', head);
     entry.problem = element('p', 'problem', '', card);
     const list = element('dl', '', null, card);
@@ -1184,6 +1223,13 @@ function polybotCard(robot) {
     polybotCards.set(name, entry);
   }
   entry.robot = robot;
+  entry.kind.textContent = `Polybot · ${robot.simulated ? 'simulated' : 'real'}`;
+  entry.card.setAttribute('aria-label', `${name}, ${robot.simulated ? 'simulated' : 'real'} Polybot controls`);
+  entry.card.classList.toggle('simulated', robot.simulated);
+  if (robot.switchable) {
+    const toggle = simSwitch(robot);
+    if (toggle.parentNode !== entry.card) entry.head.after(toggle);
+  }
   if (robot.link !== 'ok' || stopPressed || robot.transport_hold || robot.problem || robot.imu_mode || !(robot.can || []).includes('gimbal')) endAim(entry);
   entry.link.replaceChildren(element('span', `lamp ${robot.link === 'ok' ? 'ok' : 'lost'}`),
     document.createTextNode(robot.link === 'ok' ? 'link ok' : 'link lost'));
@@ -1218,6 +1264,7 @@ const RUN_TEXT = {off: 'not started: the robot does not walk', starting: 'starts
 let movers = [], stopPressed = false;
 const canPick = robot => robot.kind === 'sim' || robot.run === 'standing' || robot.run === 'walking';
 const pick = {robot: null, mode: '', points: []};   // mode: goto (one click) or path (clicks in order, then Send path)
+const simSwitches = new Map();                          // robot -> its simulator switch, kept across redraws like moverActs
 const moverActs = new Map();                            // robot -> its buttons, kept across redraws so that no click gets lost
 
 function simMotion(robot) {
@@ -1239,6 +1286,120 @@ async function simPost(path, body, verb) {
     alertSet('sim', `${verb} did not work: ${error.message}.`);
     return false;
   }
+}
+
+// Walk by hand: hold W, A, S or D (with "Drive with keys" on), or hold a button of the pad. The page sends the
+// keys every DRIVE_REFRESH_MS; the station holds each for 0.6 s (gorino.HAND_LEASE_S), so a closed page, a lost
+// network or a stuck page stops the robot. Letting go of all keys makes the robot stand at once.
+const DRIVE_REFRESH_MS = 200;
+const DRIVE_KEYS = {w: [1, 0], s: [-1, 0], a: [0, 1], d: [0, -1]};   // [forward, turn]; turn 1 is to the left
+const drive = {robot: null, keys: false, pad: null, held: new Set(), moving: false, busy: false, again: false, timer: 0};
+
+function driveSpeed() {
+  let forward = 0, turn = 0;
+  for (const key of drive.held) { forward += DRIVE_KEYS[key][0]; turn += DRIVE_KEYS[key][1]; }
+  return [Math.sign(forward), Math.sign(turn)];
+}
+async function driveSend() {
+  clearTimeout(drive.timer);
+  if (drive.busy) { drive.again = true; return; }          // one request at a time: a late renewal never overtakes a release
+  const [forward, turn] = driveSpeed(), moving = Boolean(forward || turn), robot = drive.robot;
+  if (!robot || (!moving && !drive.moving)) return;
+  drive.busy = true;
+  try {
+    const response = await fetch('/api/gorino/drive', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                       body: JSON.stringify({robot, forward, turn})});
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(answer.error || `the station answered ${response.status}`);
+    drive.moving = moving;
+    alertSet('drive', '');
+  } catch (error) {
+    drive.moving = false;
+    drive.held.clear();
+    alertSet('drive', `${robot} did not walk by hand: ${error.message}.`);
+  } finally {
+    drive.busy = false;
+  }
+  driveShow();
+  if (drive.again) { drive.again = false; driveSend(); }
+  else if (drive.moving) drive.timer = setTimeout(driveSend, DRIVE_REFRESH_MS);
+}
+function drivePress(robot, key) {
+  if (drive.robot !== robot) { driveRelease(); drive.robot = robot; }
+  if (drive.held.has(key)) return;
+  drive.held.add(key);
+  driveShow();
+  driveSend();
+}
+function driveLift(key) {
+  if (drive.held.delete(key)) { driveShow(); driveSend(); }
+}
+function driveRelease() {
+  drive.pad = null;
+  if (!drive.held.size) return;
+  drive.held.clear();
+  driveShow();
+  driveSend();
+}
+function driveShow() {
+  for (const robot of movers) {
+    const acts = moverActs.get(robot.robot);
+    if (!acts || !acts.drive) continue;
+    acts.keys.setAttribute('aria-pressed', String(drive.keys && drive.robot === robot.robot));
+    for (const [key, node] of Object.entries(acts.pad)) {
+      node.setAttribute('aria-pressed', String(drive.robot === robot.robot && drive.held.has(key)));
+    }
+  }
+}
+const keyOf = event => event.key.length === 1 ? event.key.toLowerCase() : '';
+addEventListener('keydown', event => {
+  const key = keyOf(event);
+  if (!drive.keys || !(key in DRIVE_KEYS) || event.ctrlKey || event.metaKey || event.altKey
+      || event.target.closest('input, select, textarea')) return;
+  event.preventDefault();
+  if (!event.repeat) drivePress(drive.robot, key);
+});
+addEventListener('keyup', event => { if (keyOf(event) in DRIVE_KEYS) driveLift(keyOf(event)); });
+// The pad buttons do not use pointer capture: the card moves its buttons at each poll, and that ends a capture.
+for (const type of ['pointerup', 'pointercancel']) {
+  addEventListener(type, () => { const key = drive.pad; drive.pad = null; if (key) driveLift(key); });
+}
+addEventListener('blur', driveRelease);
+addEventListener('pagehide', driveRelease);
+document.addEventListener('visibilitychange', () => { if (document.hidden) driveRelease(); });
+
+function drivePanel(name, acts) {
+  const box = element('div', 'drive', null, acts);
+  const pad = element('div', 'drive-pad', null, box);
+  acts.pad = {};
+  for (const [key, place, way] of [['w', 'up', 'forward'], ['a', 'left', 'and turns left'], ['s', '', 'back'],
+                                   ['d', '', 'and turns right']]) {
+    const node = element('button', `tool-btn ${place}`, key.toUpperCase(), pad);
+    node.type = 'button';
+    node.title = `Hold: ${name} walks ${way}. Let go: it stands.`;
+    node.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || node.disabled) return;
+      event.preventDefault();                                 // no focus: Space stays STOP
+      drive.pad = key;
+      drivePress(name, key);
+    });
+    node.addEventListener('contextmenu', event => { event.preventDefault(); driveLift(key); });
+    acts.pad[key] = node;
+  }
+  const side = element('div', '', null, box);
+  acts.keys = element('button', 'tool-btn', 'Drive with keys', side);
+  acts.keys.type = 'button';
+  acts.keys.title = `On: hold W, A, S or D to walk ${name}. Off: the keys type as usual.`;
+  acts.keys.onclick = () => {
+    const on = !(drive.keys && drive.robot === name);
+    driveRelease();
+    drive.keys = on;
+    drive.robot = name;
+    acts.keys.blur();                                         // Space stays STOP, not a click of this button
+    driveShow();
+  };
+  element('p', 'drive-hint', 'Hold W forward, S back, A or D to turn. Let go: it stands. Space or Esc: STOP.', side);
+  acts.drive = box;
 }
 
 function moverButtons(robot) {
@@ -1270,6 +1431,7 @@ function moverButtons(robot) {
         }
       });
       acts.end.classList.add('danger');
+      drivePanel(name, acts);
     } else {
       button('Remove', `Remove ${name} from the station`, () => {
         if (pick.robot === name) endPick();
@@ -1284,6 +1446,14 @@ function moverButtons(robot) {
     acts.start.disabled = robot.run !== 'off' || robot.link !== 'ok' || stopPressed;
     acts.end.disabled = robot.run === 'off' || robot.run === 'ending';
     acts.goto.disabled = acts.path.disabled = !canPick(robot);
+    const ready = canPick(robot) && !stopPressed;
+    acts.keys.disabled = !ready;
+    for (const node of Object.values(acts.pad)) node.disabled = !ready;
+    if (!ready && drive.robot === name && (drive.keys || drive.held.size)) {
+      drive.keys = false;                                       // after STOP or the end of the walk run: switch the keys on again
+      driveRelease();
+      driveShow();
+    }
   }
   return acts;
 }
@@ -1567,6 +1737,8 @@ function toolText(tool, a) {
     const moves = [a.forward_m_s ? `${a.forward_m_s} m/s` : '', a.turn_deg_s ? `turn ${a.turn_deg_s}°/s` : ''].filter(Boolean);
     return `walk ${a.robot}: ${moves.join(', ') || 'no speed'}, ${a.seconds} s`;
   }
+  if (tool === 'walk_straight') return `walk ${a.robot} straight ${a.metres} m`;
+  if (tool === 'walk_circle') return `walk ${a.robot} in a circle: radius ${a.radius_m} m, ${a.direction || 'left'}, ${a.laps ?? 1} lap${(a.laps ?? 1) === 1 ? '' : 's'}`;
   if (tool === 'emotion') return `emotion ${a.robot}: ${a.mode}`;
   if (tool === 'gimbal') return `gimbal ${a.robot}: ${a.action}${a.action === 'aim' ? ` (${a.pan ?? 0}, ${a.tilt ?? 0}), ${a.seconds ?? 0.25} s` : ''}`;
   if (tool === 'prompt') return `onboard dictation ${a.robot}: ${a.action}`;
@@ -1591,6 +1763,9 @@ function describe(e) {
     case 'sim':
       return {route: 'dashboard → station', dir: 'in', text: e.action === 'add'
         ? `added the simulated robot ${e.robot} at x ${e.x}, y ${e.y}` : `removed the simulated robot ${e.robot}`};
+    case 'simulate':
+      return {route: 'dashboard → station', dir: 'in', text: e.simulated
+        ? `linked ${e.robot} to its simulator` : `linked ${e.robot} to the real robot`};
     case 'button':
       return {route: 'dashboard → station', text: e.button === 'stop' ? 'STOP pressed' : 'STOP released', dir: 'in',
               badge: e.button === 'stop' ? ['stop', 'bad'] : null};
@@ -1733,7 +1908,7 @@ $('say-text').addEventListener('keydown', event => {
 let logFilter = 'all', laneWindow = 600000;
 const FILTERS = {
   all: () => true,
-  received: e => ['tool', 'refused', 'button', 'voice', 'sim'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
+  received: e => ['tool', 'refused', 'button', 'voice', 'sim', 'simulate'].includes(e.kind) || (e.kind === 'said' && e.who === 'person'),
   robots: e => e.kind === 'command' || e.kind === 'task',
 };
 const LANES = {said: 'chat', voice: 'voice', tool: 'agent', refused: 'agent', wake: 'agent', button: 'dashboard'};

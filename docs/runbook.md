@@ -387,6 +387,31 @@ A simulated robot needs no hardware. It needs the floor plan only, so the playba
 A point inside a wall becomes the nearest free floor within 1.5 m. The station refuses a point outside the floor
 plan, or a point that walls close off from the robot, and the dashboard shows the reason.
 
+## Simulated far ends
+
+A configured robot can run on a simulator of the station, so a person can debug the station, the dashboard and the
+agent with no robot online. The station adapter of the robot stays the same; only the far end is simulated:
+
+| Robot | Simulator (`robomap/station/simulated/`) |
+|---|---|
+| `[arm]` | `arm.py`: a local program that speaks the protocol of `arm_sidecar.py` and plays the wave and the drawings in real time |
+| `[polybot]` | `polybot.py`: the control code of `polybot_sidecar.py` with a simulated tracker |
+| `[gorino]` | `gorino.py`: an Onboard Console on 127.0.0.1 with a simulated body that walks on the floor plan |
+| `[lamp]` | `lamp.py`: a simulated bridge and control link of the lamp |
+| `[[robot]]` | a simulated robot of `sim.py` that walks at random on the floor plan |
+
+1. To start a robot on its simulator, add `simulated = true` to its section of station.toml.
+2. To switch at run time, use the **Simulated** switch on the card of the robot in the Robots section. The switch
+   stops the running task of the robot. The card of a simulated robot has a dashed border, and its kind ends in
+   "simulated". The event log shows each switch.
+3. The station refuses the switch of a Gorino during its walk run (end the walk run first), and of a lamp during a
+   `lamp_move`.
+4. The simulator of the Gorino and of a `[[robot]]` gives the positions of the camera of that robot. Their marker is
+   a square, as for the other simulated robots. While the switch is on, the station drops the answers of the real
+   locator of that camera. The Gorino and a `[[robot]]` need the floor plan, so the playback or a locator must run.
+5. `get_state` shows `"simulated": true` for a simulated robot, so the agent can tell a person that it did not
+   move the real robot.
+
 ## Gorino (a robot that walks on two legs)
 
 The Gorino M3 walks on two legs and has a camera in its head. Its Onboard software serves the Onboard Web Console
@@ -431,8 +456,14 @@ A robot whose software has no such Console walks with the program `m3` from a te
 2. Press **Start walk run** on the card of the robot and confirm. The robot takes its own weight and stands. The
    card shows `walk run: stands, ready for a task` within 30 s.
 3. Press **Go to**, then click the floor. Or press **Draw path**, click the points in order, and press **Send
-   path**. A dashed line shows the way. The agent sends the same commands (`goto`, `follow`), and `walk` for a
-   short move, for example "gorino, two steps forward".
+   path**. A dashed line shows the way. The agent sends the same commands (`goto`, `follow`), `walk` for a short
+   move, for example "gorino, two steps forward", `walk_straight` for "walk two metres straight", and
+   `walk_circle` for "walk in a circle of one metre".
+   To walk the robot by hand, without a position: press **Drive with keys** on the card, then hold **W**
+   (forward), **S** (back), **A** or **D** (turn left or right). Or hold the W, A, S, D buttons of the pad. The
+   robot walks at `speed_m_s` and `turn_deg_s` of `[gorino]` while a key is down, and it stands when you let go.
+   The page renews the keys 5 times per second, and the station keeps each renewal for 0.6 s: a closed page or a
+   lost network makes the robot stand. STOP switches the keys off; press Drive with keys again after Release STOP.
 4. **STOP**, a spoken "stop" (the word alone) and the stop tool make the robot stand. The robot keeps its balance and the walk run
    goes on. After Release STOP, the robot takes the next task.
 5. To end, hold the robot or put it on its stand. Then press **End walk run** and confirm. The robot switches its
@@ -462,6 +493,16 @@ So put the robot on its stand before you stop the station, and keep the Mac awak
   younger than 2.5 s. Without one, the robot stands. After 20 s without one, the task fails.
 - The robot turns on the spot until it faces the next point within 30 degrees, then it walks forward. It stops
   within 0.3 m of the end point.
+- A walk policy turns a little by itself, so a walk with zero turn rate is not straight. `walk_straight` and
+  `walk_circle` correct the turn with the heading of the camera: the planned heading is the heading at the start,
+  plus the turn rate times the time. One part of the correction grows with the heading error. The other part, the
+  trim, grows with the error over time, so it learns the steady turn of the walk policy. Without a current
+  position, the robot walks on without the correction. The time of the walk gives its length: the station does
+  not measure the distance.
+- The robot takes its speed in steps, so `walk_circle` uses the speed with the nearest radius (forward speed /
+  turn rate), and of those the fastest. With the steps of the walk program `m3` and the default settings, the
+  radius is 0.33, 0.5, 0.67, 1 or 2 m. One circle of 1 m takes 32 s. A straight or circle walk takes 180 s at
+  most.
 - The Console gives the range of the speed that the robot takes. The station keeps each speed inside that range
   and inside the settings.
 - To try the station without the robot, run Onboard with its MuJoCo simulator and set `target = "simulation"`.

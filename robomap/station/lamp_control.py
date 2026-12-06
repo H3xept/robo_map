@@ -28,8 +28,10 @@ import concurrent.futures
 import math
 import threading
 import time
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
+
+from robomap.station.simulated import lamp as simulated_lamp
 
 LEASE_MS = 500
 FRESH_S = .5
@@ -81,8 +83,10 @@ class Controller:
     def __init__(self, config, *, clock=time.monotonic, connect=None, frames=None):
         self.config = config
         self.clock = clock
-        self.connect = connect or globals()['connect']
-        self.frames = frames or poses_to_frames
+        # A simulated lamp (simulated/lamp.py) answers in place of the paired lamp, and makes frames without the SDK.
+        self.simulated = config.simulated
+        self.connect = connect or (simulated_lamp.connect_control if self.simulated else globals()['connect'])
+        self.frames = frames or (simulated_lamp.poses_to_frames if self.simulated else poses_to_frames)
         self._moving = None           # an asyncio.Event while a move plays; STOP sets it
         self._lock = asyncio.Lock()
         self._client = None

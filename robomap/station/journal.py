@@ -11,6 +11,8 @@ Each event is a dict with `seq` (1, 2, ...), `t` (station clock, ms) and `kind`.
   task      robot, task, command, target, state, note        a task of a robot ended: done, stopped, replaced or failed
   wake      text                                             the station told the agent about a failed task
   sim       action ("add" or "remove"), robot, x, y          a person added or removed a simulated robot (sim.py)
+  simulate  robot, simulated                                 a person linked a robot to its simulator (true) or to the
+                                                             robot itself (false) with the switch of the dashboard
 
 The log keeps the newest MAX_EVENTS of this run in memory. The dashboard reads it from the event stream
 (GET /api/events?log=1): first {"type": "log", "events": [...]}, then {"type": "logged", "event": {...}} per event.

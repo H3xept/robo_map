@@ -64,6 +64,7 @@ class Arm:
     board_width_m: float = 0.30
     board_height_m: float = 0.20
     board_left_m: float = 0.0                       # its centre to the left of the axis of the base joint
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass
@@ -81,6 +82,7 @@ class Polybot:
     name: str = "polybot"
     camera: str = ""
     host_key_alias: str = ""                        # existing trusted SSH identity when the Pi changes networks
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass
@@ -95,6 +97,7 @@ class Gorino:
     turn_deg_s: float = 20.0                        # the fastest turn that the station asks for
     clearance_m: float = 0.5                        # a way of goto and follow stays this far from the walls
     ca_file: str = ""                               # certificate authority of an https Console with a private certificate
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass
@@ -103,6 +106,7 @@ class Lamp:
     name: str = "lamp"
     control: bool = False                           # the paired control link: lamp_move, and IMU mode with [inbox] token
     pairing: str = ""                               # optional exact paired lamp ID; otherwise match host
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass
@@ -110,6 +114,7 @@ class Robot:
     """[[robot]]: a robot that carries a camera and takes no command. robomap/station/camera_robot.py uses it."""
     name: str
     camera: str = ""                                # the [[camera]] that this robot carries; default: the robot name
+    simulated: bool = False                         # start on the simulator of the station (simulated/), not the robot
 
 
 @dataclass

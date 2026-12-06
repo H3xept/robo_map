@@ -19,6 +19,7 @@ class PolybotDouble:
     """In-memory SDK boundary; never opens SSH or a hardware device."""
     kind = "polybot"
     camera = ""
+    simulated = False
 
     def __init__(self, name="polybot"):
         self.name = name
@@ -523,7 +524,10 @@ global.setTimeout = (fn, ms) => { const id = ++timerId; timers.set(id, {fn, ms})
 global.clearTimeout = id => timers.delete(id);
 global.addEventListener = (type, fn) => windowEvents.set(type, fn);
 class Node {
-  constructor() { this.children = []; this.events = new Map(); this.attrs = {}; this.disabled = false; this.textContent = ''; }
+  constructor() {
+    this.children = []; this.events = new Map(); this.attrs = {}; this.disabled = false; this.textContent = '';
+    this.classList = {toggle() {}};
+  }
   append(child) { this.children.push(child); }
   setAttribute(name, value) { this.attrs[name] = value; }
   addEventListener(type, fn) { this.events.set(type, fn); }
