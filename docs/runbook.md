@@ -285,14 +285,21 @@ The shoulder robot is a camera on a gimbal (yaw and pitch) that a person wears. 
 
 1. In `station.toml`: add a push `[[camera]]` for its camera and a `[shoulder]` section with the ssh address of
    the Pi and the name of that camera. For commands, give the camera to `[polybot] camera` instead (see Polybot).
-2. Start the camera sender on the Pi. It needs OpenCV (`sudo apt install python3-opencv`):
+2. Install the camera sender on the Pi as a service. It needs OpenCV (`sudo apt install python3-opencv`). The
+   service starts at boot and starts again after each end. The Pi reboots by itself, and a sender started with
+   `nohup` does not come back: the dashboard then shows no picture of the robot.
 
    ```
-   scp robomap/devices/camera_push.py orangepi@<Pi>:
-   ssh orangepi@<Pi> 'nohup python3 -u camera_push.py --device http://127.0.0.1:8765/stream/gimbal.mjpg \
-     --post "http://<Mac address>:8781/api/picture?camera=shoulder-camera" --token <token> \
-     > camera_push.log 2>&1 < /dev/null &'
+   scp robomap/devices/camera_push.py robomap/devices/camera-push.service orangepi@<Pi>:
+   ssh -t orangepi@<Pi> 'printf "POST=%s\nTOKEN=%s\n" \
+       "http://<Mac address>:8781/api/picture?camera=shoulder-camera" "<token>" \
+     | sudo install -m 600 /dev/stdin /etc/robomap-camera-push.env \
+     && sudo install -m 644 camera-push.service /etc/systemd/system/ \
+     && sudo systemctl daemon-reload && sudo systemctl enable --now camera-push'
    ```
+
+   Read its log with `journalctl -u camera-push`. When the address of the Mac changes, change `POST` in
+   `/etc/robomap-camera-push.env` and run `sudo systemctl restart camera-push`.
 
    The face tracker of the robot holds the USB camera, so the sender reads the stream of the robot dashboard.
    That stream is 640x480, and `--width` and `--height` do not change it.
