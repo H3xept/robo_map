@@ -99,6 +99,8 @@ When the shell has no `OPENROUTER_API_KEY`, `just demo` and `just up` read it fr
 - **Polybot.** Add `[polybot]` to `station.toml`, then deploy its bridge and tracker with
   `python3 -m robomap.station.polybot_install --config station.toml`. The install restarts the tracker with
   face tracking enabled. See the [Polybot setup](docs/runbook.md#polybot-controllable-shoulderbot).
+  Add `--emotion-audio --audio-sink <sink-name>` to pair its eight emotions with original bird/robot
+  whistles; see [emotional whistles](docs/runbook.md#emotional-whistles).
 - **Autonomous lamp.** Add `[lamp]` with `host = "lamp-340d.local"`, and install only the optional client with
   `python3 -m pip install -e '.[lamp]'`. The label suffix is a device identity, not a password. Read
   [lampOS setup and safety](docs/runbook.md#lampos-autonomous-lamp) before you enable SDK access.

@@ -107,10 +107,50 @@ class CommandEyes:
         self.visible_at = 0.0
 
 
+class Audio:
+    """Deterministic playback transport; the shipped worker has separate race tests."""
+    def __init__(self, harness):
+        self.harness = harness
+        self.plays = []
+        self.cancelled = []
+        self.playing = self.last = self.error = None
+        self.until = self.guard_until = float("-inf")
+
+    def start(self):
+        pass
+
+    def play(self, emotion):
+        self.plays.append(emotion)
+        if self.error:
+            return 0.
+        self.playing = emotion
+        self.until = self.harness.now + .35
+        self.guard_until = self.until + .3
+        return .35
+
+    def cancel(self):
+        if self.playing and self.harness.now < self.until:
+            self.cancelled.append(self.playing)
+            self.guard_until = self.harness.now + .3
+        self.playing = None
+
+    def close(self):
+        self.cancel()
+
+    @property
+    def busy(self):
+        return self.harness.now < self.guard_until
+
+    def status(self):
+        if self.playing and self.harness.now >= self.until:
+            self.last, self.playing = self.playing, None
+        return {"playing": self.playing, "last": self.last, "error": self.error}
+
+
 class TrackerHarness:
     """Actual main, authenticated receiver, and guarded owner; no worker threads."""
     def __init__(self, *, position=(1500, 900), home=(1500, 900), voice=False,
-                 face=True, interval=.07, argv=(), tracking=False):
+                 face=True, interval=.07, argv=(), tracking=False, audio=False):
         self.now = 100.0
         self.interval = interval
         self.position = list(position)
@@ -121,6 +161,7 @@ class TrackerHarness:
         self.eyes = Eyes(None)
         self.voice = Voice()
         self.command_eyes = CommandEyes()
+        self.audio = Audio(self)
         self.status = []
         self.writes = []
         self.actions = []
@@ -136,7 +177,8 @@ class TrackerHarness:
         self.camera_controls = []
         self.camera_control_error = None
         self.face = face
-        self.argv = ['tracker', *(['--voice-emotions'] if voice else []), *argv]
+        self.argv = ['tracker', *(['--voice-emotions'] if voice else []),
+                     *(['--emotion-audio'] if audio else []), *argv]
         self.stack = ExitStack()
 
     def __enter__(self):
@@ -181,6 +223,7 @@ class TrackerHarness:
             'stick_motion': stick_motion, 'stick_control': stick_control,
             'voice_emotions': types.SimpleNamespace(VoiceEmotionWorker=lambda: self.voice),
             'command_eye': types.SimpleNamespace(CommandEyeWorker=lambda *_a: self.command_eyes),
+            'emotion_audio': types.SimpleNamespace(EmotionAudio=lambda **_kw: self.audio),
         }
         self.stack.enter_context(patch.dict(sys.modules, fake_modules))
         # Import a fresh runtime without leaking the Pi-specific sys.path setup.

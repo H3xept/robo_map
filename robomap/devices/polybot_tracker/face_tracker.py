@@ -19,6 +19,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from collections import deque
 
 # The RKNN Lite wheel is installed for the hardware's normal orangepi account.
 sys.path.insert(0, "/home/orangepi/.local/lib/python3.10/site-packages")
@@ -453,6 +454,12 @@ def main() -> int:
                         help="temporarily show face-locked live speech on one eye")
     parser.add_argument("--voice-emotions", action="store_true",
                         help="perform eye and head emotions from face-locked final speech keywords")
+    parser.add_argument("--emotion-audio", action="store_true",
+                        default=os.environ.get("POLYBOT_EMOTION_AUDIO") == "1",
+                        help="pair emotions with cached bird/robot whistles (also POLYBOT_EMOTION_AUDIO=1)")
+    parser.add_argument("--emotion-audio-volume", type=float,
+                        default=os.environ.get("POLYBOT_AUDIO_VOLUME", "1"),
+                        help="whistle stream gain 0..1; speaker master volume is unchanged")
     args = parser.parse_args()
     if not 0 <= args.cutaway_min <= args.cutaway_max or args.cutaway_duration <= 0:
         parser.error("cutaway timing must satisfy 0 <= min <= max and duration > 0")
@@ -465,6 +472,8 @@ def main() -> int:
         parser.error("--transcription-eye disables cutaways")
     if args.voice_emotions and (args.transcription_eye or args.dry_run or DEBUG_EYE_ENABLED):
         parser.error("--voice-emotions cannot be combined with transcription-eye, dry-run or debug-eye mode")
+    if not math.isfinite(args.emotion_audio_volume) or not 0 <= args.emotion_audio_volume <= 1:
+        parser.error("emotion audio volume must be between 0 and 1")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     signal.signal(signal.SIGINT, request_stop)
@@ -553,6 +562,38 @@ def main() -> int:
     stick_engagement = 0
     pan = tilt = None
     command_active = command_display_busy = False
+    audio = None
+    audio_init_error = None
+    audio_windows = deque(maxlen=32)
+
+    def cancel_audio():
+        if audio is not None:
+            audio.cancel()
+
+    def play_emotion(emotion):
+        nonlocal expression_until
+        if audio is None:
+            return
+        if (emotion not in STICK_PRESETS[:8] or command_active or command_display_busy
+                or (voice_worker is not None and
+                    (voice_worker.command_state["phase"] != "idle" or voice_worker.prompt_requested))):
+            cancel_audio()
+            return
+        duration = audio.play(emotion)
+        if duration > 0:
+            expression_until = max(expression_until, now + duration)
+            # Ignore delayed keyword hypotheses captured from the speaker itself.
+            # Do not toggle the recorder heartbeat: that would reset dictation.
+            wall = time.time()
+            audio_windows.append((wall - .1, wall + duration + .65))
+
+    def audio_keyword(command):
+        if audio is None or command is None:
+            return False
+        captured = command.get("captured_at")
+        return audio.busy or (
+            type(captured) in (int, float)
+            and any(start <= captured <= end for start, end in audio_windows))
 
     def publish_status(**values):
         if stick is not None:
@@ -561,6 +602,8 @@ def main() -> int:
         else:
             actual_pan = pulse_us(pan_channel) if pan_channel else None
             actual_tilt = pulse_us(tilt_channel) if tilt_channel else None
+        audio_state = audio.status() if audio is not None else {
+            "playing": None, "last": None, "error": audio_init_error}
         update_status(**{
             **values,
             "face_tracking_enabled": tracking_enabled,
@@ -568,6 +611,10 @@ def main() -> int:
             "idle_tilt_us": home_tilt,
             "pan_us": actual_pan,
             "tilt_us": actual_tilt,
+            "emotion_audio_enabled": audio is not None,
+            "emotion_audio_playing": audio_state["playing"],
+            "emotion_audio_last": audio_state["last"],
+            "emotion_audio_error": str(audio_state["error"])[:240] if audio_state["error"] else None,
         })
 
     def reset_mode(enabled):
@@ -580,6 +627,7 @@ def main() -> int:
         nonlocal next_search, next_expression, next_cutaway, next_eye_update
         nonlocal command_phase, command_active, command_display_busy
         nonlocal completed_expression, completed_cutaway
+        cancel_audio()
         tracking_enabled = enabled
         target_center = last_eye_error_x = last_eye_error_y = None
         last_seen = now
@@ -631,11 +679,13 @@ def main() -> int:
                 return 3
             accepted = voice_worker.request_prompt(STICK_PROMPTS[action])
             if accepted and action == 12:
+                cancel_audio()
                 # A newly accepted explicit start is not an old queued prompt
                 # that expired after disable.
                 suppress_pending_prompt = False
             return 0 if accepted else 1
         if action == 15:
+            cancel_audio()
             if expression_source == "stick":
                 active_expression = expression_source = None
                 next_eye_update = 0.0
@@ -662,6 +712,7 @@ def main() -> int:
         if cutaway_until > now:
             cutaway_until = now
         completed_expression = False
+        play_emotion(active_expression)
         return 0
 
     if not args.dry_run and TRANSPORT_HOLD.exists():
@@ -696,6 +747,20 @@ def main() -> int:
         if voice_worker is not None:
             voice_worker.start()
             command_eye.start()
+        if args.emotion_audio and not args.dry_run:
+            try:
+                from emotion_audio import EmotionAudio
+                audio = EmotionAudio(
+                    sink=os.environ.get("POLYBOT_AUDIO_SINK"),
+                    server=os.environ.get("PULSE_SERVER"),
+                    volume=args.emotion_audio_volume)
+                audio.start()
+            except (ImportError, OSError, ValueError, RuntimeError) as error:
+                audio_init_error = str(error)
+                if audio is not None:
+                    audio.close()
+                audio = None
+                logging.exception("emotion audio unavailable")
         while not stopping:
             started = time.monotonic()
             try:
@@ -805,6 +870,7 @@ def main() -> int:
                         voice_worker.finish_feedback()
                     new_phase = "idle"
                 if new_phase != "idle" and (command_phase == "idle" or new_session != command_session):
+                    cancel_audio()
                     command_origin = (pan, tilt)
                     command_started = now
                     active_expression = expression_source = None
@@ -837,6 +903,7 @@ def main() -> int:
                 )
                 if stick is not None:
                     if stick_state.engagement != stick_engagement:
+                        cancel_audio()
                         stick_engagement = stick_state.engagement
                         active_expression = expression_source = None
                         return_pan = return_tilt = return_source = None
@@ -854,6 +921,8 @@ def main() -> int:
                         and not command_active and not stick_manual and return_source not in ("command", "stick")
                         and expression_source not in ("voice", "stick") and return_source != "voice"):
                     command = voice_worker.take()
+                    if audio_keyword(command):
+                        command = None
                     if (command is not None and command.get("emotion") in AMBIENT_NAMES
                             and command.get("utterance_id") is not None
                             and command["utterance_id"] != last_voice_utterance_id):
@@ -873,6 +942,7 @@ def main() -> int:
                         if cutaway_until > now:
                             cutaway_until = now
                         next_eye_update = 0.0
+                        play_emotion(active_expression)
                         logging.info("starting voice expression=%s", active_expression)
                 if face_locked:
                     if expression_source not in ("voice", "stick"):
@@ -891,6 +961,7 @@ def main() -> int:
                     # Do not resume an absolute gesture from a stale face position.
                     # The small applied overlay below safely unwinds in place.
                     logging.info("face loss cancelled tracking-relative expression=%s", active_expression)
+                    cancel_audio()
                     active_expression = None
                     expression_source = None
                     next_expression = now + rng.uniform(args.expression_min, args.expression_max)
@@ -945,6 +1016,7 @@ def main() -> int:
                     expression_base_pan, expression_base_tilt = (None, None) if face_locked else (pan, tilt)
                     completed_expression = False
                     next_eye_update = 0.0
+                    play_emotion(active_expression)
                     logging.info("starting ambient expression=%s duration=%.1fs", active_expression, expression_until - now)
 
                 if not args.dry_run:
@@ -1226,6 +1298,7 @@ def main() -> int:
                     return 0
             except Exception as error:
                 logging.exception("tracking iteration failed")
+                cancel_audio()
                 if stick is not None:
                     stick.disarm()
                 if voice_worker is not None:
@@ -1253,6 +1326,8 @@ def main() -> int:
 
             time.sleep(max(0.0, LOOP_INTERVAL - (time.monotonic() - started)))
     finally:
+        if audio is not None:
+            audio.close()
         if stick is not None:
             stick.close()
         if voice_worker is not None:

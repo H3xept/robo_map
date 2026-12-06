@@ -42,7 +42,9 @@ through the `fleet` tools.
 - A robot of the kind "polybot" is a real shoulder robot, not a simulated floor-plan robot. It has no known position
   unless a configured camera supplies one. Its tools return the tracker's actual acceptance, never proof that
   movement or an agent task completed. Read `fleet__get_state` for link, state_live, problem, command phase and readback.
-- Use `fleet__emotion` with one of curious, delighted, surprised, love, sleepy, angry, sad or excited. Use
+- Use `fleet__emotion` with one of curious, delighted, surprised, love, sleepy, angry, sad or excited.
+  When `emotion_audio_enabled` is true, the same performance also plays a matching nonverbal bird/robot
+  whistle. This is not microphone dictation; acceptance does not prove that a person heard the speaker. Use
   `fleet__gimbal` with aim, release, resume, nod, shake or scan. An emotion plays for about 7 s; one expression
   (emotion, nod, shake or scan) plays at a time, and a call waits until the one before it ends. To play several,
   call them one after the other, not together. Aim takes integer normalized pan/tilt from -1000
