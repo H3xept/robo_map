@@ -73,6 +73,17 @@ class TrackerTest(unittest.TestCase):
         self.assertNotIn("steady", spike)
         self.assertAlmostEqual(self.tracker.positions()["a"]["x"], 1.0, delta=0.1)
 
+    def test_a_fix_off_the_floor_is_refused_also_after_a_long_gap(self):
+        self.tracker.set_venue({"bounds": [0.0, 0.0, 48.0, 35.0]})
+        self.tracker.record(answer("a", 1.0), taken=self.clock.now)
+        self.clock.now += 6_000                                 # long enough that the steady filter starts again
+        far = answer("a", 28.6)
+        far["y"] = 65.0                                         # 30 m beyond the walls
+        self.assertTrue(self.tracker.record(far, taken=self.clock.now)["refused"])
+        self.assertEqual(self.tracker.positions()["a"]["x"], 1.0)
+        edge = answer("a", 48.5)                                # within the 1 m margin of the walls
+        self.assertNotIn("refused", self.tracker.record(edge, taken=self.clock.now))
+
     def test_snapshot_keeps_sixty_seconds_and_the_newest_fix_of_each_camera(self):
         self.tracker.record(answer("a", 1.0), taken=self.clock.now)       # seq 1: the only fix of camera a
         self.tracker.record(answer("b", 5.0), taken=self.clock.now)       # seq 2: older than a later fix of b

@@ -17,6 +17,7 @@ from robomap.station.steady import SteadyFilter
 
 TRAIL_MS = 60_000     # the dashboard draws the answers of this time
 OLD_MS = 5_000        # a position older than this is not current
+FLOOR_MARGIN_M = 1.0  # a fix further than this outside the walls of the venue is off the floor
 SIMULATED = {"state": "ready", "message": "Simulated: a simulator of the station gives the positions of this camera"}
 
 
@@ -125,8 +126,9 @@ class Tracker:
         """Keep one answer of a locator and send it to the listeners. `taken` is the time of its picture. While a
         simulator gives the positions of the camera (simulate), the answers of its locator are dropped.
         A fix gets "steady": {x, y, heading_deg}, the filtered position of the camera (steady.py), or "refused": True
-        when the steady filter refused it. A refused fix does not move the position of the camera. The position of a
-        simulated robot is exact: its steady position is its fix."""
+        when the steady filter refused it or when it lies off the floor. A refused fix does not move the position of
+        the camera, and a fix off the floor does not reach the IMU fusion either. The position of a simulated robot is
+        exact: its steady position is its fix."""
         with self.lock:
             simulated = answer["camera"] in self.simulated
             if simulated and answer.get("source") != "sim":
@@ -141,7 +143,7 @@ class Tracker:
                 self.last_fix[answer["camera"]] = answer
             self.publish(answer)
             fusion = None if simulated else self.fusions.get(answer["camera"])
-            if fusion and answer["fix"]:
+            if fusion and answer["fix"] and self.on_floor(answer["x"], answer["y"]):
                 correction = fusion.fix(taken, answer["x"], answer["y"], answer.get("heading_deg"))
                 if correction:
                     self.fuse(answer["camera"], correction.start, correction.points,
@@ -280,10 +282,24 @@ class Tracker:
         self.frames[camera] = frame
         self.publish({"type": "frame", "camera": camera, "n": frame.n, "taken": taken})
 
+    def on_floor(self, x: float, y: float) -> bool:
+        """Whether a position lies within the walls of the venue, give or take FLOOR_MARGIN_M. Before the first
+        locator sends the venue, every position does."""
+        if self.venue is None:
+            return True
+        x0, y0, x1, y1 = self.venue["bounds"]
+        m = FLOOR_MARGIN_M
+        return x0 - m <= x <= x1 + m and y0 - m <= y <= y1 + m
+
     def steady_fix(self, answer: dict, taken: int) -> None:
-        """Run a fix through the steady filter of its camera: answer gets "steady" or "refused"."""
+        """Run a fix through the steady filter of its camera: answer gets "steady" or "refused". A fix off the floor
+        is refused before the filter: the locator matched a few features by chance (a camera that sees mostly floor
+        gives fixes 30 m outside the walls), and the filter, after 5 s without a taken fix, would start again there."""
         if answer.get("source") == "sim":
             answer["steady"] = {"x": answer["x"], "y": answer["y"], "heading_deg": answer["heading_deg"]}
+            return
+        if not self.on_floor(answer["x"], answer["y"]):
+            answer["refused"] = True
             return
         steady = self.steady.setdefault(answer["camera"], SteadyFilter()).fix(
             taken, answer["x"], answer["y"], answer["heading_deg"], answer["inliers"])
