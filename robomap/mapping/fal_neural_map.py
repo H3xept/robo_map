@@ -42,7 +42,6 @@ REQUIREMENTS = [
     "pycolmap==4.2.1",
     "opencv-python-headless==4.10.0.84",
     "h5py",
-    "huggingface_hub",
     "safetensors",
     "numpy<2.3",
     "lightglue @ git+https://github.com/cvg/LightGlue",
@@ -83,7 +82,9 @@ def build(run: str, neural_source: str, pairs_per_frame: int, limit: int) -> dic
 
     # ------------------------------------------------------------ 1. features
     t = time.time()
-    models = neural.Models(torch.device("cuda"))
+    weights = Path("/tmp/weights")
+    neural.fetch(weights)
+    models = neural.Models(weights, torch.device("cuda"))
     features = {}
     with ThreadPoolExecutor(8) as pool:
         for image, bgr in zip(images, pool.map(lambda i: cv2.imread(str(work / i.name)), images)):

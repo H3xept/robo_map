@@ -7,7 +7,17 @@ map build sends the text of this file to the GPU runner.
 
 Keypoint coordinates are pixels of the full picture, with the centre of the top-left pixel at (0, 0). COLMAP puts that
 centre at (0.5, 0.5): add COLMAP_SHIFT before a keypoint goes to COLMAP.
+
+The weights come from a local folder (`fetch` fills it once), so the models load without the network:
+  checkpoints/  SuperPoint and LightGlue (torch.hub cache names, which LightGlue looks for)
+  megaloc/      the MegaLoc model code and its weights
+Download once: `python robomap/locator/neural.py data/map/weights` (part of `just locator-venv`).
 """
+import importlib.util
+import sys
+import urllib.request
+from pathlib import Path
+
 import cv2
 import numpy as np
 import torch
@@ -19,6 +29,33 @@ PATCH = 14              # MegaLoc (DINOv2) works on 14-pixel patches
 COLMAP_SHIFT = 0.5
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+# Each weight file: path in the weights folder, and its pinned download address.
+WEIGHTS = {
+    "checkpoints/superpoint_v1.pth":
+        "https://github.com/cvg/LightGlue/releases/download/v0.1_arxiv/superpoint_v1.pth",
+    "checkpoints/superpoint_lightglue_v0-1_arxiv.pth":
+        "https://github.com/cvg/LightGlue/releases/download/v0.1_arxiv/superpoint_lightglue.pth",
+    "megaloc/megaloc_model.py":
+        "https://raw.githubusercontent.com/gmberton/MegaLoc/5fe0dd697c4a70ba3e23607f6716ab3c606b16db/megaloc_model.py",
+    "megaloc/model.safetensors":
+        "https://huggingface.co/gberton/MegaLoc/resolve/a0f34722c4297ff787e022433799250180860af7/model.safetensors",
+}
+
+
+def fetch(weights: Path) -> None:
+    """Download each missing weight file into `weights`."""
+    for name, url in WEIGHTS.items():
+        path = weights / name
+        if path.exists():
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        print(f"[weights] {name} <- {url}", flush=True)
+        part = path.with_name(path.name + ".part")
+        with urllib.request.urlopen(url) as response, part.open("wb") as file:
+            while chunk := response.read(1 << 20):
+                file.write(chunk)
+        part.rename(path)
 
 
 def pick_device() -> torch.device:
@@ -35,15 +72,27 @@ def decode(jpeg: bytes) -> np.ndarray | None:
 
 
 class Models:
-    """SuperPoint, LightGlue and MegaLoc on one device. Loading takes a few seconds; keep one instance."""
+    """SuperPoint, LightGlue and MegaLoc on one device, from the weights folder only. Loading takes a few seconds;
+    keep one instance."""
 
-    def __init__(self, device: torch.device | None = None):
+    def __init__(self, weights: Path, device: torch.device | None = None):
+        missing = [name for name in WEIGHTS if not (weights / name).exists()]
+        if missing:
+            raise FileNotFoundError(f"weights missing in {weights}: {missing}. Download them once with "
+                                    f"`python robomap/locator/neural.py {weights}` (or `just locator-venv`).")
         from lightglue import LightGlue, SuperPoint
+        from safetensors.torch import load_file
         self.device = device or pick_device()
+        # LightGlue reads its weights from the torch.hub cache. Pointed at the folder, it finds them there and
+        # downloads nothing.
+        torch.hub.set_dir(str(weights))
         self.superpoint = SuperPoint(max_num_keypoints=MAX_KEYPOINTS).eval().to(self.device)
         self.lightglue = LightGlue(features="superpoint").eval().to(self.device)
-        # trust_repo: torch.hub would otherwise ask on standard input, which carries the requests of the service
-        self.megaloc = torch.hub.load("gmberton/MegaLoc", "get_trained_model", trust_repo=True, verbose=False)
+        spec = importlib.util.spec_from_file_location("megaloc_model", weights / "megaloc" / "megaloc_model.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.megaloc = module.MegaLoc()
+        self.megaloc.load_state_dict(load_file(str(weights / "megaloc" / "model.safetensors")))
         self.megaloc = self.megaloc.eval().to(self.device)
 
     @torch.inference_mode()
@@ -87,3 +136,10 @@ class Models:
             result = self.lightglue({"image0": side0, "image1": self._side(other)})
             found.append(result["matches"][0].cpu().numpy())
         return found
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: python robomap/locator/neural.py <weights folder>")
+    fetch(Path(sys.argv[1]))
+    print(f"[weights] all {len(WEIGHTS)} files in {sys.argv[1]}")

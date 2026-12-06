@@ -845,6 +845,9 @@ The tests need no hardware and no network.
 - Data root: `data/map`. The map is `out/neural` (made by `fal_neural_map.py`) with `out/floor.json`. `out/model`
   is the COLMAP map with SIFT features that the neural map takes its camera poses from. Never write them by hand:
   the map tools make them.
+- Model weights: `data/map/weights` (about 1 GB: SuperPoint, LightGlue, MegaLoc). `just locator-venv` downloads
+  them once from pinned addresses (`WEIGHTS` in `robomap/locator/neural.py`). A locate service loads them from this
+  folder only, so it starts without the network. Without the folder it stops and names the missing files.
 - Python environment: `.venv-locator`, made by `just locator-venv`. torch and pycolmap each bring their own OpenMP
   library (`libomp.dylib`). Two of them in one process stop it with `OMP: Error #15` or crash it, so the recipe
   links the one of pycolmap to the one of torch. Run the recipe again after an update of pycolmap.

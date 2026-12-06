@@ -103,7 +103,7 @@ class Locator:
         self.map = NeuralMap(root)
         self.frame_xy = to_floor(self.floor, self.map.centres)[:, :2]
         self.every_frame = np.arange(len(self.map))
-        self.models = Models()
+        self.models = Models(root / "weights")
         self.warm_up()
         self.cameras: dict[str, dict] = {}     # per camera name: last strong fix (camera x, y, heading), misses
 
@@ -181,7 +181,8 @@ class Locator:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--instance", required=True, help="name of this copy: letters, digits, - or _")
-    parser.add_argument("--root", default="data/map", help="the data root, with out/neural and out/floor.json")
+    parser.add_argument("--root", default="data/map",
+                        help="the data root, with out/neural, out/floor.json and weights (robomap/locator/neural.py)")
     parser.add_argument("--radius", type=float, default=8.0, help="metres around the last fix to search")
     parser.add_argument("--top-near", type=int, default=10, help="map frames to match near the last fix")
     parser.add_argument("--top-lost", type=int, default=20, help="map frames to match when the camera has no fix")

@@ -22,7 +22,6 @@ locator = [
     "torchvision",
     "opencv-python-headless",
     "h5py",
-    "huggingface_hub",
     "safetensors",
     "lightglue @ git+https://github.com/cvg/LightGlue@5a650c444718caffc2669dc0094cde908f42dd73",
 ]

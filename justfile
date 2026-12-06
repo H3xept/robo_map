@@ -38,6 +38,8 @@ locator-venv:
       ln -s ../../torch/lib/libomp.dylib "$site/pycolmap/.dylibs/libomp.dylib"
     fi
     .venv-locator/bin/python -c 'import pycolmap, torch, cv2, h5py, lightglue; torch.ones(9).sum(); print("locator venv ready")'
+    # The model weights, once: the locate services load them from data/map/weights and never download at start.
+    .venv-locator/bin/python robomap/locator/neural.py data/map/weights
 
 # The station and the dashboard only, without the agent.
 station *args:

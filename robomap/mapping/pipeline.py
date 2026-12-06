@@ -508,7 +508,7 @@ def cmd_locate(a) -> None:
     tag = a.frames.strip("/").replace("/", "_")
 
     t = time.time()
-    neural_map, models = NeuralMap(root), Models()
+    neural_map, models = NeuralMap(root), Models(root / "weights")
     matches, size = {}, None
     for n in names:
         picture = cv2.imread(str(root / n))
