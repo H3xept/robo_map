@@ -6,7 +6,7 @@ unchanged on the robot arm.
 
 Record a take. First start the leader run on the Halo (~/.config/roborun/leader/run.sh), so the follower follows the leader:
 
-    python3 -m robomap.station.motion wave --seconds 12
+    python3 -m robomap.station.motion wave --seconds 12 --host pablo@192.168.117.117
 
 The tool listens to the CAN bus of the Halo and sends nothing to it. It counts down, records the motor angles of the
 follower, cuts the still time at the start and at the end, prints the size of the motion, and asks whether the take
@@ -121,7 +121,7 @@ def load(name: str) -> dict:
     try:
         recorded = json.loads(path.read_text())
     except OSError:
-        raise ValueError(f"{shown} does not exist. Record it: python3 -m robomap.station.motion {name}") from None
+        raise ValueError(f"{shown} does not exist. Record it: python3 -m robomap.station.motion {name} --host <rig>") from None
     except ValueError as error:
         raise ValueError(f"{shown} is not valid JSON: {error}") from None
     frames = recorded.get("frames") if isinstance(recorded, dict) else None
@@ -188,11 +188,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Record an arm motion on the teleoperation rig of the Halo.")
     parser.add_argument("name", help="name of the motion, for example wave")
     parser.add_argument("--seconds", type=float, default=12.0, help="length of the take (default 12)")
-    parser.add_argument("--settings", type=Path, help="station.toml with the [halo] host (default: the one of the repository)")
+    parser.add_argument("--host", required=True, help="ssh address of the machine with the teleoperation rig on can0")
     args = parser.parse_args()
     if not settings.NAME.match(args.name):
         parser.error("the name must be 1 to 40 letters, digits, - or _")
-    host = settings.load(args.settings).halo.host
+    host = args.host
     try:
         rows = trimmed(frames(record(host, args.seconds)))
     except ValueError as error:

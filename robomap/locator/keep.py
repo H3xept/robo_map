@@ -1,6 +1,6 @@
 """When a pose with few inliers still is a fix: it agrees with the last strong fix of the camera.
 
-Python standard library only: the locate service runs it on the Halo, and the unit tests run it on the Mac.
+Python standard library only: the locate service and the unit tests both run it.
 
 A strong fix is a pose with at least `min_inliers` inliers. A camera with a weak view (far walls, people in front)
 gets such a pose from one picture and only 6 to 11 inliers from the next, so its fix comes and goes. A pose from

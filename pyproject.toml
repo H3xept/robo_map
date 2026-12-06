@@ -13,8 +13,19 @@ license-files = ["LICENSE"]
 dependencies = []
 
 [project.optional-dependencies]
-# The locator and the map tools, on the Halo. The Halo has them in ~/venue-loc/.venv.
-halo = ["numpy", "pycolmap>=4.2"]
+# The locate service and the map tools, on the Mac, in .venv-locator: `just locator-venv` makes it.
+# SuperPoint weights (lightglue) are for non-commercial use only.
+locator = [
+    "numpy",
+    "pycolmap>=4.2",
+    "torch",
+    "torchvision",
+    "opencv-python-headless",
+    "h5py",
+    "huggingface_hub",
+    "safetensors",
+    "lightglue @ git+https://github.com/cvg/LightGlue@5a650c444718caffc2669dc0094cde908f42dd73",
+]
 # The speech service for voice commands (robomap/voice), on the Mac. The station runs it with uv by default.
 voice = ["parakeet-mlx==0.8.0"]
 # Current Rust lampOS bridge client; this installs a developer client, never the lamp OS.

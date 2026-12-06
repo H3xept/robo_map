@@ -18,12 +18,13 @@ class SettingsError(Exception):
 
 
 @dataclass
-class Halo:
-    host: str = "pablo@192.168.117.117"
-    root: str = "~/venue-loc/m1"                    # the data root: walk frames and out/ with the map
-    app: str = "~/venue-loc/app"                    # the station copies robomap/ into this folder
-    python: str = "~/venue-loc/.venv/bin/python"
+class Locator:
+    """[locator]: the locate services, one per camera, on this Mac. Relative paths start at the repository."""
+    root: str = "data/map"                          # the data root: out/neural (the map) and out/floor.json
+    python: str = ".venv-locator/bin/python"        # a Python with torch, lightglue and pycolmap
     radius: float = 8.0                             # metres around the last fix that a locator searches
+    top_near: int = 10                              # map frames matched with a picture near the last fix
+    top_lost: int = 20                              # map frames matched with a picture of a camera without a fix
 
 
 @dataclass
@@ -129,7 +130,7 @@ class Station:
 class Settings:
     port: int = 8780
     gateway: str = "http://127.0.0.1:18789"         # the OpenClaw Gateway
-    halo: Halo = field(default_factory=Halo)
+    locator: Locator = field(default_factory=Locator)
     cameras: list[Camera] = field(default_factory=list)
     inbox: Inbox = field(default_factory=Inbox)
     arm: Arm | None = None
@@ -188,12 +189,13 @@ def parse(text: str) -> Settings:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"not valid TOML: {error}") from None
-    unknown = sorted(set(raw) - {"station", "halo", "camera", "inbox", "arm", "shoulder", "polybot", "gorino", "lamp",
+    unknown = sorted(set(raw) - {"station", "locator", "camera", "inbox", "arm", "shoulder", "polybot", "gorino", "lamp",
                                  "robot", "voice"})
     if unknown:
         raise SettingsError(f"unknown sections {unknown}")
     station = build(Station, raw.get("station", {}), "station")
-    settings = Settings(port=station.port, gateway=station.gateway, halo=build(Halo, raw.get("halo", {}), "halo"),
+    settings = Settings(port=station.port, gateway=station.gateway,
+                        locator=build(Locator, raw.get("locator", {}), "locator"),
                         inbox=build(Inbox, raw.get("inbox", {}), "inbox"),
                         cameras=[camera_of(table) for table in raw.get("camera", [])],
                         arm=build(Arm, raw["arm"], "arm") if "arm" in raw else None,

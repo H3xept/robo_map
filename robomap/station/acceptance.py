@@ -2,9 +2,9 @@
 
   python3 -m robomap.station --replay walk-b/frames/maixcam
 
-Each picture goes to the station the way a push camera sends it (HTTP POST), to the locate service on the Halo and
-back. Test 1 compares the live positions with the batch positions of the same pictures
-(`python -m robomap.mapping.pipeline locate` on the Halo). Test 2 measures the time per picture.
+Each picture goes to the station the way a push camera sends it (HTTP POST), to the locate service and back. Test 1
+compares the live positions with the batch positions of the same pictures (`python -m robomap.mapping.pipeline
+locate`). Test 2 measures the time per picture.
 """
 import csv
 import json
@@ -13,8 +13,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-from robomap.station.settings import DATA, Halo
-from robomap.station.ssh import Remote
+from robomap.station.locator import in_repository
+from robomap.station.settings import DATA, Locator
 from robomap.station.tracker import Tracker
 
 FIX_RATE = 0.85         # test 1: share of pictures with a live fix
@@ -75,9 +75,10 @@ def plan_xy(floor: dict, xyz: list[float]) -> tuple[float, float]:
     return tuple(s * sum(r[i][j] * xyz[j] for j in range(3)) + o[i] for i in range(2))
 
 
-def batch_fixes(halo: Halo, compare: str, floor: dict) -> dict[str, tuple[float, float]]:
-    """Picture name -> batch position in plan metres, from the fixes file on the Halo."""
-    rows = csv.DictReader(Remote(halo.host).run(f"cat {halo.root.rstrip('/')}/{compare}").splitlines())
+def batch_fixes(locator: Locator, compare: str, floor: dict) -> dict[str, tuple[float, float]]:
+    """Picture name -> batch position in plan metres, from the fixes file in the data root of the locator."""
+    with open(in_repository(locator.root) / compare, newline="") as handle:
+        rows = list(csv.DictReader(handle))
     return {Path(r["name"]).name: plan_xy(floor, [float(r["x"]), float(r["y"]), float(r["z"])])
             for r in rows if r["x"] and int(r["inliers"]) >= BATCH_MIN_INLIERS}
 
@@ -112,7 +113,7 @@ def judge(rows: list[tuple[Path, dict]], batch: dict[str, tuple[float, float]]) 
         f"({agree:.1%}, need {AGREE_RATE:.0%}) differ by less than {AGREE_M} m. Median difference "
         f"{statistics.median(distances):.3f} m, 90 % {p90(distances):.3f} m, largest {max(distances):.2f} m."
         if distances else "Test 1 FAIL: no picture has a fix both live and in the batch",
-        f"Test 2 {'PASS' if test2 else 'FAIL'}: Halo time per picture median {statistics.median(service):.2f} s, "
+        f"Test 2 {'PASS' if test2 else 'FAIL'}: locate time per picture median {statistics.median(service):.2f} s, "
         f"90 % {p90(service):.2f} s (need median <= {SERVICE_S:g} s). Picture-to-answer median "
         f"{statistics.median(delay):.2f} s, 90 % {p90(delay):.2f} s (need median <= {DELAY_S:g} s).",
         f"Time between two answers: median {statistics.median(gaps):.2f} s, 90 % {p90(gaps):.2f} s.",

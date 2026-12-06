@@ -7,8 +7,8 @@ How to run each part. [architecture.md](architecture.md) explains what the parts
 | Thing | Needed for |
 |---|---|
 | Mac with Python 3.11 or newer | The station. It uses the standard library only: no install step. |
-| ssh key of the Mac on the Halo | Live positions and replay. Check: `ssh pablo@192.168.117.117 true` |
-| The map on the Halo (`~/venue-loc/m1/out/model`, `out/floor.json`) | Live positions and replay |
+| `.venv-locator` (`just locator-venv`) | Live positions and replay: the locate services run in it on the Mac (Apple GPU through MPS) |
+| The map in `data/map/out/` (`neural/`, `model/`, `floor.json`) | Live positions and replay. See "Build a map". |
 | Docker Desktop and `OPENROUTER_API_KEY` | The agent |
 | `uv` | The map tools on the Mac (`splat_clean.py`, `fal_*.py`), and `uvx ruff` |
 | `uv` and `ffmpeg` (`brew install ffmpeg`) | Voice commands: the speech service on the Mac |
@@ -18,9 +18,10 @@ How to run each part. [architecture.md](architecture.md) explains what the parts
 ## Settings
 
 Copy `station.example.toml` to `station.toml` and change it. Git ignores `station.toml`. Without the file, the
-station uses one MaixCAM2 on the USB cable and the Halo at `pablo@192.168.117.117`.
+station uses one MaixCAM2 on the USB cable and the map in `data/map`.
 
-Each `[[camera]]` gets its own locate service on the Halo. Camera kinds:
+Each `[[camera]]` gets its own locate service, a process on the Mac. `[locator]` names the map and the Python of
+the services. Camera kinds:
 
 - `maixcam-usb`: the board is on the USB cable of the Mac. The station copies the camera program to the board
   and starts it.
@@ -37,7 +38,7 @@ agent/start.sh                             # the station and the agent; the chat
 ```
 
 `agent/start.sh` gives its options to the station. Ctrl-C stops everything: the camera programs, the locate
-services on the Halo and the Gateway.
+services and the Gateway.
 
 Without hardware:
 
@@ -62,7 +63,7 @@ The panel of the map view has three tabs:
 ## MaixCAM2 on the USB cable
 
 1. Connect the board to the Mac. The board gets the address `10.15.125.1`.
-2. Start the station. It logs "camera maixcam: map loaded on the Halo" when the locate service is ready.
+2. Start the station. It logs "camera maixcam: map loaded" when the locate service is ready.
 
 The password of the board is `sipeed`. Set `MAIXCAM_PASSWORD` in the shell when the owner changed it.
 
@@ -362,7 +363,7 @@ follower, on `can0` of the Halo. The follower has the same motors and the same z
 
 1. On the Halo, start the leader run: `~/.config/roborun/leader/run.sh`. The follower now follows the leader.
 2. Put the leader in the rest pose.
-3. On the Mac: `python3 -m robomap.station.motion wave --seconds 12`. The Mac counts down aloud.
+3. On the Mac: `python3 -m robomap.station.motion wave --seconds 12 --host pablo@192.168.117.117` (the ssh address of the rig). The Mac counts down aloud.
 4. Raise the arm, wave, and bring it back to the rest pose before the take ends. Ctrl-C ends the take early.
 5. The tool prints the range and the top speed of each joint. Answer `y` to keep the take, then restart the station.
 
@@ -788,7 +789,7 @@ in the Feeds tab of the dashboard; a copy without pictures shows none.
 ## Acceptance test (replay)
 
 The replay sends recorded pictures through the live path and compares the result with the batch result of the
-same pictures (`pipeline locate`, kept on the Halo as `out/fixes-walk-b_frames_maixcam.csv`).
+same pictures (`pipeline locate`, in `data/map/out/fixes-walk-b_frames_maixcam.csv`).
 
 ```
 python3 -m robomap.station --no-browser --replay walk-b/frames/maixcam
@@ -814,29 +815,33 @@ uvx ruff check robomap tests
 
 The tests need no hardware and no network.
 
-## The Halo
+## The locate service
 
-- Data root: `~/venue-loc/m1`. The map is `out/model` (COLMAP) with `out/floor.json`. Never write `out/model` by
-  hand: the map tools make it.
-- Python environment: `~/venue-loc/.venv` (pycolmap, numpy, OpenCV).
-- Code: the station copies `robomap/` to `~/venue-loc/app` at each start. Do not edit there.
-- State of each locate service: `~/venue-loc/live/<camera>.pid`. A service that finds a live process in its pid
-  file ends that process first.
+- Data root: `data/map`. The map is `out/neural` (made by `fal_neural_map.py`) with `out/floor.json`. `out/model`
+  is the COLMAP map with SIFT features that the neural map takes its camera poses from. Never write them by hand:
+  the map tools make them.
+- Python environment: `.venv-locator`, made by `just locator-venv`. torch and pycolmap each bring their own OpenMP
+  library (`libomp.dylib`). Two of them in one process stop it with `OMP: Error #15` or crash it, so the recipe
+  links the one of pycolmap to the one of torch. Run the recipe again after an update of pycolmap.
+- Each picture: SuperPoint keypoints and a MegaLoc descriptor; LightGlue matches with the `top_near` map frames
+  with the most similar MegaLoc descriptor within `radius` metres of the last fix, or with the `top_lost` most
+  similar map frames of the whole map while the camera has no fix; then the pose from the 2D-3D matches.
+- The SuperPoint weights are for non-commercial use only.
+- State of each locate service: `<temp folder>/robomap-live/<camera>.pid`. A service that finds a live process in
+  its pid file ends that process first.
 - The locate service uses the calibrated focal length that the station gives it (`focal_px` of the camera in
-  `station.toml`) and learns nothing. The `<camera>.json` files in `~/venue-loc/live` hold the focal estimates of
-  the old learning services; no service reads them.
+  `station.toml`) and learns nothing.
 
 ### Calibrate a camera
 
 A focal length in pixels holds for one picture size. Measure it again after a change of camera, lens or size.
 
 1. Walk through the mapped venue with the camera. `python3 -m robomap.station --record` keeps every picture of a
-   live session in `data/sessions/<time>/` on the Mac. Copy the pictures to a folder under the Halo data root, for
-   example `walk-c/frames/<camera>`.
-2. On the Halo, run the batch locate on that folder:
+   live session in `data/sessions/<time>/`. Copy the pictures to a folder under `data/map`, for example
+   `walk-c/frames/<camera>`.
+2. Run the batch locate on that folder:
    ```
-   cd ~/venue-loc/app && ~/venue-loc/.venv/bin/python -m robomap.mapping.pipeline locate \
-     --root ~/venue-loc/m1 --frames walk-c/frames/<camera>
+   .venv-locator/bin/python -m robomap.mapping.pipeline locate --frames walk-c/frames/<camera>
    ```
 3. The line `[locate] focal length: ... estimated <N> px from <M> frames` gives the value. Use it as `focal_px`
    when M is at least 50.
@@ -873,16 +878,20 @@ The dashboard shows the inliers and the matches of each answer. A strong fix nee
 Run these by hand, in this order. Each tool explains its options at the top of its file.
 
 1. Record walk A (the map walk) as video. Extract frames on the Mac: `robomap/mapping/frames.sh walk-a 2`.
-   Copy `data/walk-a/frames` to `~/venue-loc/m1/walk-a/frames` on the Halo.
-2. On the Halo, in `~/venue-loc/app` with the environment active:
-   `python -m robomap.mapping.pipeline map --root ~/venue-loc/m1 --frames walk-a/frames/<loop>`.
-   For a large venue, `robomap/mapping/fal_remap.py` builds the map on a rented GPU instead.
-3. When the walk has breaks (the camera pans along a blank wall): `python -m robomap.mapping.stitch --root ~/venue-loc/m1`.
+   The frames go to `data/walk-a/frames`; `data/map/walk-a` links to them.
+2. Build the COLMAP map with SIFT features: `robomap/mapping/fal_remap.py` on a rented GPU, or for a small venue
+   `.venv-locator/bin/python -m robomap.mapping.pipeline map --frames walk-a/frames/<loop>`. The map goes to
+   `data/map/out/model`.
+3. When the walk has breaks (the camera pans along a blank wall): `python -m robomap.mapping.stitch`.
 4. Fit the map to the floor plan and the taped points:
-   `python -m robomap.mapping.pipeline floor --root ~/venue-loc/m1 --fps 2 ...`. This writes `out/floor.json`.
+   `python -m robomap.mapping.pipeline floor --fps 2 ...`. This writes `out/floor.json`.
    Keep a copy in `venue/floor.json`.
-5. Check with a second walk: `pipeline locate` then `pipeline report`.
-6. A walk with the MaixCAM2: `robomap/devices/maixcam_record.sh walk-b`.
+5. Give the map the learned features on fal.ai (needs `FAL_KEY` in `.env`, and `out/model` and its frames uploaded
+   as `/data/venue/model.tar` and `/data/venue/frames.tar`):
+   `uv run --python 3.10 robomap/mapping/fal_neural_map.py`. The camera poses stay; only the 3D points are made
+   again. The result goes to `data/map/out/neural`. `--smoke` checks the setup on 200 frames first.
+6. Check with a second walk: `pipeline locate` then `pipeline report`.
+7. A walk with the MaixCAM2: `robomap/devices/maixcam_record.sh walk-b`.
 
 ## The 3D view
 
@@ -896,8 +905,8 @@ Run these by hand, in this order. Each tool explains its options at the top of i
 
 | You see | Cause | Do this |
 |---|---|---|
-| Camera state `loading` for more than 20 s | The locate service did not start on the Halo | Read the `[halo <camera>]` lines of the station log. Check ssh to the Halo. |
-| Camera state `lost` | The link to the Halo or to the camera broke | The station tries again by itself. Check the cable or the WiFi. |
+| Camera state `loading` for more than 30 s | The locate service did not start | Read the `[locator <camera>]` lines of the station log. Check `.venv-locator` and `data/map/out/neural`. |
+| Camera state `lost` | The locate service or the camera stopped | The station tries again by itself. Check the cable or the WiFi. |
 | Camera `ready`, no dot | No picture has a fix: the camera sees a place that the map does not have | Point the camera at the room, not at a wall or the floor. |
 | The dot is grey | The newest position is older than 5 s | The same causes as the two rows above. |
 | Inbox answers 401 | Missing or wrong token | Use the token of `[inbox]` in `station.toml`. |

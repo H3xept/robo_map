@@ -22,16 +22,16 @@ flowchart LR
     http["server :8780, loopback<br/>dashboard, /api, /mcp"]
     speech["speech service<br/>Parakeet, robomap/voice"]
   end
-  subgraph Halo["Halo (AMD, Linux)"]
+  subgraph Locator["Mac: locate services (.venv-locator, Apple GPU)"]
     loc1["locate service<br/>camera 1"]
     loc2["locate service<br/>camera 2"]
-    map[("map: COLMAP model<br/>+ floor.json")]
+    map[("map: COLMAP poses + SuperPoint points<br/>+ MegaLoc descriptors + floor.json")]
   end
   usb -- "pictures, ssh" --> tracker
   wifi -- "snapshots + gravity + IMU samples, HTTP" --> inbox --> tracker
   pi -- "pictures, HTTP" --> inbox
-  tracker <-- "picture / answer, ssh" --> loc1
-  tracker <-- "picture / answer, ssh" --> loc2
+  tracker <-- "picture / answer, stdin / stdout" --> loc1
+  tracker <-- "picture / answer, stdin / stdout" --> loc2
   map --- loc1
   map --- loc2
   tracker --> fleet --> http
@@ -51,9 +51,9 @@ flowchart LR
 | Part | Runs on | Code | Job |
 |---|---|---|---|
 | Station | Mac | `robomap/station/` | One process. Takes pictures, asks the locate services, keeps the positions, serves the dashboard and the agent tools, talks to the robots. Python standard library only. |
-| Locate service | Halo | `robomap/locator/` | Finds the position of one picture in the map. One process per camera. |
+| Locate service | Mac (`.venv-locator`) | `robomap/locator/` | Finds the position of one picture in the map with SuperPoint, LightGlue and MegaLoc on the Apple GPU. One process per camera, a child of the station. |
 | Speech service | Mac | `robomap/voice/` | Turns the speech of a voice command into text with Parakeet. A child process of the station; needs parakeet-mlx and ffmpeg. |
-| Map tools | Halo, Mac, fal.ai | `robomap/mapping/` | Build the map from a walk video, fit it to the floor plan, train the splat for the 3D view. Run by hand. |
+| Map tools | Mac, fal.ai | `robomap/mapping/` | Build the map from a walk video, fit it to the floor plan, give it the learned features, train the splat for the 3D view. The GPU steps run on fal.ai. Run by hand. |
 | Device programs | MaixCAM2, Orange Pi, arm computer, StickS3 | `robomap/devices/` | Send pictures; move the arm; send speech. Each program is one file. |
 | Agent | Docker on the Mac | `agent/` | OpenClaw Gateway with one chat agent. The agent calls the station tools. |
 
@@ -68,11 +68,13 @@ flowchart LR
    the IMU samples.
 3. The tracker keeps only the newest picture of each camera. A picture that still waits when the next one comes
    is dropped. So a slow locator makes the position less frequent, and never late.
-4. The link of that camera (`station/locator.py`) sends the picture to its locate service over ssh, with the
+4. The link of that camera (`station/locator.py`) sends the picture to its locate service on its standard input, with the
    gravity and the body mount of the camera (`[camera.mount]`). The message format is in `robomap/wire.py`: a
    4-byte length, a JSON header, then the JPEG bytes.
-5. The locate service extracts SIFT features, matches them against the map frames near the last fix of that
-   camera, and solves the camera pose (`locator/localize.py`). `floor.json` turns the pose into plan metres and a
+5. The locate service finds SuperPoint keypoints and a MegaLoc place descriptor of the picture (`locator/neural.py`).
+   It picks the map frames with the most similar descriptor near the last fix of that camera (anywhere when the
+   camera has no recent fix), matches the keypoints with LightGlue, and solves the camera pose
+   (`locator/localize.py`). `floor.json` turns the pose into plan metres and a
    heading. The answer has `fix` = true when the pose has at least 30 inliers (`min_inliers` of the camera in
    `station.toml` changes the 30). After such a strong fix, a pose with 6 or more inliers that lies within 1.5 m
    of it and looks the same way is a fix too (`locator/keep.py`): a camera with a weak view keeps its fix.
@@ -95,18 +97,21 @@ the pictures of the others. With one service each, the cameras do not wait for e
 the last fix of its camera, to search near it. The station gives each service the calibrated focal length of its
 camera (`focal_px` in `station.toml`); the service does not change it.
 
-The services share the processor of the Halo, so they slow each other down. Measured with the replay of walk B
-(1280 x 720 pictures, median time of the locate service per picture):
+The services share the GPU of the Mac (an M5 Max, through MPS), so they slow each other down. LightGlue takes most
+of the time: about 53 ms for each of the 10 map frames that a picture is matched with. Measured with the replay of
+walk B (1280 x 720 pictures, median time of the locate service per picture):
 
 | Cameras at the same time | Time per picture | A position per camera every |
 |---|---|---|
-| 1 | 0.98 s | 1.0 s |
-| 3 | 1.6 s | 1.7 s |
+| 1 | 0.76 s | 0.8 s |
+| 3 | 1.25 s | 1.3 s |
 
-One shared service would give 3 cameras a position every 2.9 s (3 x 0.98 s).
+One shared service would give 3 cameras a position every 2.3 s (3 x 0.76 s). The replay of walk B gave a fix for
+507 of 512 pictures, with a median of 728 inliers. The old SIFT service gave 471 fixes with a median of 162 inliers.
+With `top_near = 5` the time drops to 0.44 s per picture, but more positions move away from the SIFT positions.
 
-Each service has a name (`--instance`, the camera name). Its memory copy of the map (`/dev/shm/venue-live-<name>`)
-and its process id file (`~/venue-loc/live/<name>.pid`) carry that name.
+Each service has a name (`--instance`, the camera name). Its process id file (`<temp folder>/robomap-live/<name>.pid`)
+carries that name.
 
 ## People and robots
 
@@ -263,7 +268,7 @@ feed at the time of its answer. The sample session in git has no pictures, so it
 
 `--record` writes a session to `data/sessions/<time>/`: `venue.json`, `answers.jsonl`, `motion.jsonl` (the IMU
 samples of each snapshot) and the pictures. `--playback <session>` gives the recorded answers and IMU samples to the
-tracker with the recorded timing. The dashboard and the agent then work without the Halo and without a camera.
+tracker with the recorded timing. The dashboard and the agent then work without a locate service and without a camera.
 `venue/sample-session/` is one session in git (without pictures): walk B of the MaixCAM2, located by the Halo.
 
 ## Folders
@@ -278,8 +283,8 @@ robomap/
                      voice, feedback (the outcome of a voice command for the stick), server, ssh, board (installs
                      the snapshot app), web/ (the two dashboard pages)
   voice/             the speech service (Mac): transcriber.py (Parakeet)
-  locator/           the locate service (Halo): service.py, localize.py, mount.py
-  mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_splat, splat_clean, frames.sh
+  locator/           the locate service (Mac, .venv-locator): service.py, localize.py, neural.py, keep.py, mount.py
+  mapping/           map tools: pipeline, stitch, view3d, fal_remap, fal_neural_map, fal_splat, splat_clean, frames.sh
   devices/           programs for the MaixCAM2, the Orange Pi and the arm computer
 agent/               OpenClaw Gateway: start.sh, compose.yml, AGENTS.md; state/ is not in git
 venue/               floor.json (map to plan metres, taped points), plan.json (walls), sample-session/
@@ -288,5 +293,5 @@ tests/               unit tests; they need no hardware
 docs/                this file, runbook.md, archive/ (old plans), research/ (notes with sources)
 ```
 
-The data root on the Halo is `~/venue-loc/m1`. It keeps the name of the first milestone, because the map and the
-image names in its database refer to it.
+The data root is `data/map`. Its `walk-*` and `venue-model` entries link to `data/walk-*` and `venue/`, so the image
+names of the map (for example `walk-a/frames/loop1/00012.jpg`) resolve there.

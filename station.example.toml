@@ -1,18 +1,18 @@
 # Settings of the station. Copy this file to station.toml (git ignores it) and change it for your devices.
-# Without a station.toml, the station uses one MaixCAM2 on the USB cable and the Halo address below.
+# Without a station.toml, the station uses one MaixCAM2 on the USB cable and the [locator] values below.
 
 [station]
 port = 8780                           # the dashboard and the agent tools, on this Mac only
 gateway = "http://127.0.0.1:18789"    # the OpenClaw Gateway that agent/start.sh starts
 
-[halo]
-host = "pablo@192.168.117.117"        # ssh address; the ssh key of this Mac must log in
-root = "~/venue-loc/m1"               # the data root on the Halo: walk frames, and out/ with the map
-app = "~/venue-loc/app"               # the station copies robomap/ into this folder at each start
-python = "~/venue-loc/.venv/bin/python"
+[locator]                             # the locate services: one per camera, on this Mac
+root = "data/map"                     # the data root: out/neural (the map), out/floor.json, walk frames
+python = ".venv-locator/bin/python"   # a Python with torch, lightglue and pycolmap (docs/runbook.md)
 radius = 8.0                          # metres around the last fix that a locator searches
+top_near = 10                         # map frames matched with a picture near the last fix
+top_lost = 20                         # map frames matched with a picture of a camera without a fix
 
-# One [[camera]] per camera. Each camera gets its own locate service on the Halo.
+# One [[camera]] per camera. Each camera gets its own locate service.
 # The name shows on the dashboard: 1 to 40 letters, digits, - or _.
 # focal_px is the calibrated focal length of the camera, in pixels at the size of the pictures that it sends. The
 # locate service uses it as it is and learns nothing. docs/runbook.md ("Calibrate a camera") measures it.

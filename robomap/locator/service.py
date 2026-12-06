@@ -1,13 +1,13 @@
-"""Live locate service. Runs on the Halo inside ~/venue-loc/.venv; the station on the Mac starts it over ssh.
+"""Live locate service. Runs on the Mac inside .venv-locator; the station starts one per camera.
 
-  cd ~/venue-loc/app && python -u -m robomap.locator.service --instance maixcam --root ~/venue-loc/m1
+  .venv-locator/bin/python -u -m robomap.locator.service --instance maixcam --root data/map --focal 520
 
 The station starts one service per camera, so each camera gets a position at its own rate. `--instance` names the
-copy: its memory folder and its process id file carry that name. `--focal` is the calibrated focal length of the
-camera, in pixels at the size of its pictures (`focal_px` of the camera in station.toml).
+copy: its process id file carries that name. `--focal` is the calibrated focal length of the camera, in pixels at the
+size of its pictures (`focal_px` of the camera in station.toml).
 
 The service answers one picture at a time over standard input and output, so it opens no network port and it ends
-with the ssh session. The messages are those of robomap/wire.py:
+when the station closes its standard input. The messages are those of robomap/wire.py:
   request  {"camera": "maixcam", "jpeg": <byte count>, "mount": {...}, "gravity": [x, y, z]}, then the JPEG bytes.
            mount and gravity are optional. mount: the body mount of the camera (locator/mount.py). gravity: the
            direction of gravity in camera axes (x right, y down, z forward), measured by the board for this picture.
@@ -21,49 +21,40 @@ with the ssh session. The messages are those of robomap/wire.py:
            x, y, heading_deg: the pose of the wearer, from the camera pose and the mount. Without a mount, the same as
            the camera pose. Null when the picture gives no pose.
            tilt_error_deg: the angle between the measured gravity and the gravity of the pose. Null without gravity.
+           searched: the map frames that the picture was matched with.
            rejected: why a pose with enough inliers is no fix.
 The first message is {"type": "hello", ...} with the walls, the taped points and the floor transform.
 
-The service runs the functions of localize.py on a copy of out/map.db in memory (/dev/shm), so a live position is
-found the same way as by `python -m robomap.mapping.pipeline locate`.
+The service searches the --top-near map frames with the most similar MegaLoc descriptor within --radius metres of the
+last strong fix, or the --top-lost most similar map frames of the whole map while the camera has no recent fix. It runs
+the functions of localize.py, so a live position is found the same way as by `python -m robomap.mapping.pipeline locate`.
 """
 import os
 import sys
 
 PROTOCOL = os.fdopen(os.dup(1), "wb")   # answers go to the real standard output
-os.dup2(2, 1)                            # COLMAP prints to standard output: send those lines to standard error
+os.dup2(2, 1)                            # libraries print to standard output: send those lines to standard error
 
 import argparse
 import json
 import re
-import shutil
 import signal
-import sqlite3
+import subprocess
+import tempfile
 import time
-from contextlib import closing
 from pathlib import Path
 
 import numpy as np
-import pycolmap
 
 from robomap import wire
 from robomap.locator.keep import KEEP_MIN_MATCHES, keeps_fix
-from robomap.locator.localize import (
-    POSE_MIN_MATCHES,
-    correspondences,
-    extract,
-    load_model,
-    map_frames,
-    map_point_ids,
-    match_pairs,
-    solve,
-    to_floor,
-)
+from robomap.locator.localize import POSE_MIN_MATCHES, NeuralMap, camera_for, solve, to_floor
 from robomap.locator.mount import tilt_error_deg, wearer_pose
+from robomap.locator.neural import Models, decode
 
-MODULE = b"robomap.locator.service"             # how a running copy shows in /proc/<id>/cmdline
-STATE = Path("~/venue-loc/live").expanduser()   # the process ids of the running services
-FULL_SEARCH_AFTER = 3                           # pictures in a row without a fix before all map frames are searched
+MODULE = "robomap.locator.service"              # how a running copy shows in its command line
+STATE = Path(tempfile.gettempdir()) / "robomap-live"   # the process ids of the running services
+FULL_SEARCH_AFTER = 3                           # pictures in a row without a fix before the whole map is searched
 INSTANCE_NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
 
@@ -73,18 +64,23 @@ def log(text: str) -> None:
 
 # ---------------------------------------------------------------- one running copy per instance
 
+def command_of(pid: int) -> str:
+    """The command line of a process, or "" when no such process runs."""
+    found = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True)
+    return found.stdout.strip()
+
+
 def claim_process_id(instance: str) -> Path:
-    """Stop a copy of this instance that an earlier, broken ssh session left behind, then record this process."""
+    """Stop a copy of this instance that an earlier, broken station left behind, then record this process."""
     STATE.mkdir(parents=True, exist_ok=True)
     pid_file = STATE / f"{instance}.pid"
     if pid_file.exists():
         old = int(pid_file.read_text() or 0)
-        command = Path(f"/proc/{old}/cmdline")
-        if old != os.getpid() and command.exists() and MODULE in command.read_bytes():
+        if old and old != os.getpid() and MODULE in command_of(old):
             log(f"stopping the service that is still running from an earlier start (process {old})")
             os.kill(old, signal.SIGTERM)
             for _ in range(100):
-                if not command.exists():
+                if not command_of(old):
                     break
                 time.sleep(0.1)
             else:
@@ -96,69 +92,61 @@ def claim_process_id(instance: str) -> Path:
 # ---------------------------------------------------------------- locate
 
 class Locator:
-    def __init__(self, root: Path, instance: str, map_step: int, radius: float, min_inliers: int, max_features: int,
-                 max_tilt_error: float, focal: float):
-        self.work = Path(f"/dev/shm/venue-live-{instance}")    # memory copy of map.db and the picture being located
-        self.radius, self.min_inliers, self.max_features = radius, min_inliers, max_features
-        self.max_tilt_error, self.focal = max_tilt_error, focal
-        self.model = load_model(root)
+    def __init__(self, root: Path, radius: float, min_inliers: int, max_tilt_error: float, focal: float,
+                 top_near: int, top_lost: int):
+        self.radius, self.min_inliers, self.max_tilt_error, self.focal = radius, min_inliers, max_tilt_error, focal
+        self.top_near, self.top_lost = top_near, top_lost
         self.floor = json.loads((root / "out" / "floor.json").read_text())
         self.plan_rotation = np.array(self.floor["rotation"])  # model axes to plan axes
         self.model_down = self.plan_rotation.T @ np.array([0.0, 0.0, -1.0])   # plan +z is up
         self.walls = np.array(json.loads((root / self.floor["plan"]["file"]).read_text())["walls"]).reshape(-1, 4)
-        self.frames = map_frames(self.model, map_step)
-        self.point_ids = map_point_ids(self.frames)
-        self.frame_xy = to_floor(self.floor, np.array([m.projection_center() for m in self.frames]))[:, :2]
-
-        shutil.rmtree(self.work, ignore_errors=True)
-        (self.work / "pictures").mkdir(parents=True)
-        self.db = self.work / "map.db"
-        shutil.copy(root / "out" / "map.db", self.db)
-        self.forget()                                          # keep only features: the match tables hold one picture
-
+        self.map = NeuralMap(root)
+        self.frame_xy = to_floor(self.floor, self.map.centres)[:, :2]
+        self.every_frame = np.arange(len(self.map))
+        self.models = Models()
+        self.warm_up()
         self.cameras: dict[str, dict] = {}     # per camera name: last strong fix (camera x, y, heading), misses
-        self.count = 0
+
+    def warm_up(self) -> None:
+        """One pass through the three models: the first pass on the GPU compiles its kernels and takes seconds."""
+        picture = np.zeros((480, 640, 3), np.uint8)
+        self.models.place(picture)
+        self.models.features(picture)
+        first = self.map.features(0)
+        self.models.match(first, [first])
 
     def hello(self) -> dict:
-        return {"type": "hello", "map_frames": len(self.frames),
+        return {"type": "hello", "map_frames": len(self.map),
                 "walls": np.round(self.walls, 3).tolist(),
                 "stops": [{"point": s["point"], "xy": s["xy"]} for s in self.floor["stops"]],
                 "floor": {k: self.floor[k] for k in ("rotation", "scale", "offset")},
-                "focal": self.focal}
+                "focal": self.focal, "device": str(self.models.device)}
 
-    def candidates(self, state: dict) -> list:
-        """All map frames, or only those near the last strong fix while the camera keeps getting fixes."""
-        if state["last"] is None or state["misses"] >= FULL_SEARCH_AFTER:
-            return self.frames
-        near = np.linalg.norm(self.frame_xy - np.array(state["last"][:2]), axis=1) <= self.radius
-        return [m for m, keep in zip(self.frames, near) if keep] or self.frames
+    def candidates(self, state: dict, place: np.ndarray) -> np.ndarray:
+        """The map frames most like the picture: near the last strong fix while the camera keeps getting fixes,
+        else in the whole map."""
+        if state["last"] is not None and state["misses"] < FULL_SEARCH_AFTER:
+            near = np.flatnonzero(np.linalg.norm(self.frame_xy - np.array(state["last"][:2]), axis=1) <= self.radius)
+            if len(near):
+                return self.map.rank(place, near, self.top_near)
+        return self.map.rank(place, self.every_frame, self.top_lost)
 
     def locate(self, name: str, jpeg: bytes, mount: dict | None = None, gravity: list[float] | None = None) -> dict:
         start = time.time()
-        self.count += 1
-        picture = f"live/{re.sub(r'[^A-Za-z0-9_-]', '_', name)}/{self.count:07d}.jpg"
-        path = self.work / "pictures" / picture
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(jpeg)
-        extract(self.db, self.work / "pictures", [picture], self.max_features)
-        path.unlink()
-
         state = self.cameras.setdefault(name, {"last": None, "misses": 0})
-        frames = self.candidates(state)
-        with pycolmap.Database.open(self.db) as database:
-            query = database.read_image_with_name(picture)
-        if query is None:                                      # extract skips a JPEG that it cannot read
+        picture = decode(jpeg)
+        if picture is None:
             state["misses"] += 1
             return {"camera": name, "fix": False, "x": None, "y": None, "heading_deg": None, "camera_x": None,
                     "camera_y": None, "camera_heading_deg": None, "tilt_error_deg": None, "inliers": 0, "matches": 0,
                     "searched": 0, "seconds": round(time.time() - start, 3), "error": "the picture could not be read"}
-        match_pairs(self.db, [(picture, m.name) for m in frames], self.work / "pairs.txt")
-        with pycolmap.Database.open(self.db) as database:
-            p2d, p3d = correspondences(database, self.model, query.image_id, frames, self.point_ids)
-            camera = database.read_camera(query.camera_id)
-        self.forget(query.image_id)
+        query = self.models.features(picture)
+        frames = self.candidates(state, self.models.place(picture))
+        p2d, p3d = self.map.correspondences(self.models, query, frames)
+        height, width = picture.shape[:2]
+        fewest = POSE_MIN_MATCHES if state["last"] is None else KEEP_MIN_MATCHES
+        result = solve(p2d, p3d, camera_for(width, height, self.focal), free_focal=False) if len(p2d) >= fewest else None
 
-        result = self.pose(camera, p2d, p3d, POSE_MIN_MATCHES if state["last"] is None else KEEP_MIN_MATCHES)
         inliers = int(result["num_inliers"]) if result else 0
         cx = cy = heading = tilt = None
         if result:
@@ -189,34 +177,15 @@ class Locator:
             answer["kept"] = True
         return answer
 
-    def pose(self, camera, p2d: np.ndarray, p3d: np.ndarray, fewest: int):
-        """Pose of one picture with the calibrated focal length, from at least `fewest` matches. Changes `camera` to
-        that focal length: the camera that the feature extraction made for the picture starts at 1.2 times the
-        picture width."""
-        params = camera.params.copy()
-        params[0] = self.focal
-        camera.params = params
-        return solve(p2d, p3d, camera, free_focal=False) if len(p2d) >= fewest else None
-
-    def forget(self, image_id: int | None = None) -> None:
-        """Empty the match tables and drop the features of the located picture, so the copy does not grow.
-        Plain SQL: closing a pycolmap Database after a write costs about 1 s (measured)."""
-        with closing(sqlite3.connect(self.db)) as sql, sql:
-            sql.execute("DELETE FROM matches")
-            sql.execute("DELETE FROM two_view_geometries")
-            if image_id is not None:
-                sql.execute("DELETE FROM keypoints WHERE image_id = ?", (image_id,))
-                sql.execute("DELETE FROM descriptors WHERE image_id = ?", (image_id,))
-
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--instance", required=True, help="name of this copy: letters, digits, - or _")
-    parser.add_argument("--root", default="~/venue-loc/m1")
-    parser.add_argument("--map-step", type=int, default=4, help="match against every n-th map frame (4 = 388 frames)")
+    parser.add_argument("--root", default="data/map", help="the data root, with out/neural and out/floor.json")
     parser.add_argument("--radius", type=float, default=8.0, help="metres around the last fix to search")
+    parser.add_argument("--top-near", type=int, default=10, help="map frames to match near the last fix")
+    parser.add_argument("--top-lost", type=int, default=20, help="map frames to match when the camera has no fix")
     parser.add_argument("--min-inliers", type=int, default=30, help="fewest inliers for a fix")
-    parser.add_argument("--max-features", type=int, default=4096)
     parser.add_argument("--max-tilt-error", type=float, default=25.0,
                         help="degrees between the gravity of the pose and the gravity that the board measured, above "
                              "which a pose is no fix. Walking moves the measured gravity by some degrees.")
@@ -227,18 +196,18 @@ def main() -> None:
         parser.error("--instance: use letters, digits, - or _")
     if a.focal <= 0:
         parser.error("--focal: give the focal length in pixels, more than 0")
+    if a.top_near < 1 or a.top_lost < 1:
+        parser.error("--top-near and --top-lost: at least 1 map frame")
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit(0))
-    pycolmap.logging.minloglevel = 2
 
     pid_file = claim_process_id(a.instance)
-    locator = None
     try:
         start = time.time()
-        locator = Locator(Path(a.root).expanduser(), a.instance, a.map_step, a.radius, a.min_inliers, a.max_features,
-                          a.max_tilt_error, a.focal)
+        locator = Locator(Path(a.root).expanduser(), a.radius, a.min_inliers, a.max_tilt_error, a.focal, a.top_near,
+                          a.top_lost)
         wire.write_message(PROTOCOL, {**locator.hello(), "load_seconds": round(time.time() - start, 1)})
-        log(f"ready: {len(locator.frames)} map frames, loaded in {time.time() - start:.1f} s")
+        log(f"ready: {len(locator.map)} map frames on {locator.models.device}, loaded in {time.time() - start:.1f} s")
         while (request := wire.read_request(sys.stdin.buffer)) is not None:
             header, jpeg = request
             wire.write_message(PROTOCOL, locator.locate(header["camera"], jpeg, header.get("mount"), header.get("gravity")))
@@ -246,8 +215,6 @@ def main() -> None:
     except BrokenPipeError:
         log("the station is gone")
     finally:
-        if locator:
-            shutil.rmtree(locator.work, ignore_errors=True)
         if pid_file.exists() and pid_file.read_text() == str(os.getpid()):
             pid_file.unlink()
 
