@@ -246,11 +246,11 @@ def main() -> int:
         if mode == "live":
             for camera in settings.cameras:
                 if camera.kind == "maixcam-usb":
-                    board = MaixcamUsb(camera)
-                    say(f"starting camera {camera.name} on its board ({board.remote.host})")
+                    board = MaixcamUsb(camera, tracker)
+                    say(f"camera {camera.name}: the station starts its program on "
+                        f"{camera.host or 'the MaixCAM2 on the USB cable'}, and again after each end of the stream")
                     boards.append(board)
-                    board.start(lambda jpeg, name=camera.name: tracker.submit(name, jpeg),
-                                lambda reason, name=camera.name: tracker.set_camera(name, "lost", reason.splitlines()[0]))
+                    threading.Thread(target=board.run, daemon=True).start()
                 elif camera.kind == "gorino":
                     say(f"camera {camera.name}: the pictures come from the Onboard Console of {gorino_robot.name}")
                 else:
